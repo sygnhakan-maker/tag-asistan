@@ -21,7 +21,9 @@ data class Offer(
 data class Verdict(
     val offer: Offer,
     val tlPerKm: Double,
+    val netPerKm: Double,
     val fuelTl: Double,
+    val packageTl: Double,
     val netTl: Double,
     val tlPerHour: Double?,
     val level: Level,
@@ -50,7 +52,7 @@ data class Verdict(
     fun summary(): String {
         val hour = tlPerHour?.let { " · ~${roundTo10(it)} TL/saat" } ?: ""
         return "${offer.fareTl.roundToInt()} TL · ${fmtKm(offer.totalKm)} km · " +
-            "${tlPerKm.roundToInt()} TL/km$hour · net ~${netTl.roundToInt()} TL · " +
+            "${tlPerKm.roundToInt()} TL/km (net ${netPerKm.roundToInt()})$hour · net ~${netTl.roundToInt()} TL · " +
             label().uppercase(java.util.Locale("tr", "TR"))
     }
 
@@ -138,13 +140,15 @@ object OfferParser {
         val total = offer.totalKm.coerceAtLeast(0.1)
         val perKm = offer.fareTl / total
         val fuel = total * p.fuelTlPerKm
+        val pkg = total * p.packageTlPerKm
+        val netPerKm = perKm - p.fuelTlPerKm - p.packageTlPerKm
         val perHour = offer.totalMin?.takeIf { it > 0 }?.let { offer.fareTl / it * 60.0 }
         val level = when {
-            perKm >= p.goodTlPerKm -> Verdict.Level.GOOD
-            perKm >= p.minTlPerKm -> Verdict.Level.OK
+            netPerKm >= p.goodNetPerKm -> Verdict.Level.GOOD
+            netPerKm >= p.minNetPerKm -> Verdict.Level.OK
             else -> Verdict.Level.BAD
         }
         val far = (offer.pickupKm ?: 0.0) > p.maxPickupKm
-        return Verdict(offer, perKm, fuel, offer.fareTl - fuel, perHour, level, far)
+        return Verdict(offer, perKm, netPerKm, fuel, pkg, offer.fareTl - fuel - pkg, perHour, level, far)
     }
 }

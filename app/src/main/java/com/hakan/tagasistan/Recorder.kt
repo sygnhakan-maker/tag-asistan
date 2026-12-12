@@ -178,7 +178,8 @@ object Recorder {
                     append("TAG Asistan ${BuildConfigInfo.version(ctx)}\n")
                     append("Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n")
                     append("Martı paketi: ${p.martiPackage}\n")
-                    append("Eşik: min ${p.minTlPerKm} · iyi ${p.goodTlPerKm} · yakıt ${p.fuelTlPerKm} · max yolcu km ${p.maxPickupKm}\n")
+                    append("Eşik (net TL/km): makul ${p.minNetPerKm} · kârlı ${p.goodNetPerKm} · yakıt ${p.fuelTlPerKm}/km (₺${p.fuelPrice}/L, ${p.consumption} L/100) · paket ${p.packageTlPerKm}/km · max yolcu km ${p.maxPickupKm}\n")
+                    append("Paket: ${p.pkgSummary()}\nPaket geçmişi:\n${p.pkgHistory}\nYakıt alımları:\n${p.refuelHistory}\n")
                     append("Otomatik kabul: ${p.autoAccept} · rota: ${p.autoRoute} · başlat: ${p.autoStartNav} · Martı'yı öne al: ${p.bringMartiBack} · arama: ${p.autoCall}\n")
                     append("Son paketler:\n${p.lastPackages}\n")
                 }

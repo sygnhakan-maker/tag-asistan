@@ -43,7 +43,14 @@ class MainActivity : Activity() {
 
     private lateinit var minEt: EditText
     private lateinit var goodEt: EditText
-    private lateinit var fuelEt: EditText
+    private lateinit var consEt: EditText
+    private lateinit var litEt: EditText
+    private lateinit var amtEt: EditText
+    private lateinit var fuelInfo: TextView
+    private lateinit var pkgAmtEt: EditText
+    private lateinit var expKmEt: EditText
+    private lateinit var pkgInfo: TextView
+    private lateinit var pkgHist: TextView
     private lateinit var pickupEt: EditText
     private lateinit var rateEt: EditText
     private lateinit var pkgEt: EditText
@@ -132,11 +139,29 @@ class MainActivity : Activity() {
         })
         col.addView(sw("Kabulden sonra yolcuyu ara", prefs.autoCall) { prefs.autoCall = it })
 
+        // --- Yakıt
+        col.addView(section("Yakıt"))
+        fuelInfo = tv("", 15f, true); col.addView(fuelInfo)
+        col.addView(label("Ortalama tüketim (L/100 km, göstergeden)")); consEt = num(prefs.consumption); col.addView(consEt)
+        col.addView(label("Son yakıt alımı: litre")); litEt = num(0f).apply { setText("") }; col.addView(litEt)
+        col.addView(label("Son yakıt alımı: ödenen TL")); amtEt = num(0f).apply { setText("") }; col.addView(amtEt)
+        col.addView(button("⛽ Yakıt aldım / tüketimi kaydet") { saveFuel() })
+
+        // --- Martı paketi
+        col.addView(section("Martı paketi"))
+        pkgInfo = tv("", 15f, true); col.addView(pkgInfo)
+        col.addView(label("Paket tutarı (TL)")); pkgAmtEt = num(prefs.pkgAmount); col.addView(pkgAmtEt)
+        col.addView(button("Haftalık paket aldım") { startPkg("haftalık") })
+        col.addView(button("Günlük paket aldım") { startPkg("günlük") })
+        col.addView(label("Haftada yaklaşık kaç km yapıyorsun (paket payını km'ye bölmek için)"))
+        expKmEt = num(prefs.expectedKmPerWeek); col.addView(expKmEt)
+        pkgHist = tv("", 13f, false, dim); col.addView(pkgHist)
+
         // --- Kâr ayarları
         col.addView(section("Kâr ayarları"))
-        col.addView(label("Makul iş için en az TL/km")); minEt = num(prefs.minTlPerKm); col.addView(minEt)
-        col.addView(label("Kârlı iş için en az TL/km")); goodEt = num(prefs.goodTlPerKm); col.addView(goodEt)
-        col.addView(label("Yakıt maliyeti TL/km")); fuelEt = num(prefs.fuelTlPerKm); col.addView(fuelEt)
+        col.addView(tv("Karar NET km başı kazanca göre verilir: ücret/km − yakıt/km − paket/km (paket çıkana kadar).", 14f, false, dim))
+        col.addView(label("Makul iş: en az net TL/km")); minEt = num(prefs.minNetPerKm); col.addView(minEt)
+        col.addView(label("Kârlı iş: en az net TL/km")); goodEt = num(prefs.goodNetPerKm); col.addView(goodEt)
         col.addView(label("Yolcu en fazla kaç km uzakta olsun")); pickupEt = num(prefs.maxPickupKm); col.addView(pickupEt)
         col.addView(label("Martı paket adı (değiştirme)"))
         pkgEt = EditText(this).apply { setText(prefs.packageFilter); setTextColor(fg) }
@@ -174,8 +199,14 @@ class MainActivity : Activity() {
         netTv.text = "₺" + nf.format(d.net.roundToInt())
         netTv.setTextColor(if (d.net >= 0) Color.rgb(80, 210, 120) else Color.rgb(240, 90, 90))
         dayTv.text = "${d.jobs} iş · brüt ₺${nf.format(d.gross.roundToInt())} · bonus ₺${nf.format(d.bonus.roundToInt())}\n" +
-            "~${nf.format(d.km.roundToInt())} km (teklif km'si) · yakıt ~₺${nf.format(d.fuel.roundToInt())}"
+            "~${nf.format(d.km.roundToInt())} km (teklif km'si) · yakıt ~₺${nf.format(d.fuel.roundToInt())}\n" +
+            "Martı paketi: " + (if (prefs.pkgAmortized) "çıktı ✅" else if (prefs.pkgActive) "%${(prefs.pkgNet / prefs.pkgAmount * 100).coerceIn(0f, 100f).toInt()}" else "girilmedi")
         lastOffer.text = prefs.lastOffer.ifBlank { "Henüz teklif yok" }
+        fuelInfo.text = "₺${"%.2f".format(prefs.fuelPrice)}/L · ${"%.1f".format(prefs.consumption)} L/100 km → ₺${"%.2f".format(prefs.fuelTlPerKm)}/km"
+        pkgInfo.text = prefs.pkgSummary() +
+            if (prefs.packageTlPerKm > 0f) "\nPaket payı: ₺${"%.2f".format(prefs.packageTlPerKm)}/km" else ""
+        pkgInfo.setTextColor(if (prefs.pkgAmortized) Color.rgb(80, 210, 120) else fg)
+        pkgHist.text = if (prefs.pkgHistory.isBlank()) "" else "Önceki paketler:\n" + prefs.pkgHistory
         shiftBtn.text = if (KeepAwakeService.running) "■ Vardiyayı bitir" else "▶ Vardiyayı başlat (ekran açık kalır)"
         recInfo.text = "Kayıt: ${Recorder.sizeKb(this)} KB · ${Recorder.shotCount(this)} ekran görüntüsü"
         packages.text = prefs.lastPackages.ifBlank { "-" }
@@ -195,13 +226,36 @@ class MainActivity : Activity() {
 
     private fun save() {
         fun f(et: EditText, def: Float) = et.text.toString().replace(',', '.').toFloatOrNull() ?: def
-        prefs.minTlPerKm = f(minEt, prefs.minTlPerKm)
-        prefs.goodTlPerKm = f(goodEt, prefs.goodTlPerKm)
-        prefs.fuelTlPerKm = f(fuelEt, prefs.fuelTlPerKm)
+        prefs.minNetPerKm = f(minEt, prefs.minNetPerKm)
+        prefs.goodNetPerKm = f(goodEt, prefs.goodNetPerKm)
+        prefs.expectedKmPerWeek = f(expKmEt, prefs.expectedKmPerWeek)
         prefs.maxPickupKm = f(pickupEt, prefs.maxPickupKm)
         prefs.speechRate = f(rateEt, prefs.speechRate).coerceIn(0.6f, 2.5f)
         prefs.packageFilter = pkgEt.text.toString().ifBlank { "marti" }
         toast("Kaydedildi")
+    }
+
+    private fun saveFuel() {
+        fun f(et: EditText) = et.text.toString().replace(',', '.').toFloatOrNull()
+        f(consEt)?.let { prefs.consumption = it }
+        val l = f(litEt); val a = f(amtEt)
+        if (l != null && a != null && l > 0 && a > 0) {
+            prefs.refuel(l, a)
+            Recorder.log(this, "YAKIT", "$l L · ₺$a · ₺${prefs.fuelPrice}/L")
+            litEt.setText(""); amtEt.setText("")
+            toast("Yakıt kaydedildi")
+        } else toast("Tüketim kaydedildi")
+        refresh()
+    }
+
+    private fun startPkg(type: String) {
+        val amt = pkgAmtEt.text.toString().replace(',', '.').toFloatOrNull() ?: prefs.pkgAmount
+        AlertDialog.Builder(this).setMessage("$type paket ₺${amt.toInt()} şimdi başlasın mı?")
+            .setPositiveButton("Evet") { _, _ ->
+                prefs.startPackage(amt, type)
+                Recorder.log(this, "PAKET", "Yeni $type paket ₺$amt")
+                refresh()
+            }.setNegativeButton("Vazgeç", null).show()
     }
 
     private fun shareZip() {

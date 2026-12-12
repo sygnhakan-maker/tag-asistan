@@ -16,11 +16,76 @@ class Prefs(context: Context) {
     private fun putF(k: String, v: Float) = sp.edit().putFloat(k, v).apply()
     private fun putB(k: String, v: Boolean) = sp.edit().putBoolean(k, v).apply()
 
-    // --- Kâr eşikleri ---
-    var minTlPerKm: Float get() = f("minTlPerKm", 25f); set(v) = putF("minTlPerKm", v)
-    var goodTlPerKm: Float get() = f("goodTlPerKm", 32f); set(v) = putF("goodTlPerKm", v)
-    var fuelTlPerKm: Float get() = f("fuelTlPerKm", 5.2f); set(v) = putF("fuelTlPerKm", v)
+    // --- Kâr eşikleri (NET TL/km: ücret/km − yakıt/km − paket/km) ---
+    var minNetPerKm: Float get() = f("minNetPerKm", 15f); set(v) = putF("minNetPerKm", v)
+    var goodNetPerKm: Float get() = f("goodNetPerKm", 22f); set(v) = putF("goodNetPerKm", v)
     var maxPickupKm: Float get() = f("maxPickupKm", 4f); set(v) = putF("maxPickupKm", v)
+
+    // --- Yakıt ---
+    /** Son alımdan hesaplanan litre fiyatı. */
+    var fuelPrice: Float get() = f("fuelPrice", 82.5f); set(v) = putF("fuelPrice", v)
+    /** Ortalama tüketim, L/100 km. */
+    var consumption: Float get() = f("consumption", 6.2f); set(v) = putF("consumption", v)
+    val fuelTlPerKm: Float get() = fuelPrice * consumption / 100f
+
+    var refuelHistory: String
+        get() = sp.getString("refuelHistory", "") ?: ""
+        set(v) = sp.edit().putString("refuelHistory", v).apply()
+
+    /** Yakıt alımı: litre fiyatını günceller, geçmişe yazar. */
+    fun refuel(liters: Float, amountTl: Float) {
+        if (liters <= 0f || amountTl <= 0f) return
+        fuelPrice = amountTl / liters
+        val line = "${stamp()} · ${fmt1(liters)} L · ₺${amountTl.toInt()} · ₺${fmt2(fuelPrice)}/L"
+        refuelHistory = (line + "\n" + refuelHistory).lines().take(30).joinToString("\n")
+    }
+
+    // --- Martı paketi ---
+    var pkgAmount: Float get() = f("pkgAmount", 5000f); set(v) = putF("pkgAmount", v)
+    var pkgType: String
+        get() = sp.getString("pkgType", "haftalık") ?: "haftalık"
+        set(v) = sp.edit().putString("pkgType", v).apply()
+    /** Haftalık paket başına beklenen km (paket payını km'ye bölmek için). */
+    var expectedKmPerWeek: Float get() = f("expectedKmPerWeek", 800f); set(v) = putF("expectedKmPerWeek", v)
+    val pkgStart: Long get() = sp.getLong("pkgStart", 0L)
+    val pkgNet: Float get() = sp.getFloat("pkgNet", 0f)
+    val pkgKm: Float get() = sp.getFloat("pkgKm", 0f)
+    val pkgJobs: Int get() = sp.getInt("pkgJobs", 0)
+    val pkgDoneAt: Long get() = sp.getLong("pkgDoneAt", 0L)
+    val pkgActive: Boolean get() = pkgStart > 0L
+    val pkgAmortized: Boolean get() = pkgDoneAt > 0L
+    var pkgHistory: String
+        get() = sp.getString("pkgHistory", "") ?: ""
+        set(v) = sp.edit().putString("pkgHistory", v).apply()
+
+    /** Paket çıkana kadar her km'ye düşen paket payı. */
+    val packageTlPerKm: Float
+        get() {
+            if (!pkgActive || pkgAmortized) return 0f
+            val km = if (pkgType == "günlük") expectedKmPerWeek / 7f else expectedKmPerWeek
+            return if (km > 0f) pkgAmount / km else 0f
+        }
+
+    fun startPackage(amount: Float, type: String) {
+        if (pkgActive) pkgHistory = (pkgSummary() + "\n" + pkgHistory).lines().take(20).joinToString("\n")
+        sp.edit().putFloat("pkgAmount", amount).putString("pkgType", type)
+            .putLong("pkgStart", System.currentTimeMillis())
+            .putFloat("pkgNet", 0f).putFloat("pkgKm", 0f).putInt("pkgJobs", 0)
+            .putLong("pkgDoneAt", 0L).apply()
+    }
+
+    fun pkgSummary(): String {
+        if (!pkgActive) return "Paket girilmedi"
+        val head = "${stampOf(pkgStart)} ${pkgType} ₺${pkgAmount.toInt()}"
+        return if (pkgAmortized) {
+            val hrs = (pkgDoneAt - pkgStart) / 3_600_000.0
+            val dur = if (hrs < 24) "${fmt1(hrs.toFloat())} saatte" else "${fmt1((hrs / 24).toFloat())} günde"
+            "$head · ✅ $dur, ${pkgKm.toInt()} km'de, $pkgJobs işte çıktı"
+        } else {
+            val pct = (pkgNet / pkgAmount * 100).coerceIn(0f, 100f).toInt()
+            "$head · ₺${pkgNet.toInt()} / ₺${pkgAmount.toInt()} (%$pct) · ${pkgKm.toInt()} km · $pkgJobs iş"
+        }
+    }
 
     // --- Ses ---
     var speakOffers: Boolean get() = b("speakOffers", true); set(v) = putB("speakOffers", v)
@@ -79,7 +144,17 @@ class Prefs(context: Context) {
         }
     }
 
-    fun addJob(passengerTl: Double, bonusTl: Double, km: Double) {
+    /** İşi kaydeder. Martı paketi bu işle çıktıysa true döner. */
+    fun addJob(passengerTl: Double, bonusTl: Double, km: Double): Boolean {
+        var justAmortized = false
+        if (pkgActive && !pkgAmortized) {
+            val net = (passengerTl + bonusTl - km * fuelTlPerKm).toFloat()
+            val newNet = pkgNet + net
+            val e = sp.edit().putFloat("pkgNet", newNet)
+                .putFloat("pkgKm", pkgKm + km.toFloat()).putInt("pkgJobs", pkgJobs + 1)
+            if (newNet >= pkgAmount) { e.putLong("pkgDoneAt", System.currentTimeMillis()); justAmortized = true }
+            e.apply()
+        }
         rollDay()
         sp.edit()
             .putInt("dayJobs", sp.getInt("dayJobs", 0) + 1)
@@ -87,7 +162,13 @@ class Prefs(context: Context) {
             .putFloat("dayBonus", sp.getFloat("dayBonus", 0f) + bonusTl.toFloat())
             .putFloat("dayKm", sp.getFloat("dayKm", 0f) + km.toFloat())
             .apply()
+        return justAmortized
     }
+
+    private fun stamp() = SimpleDateFormat("dd.MM HH:mm", Locale("tr", "TR")).format(Date())
+    private fun stampOf(t: Long) = SimpleDateFormat("dd.MM HH:mm", Locale("tr", "TR")).format(Date(t))
+    private fun fmt1(v: Float) = String.format(Locale("tr", "TR"), "%.1f", v)
+    private fun fmt2(v: Float) = String.format(Locale("tr", "TR"), "%.2f", v)
 
     data class Day(val jobs: Int, val gross: Float, val bonus: Float, val km: Float, val fuel: Float) {
         val net: Float get() = gross + bonus - fuel

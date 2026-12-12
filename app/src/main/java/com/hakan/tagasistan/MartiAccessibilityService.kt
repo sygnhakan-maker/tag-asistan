@@ -273,9 +273,14 @@ class MartiAccessibilityService : AccessibilityService() {
             phase = Phase.PICKUP
             cancelAccept()
             h.removeCallbacks(idleReset)
+            var amortized = false
             if (v != null) {
-                prefs.addJob(v.offer.passengerTl, v.offer.bonusTl, v.offer.totalKm)
+                amortized = prefs.addJob(v.offer.passengerTl, v.offer.bonusTl, v.offer.totalKm)
                 lastVerdict = null
+            }
+            if (amortized) {
+                Recorder.log(this, "PAKET", prefs.pkgSummary())
+                h.postDelayed({ speaker?.say("Tebrikler, Martı paketi çıkarıldı. Bundan sonrası cebine.") }, 2500)
             }
             Recorder.log(this, "YOLCULUK", "Kabul edildi · ${v?.summary() ?: "teklif bilgisi yok"}")
             Recorder.tree(this, root, pkg, "yolculuk_basladi")
