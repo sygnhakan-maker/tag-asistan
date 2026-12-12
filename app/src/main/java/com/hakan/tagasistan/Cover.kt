@@ -1,100 +1,231 @@
 package com.hakan.tagasistan
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 /**
- * Perde: vardiya açıkken Martı'nın üstünü örten sade tam ekran.
- * Üzerinde Martı adı, logosu ya da rengi yoktur. Martı arkada çalışmaya devam eder;
- * butonlar Martı'daki düğmelere erişilebilirlik komutuyla basar (dokunuş değil).
+ * Perde: vardiya açıkken Martı'nın üstünü kilit ekranı gibi görünen bir ekranla örter.
+ *  - Üstte solda saat ve tarih, sağda hava durumu ve yağmur saatleri.
+ *  - Ortada bildirim kartı gibi duran yarı saydam iş kartı (adres, süre, durum).
+ *  - Altta kilit ekranı kısayolları gibi yuvarlak düğmeler.
+ *  - Yukarı ya da yana kaydırınca Haritalar'a geçilir ([onSwipe]).
+ * Martı arkada çalışmaya devam eder; düğmeler Martı'ya erişilebilirlik komutuyla basar.
  */
-class Cover(private val ctx: Context, private val onPeek: () -> Unit) {
-
-    data class Btn(val label: String, val color: Int, val action: () -> Unit)
+class Cover(
+    private val ctx: Context,
+    private val onPeek: () -> Unit,
+    private val onSwipe: () -> Unit,
+) {
+    data class Btn(val label: String, val icon: String, val color: Int = 0, val action: () -> Unit)
 
     data class State(
-        val title: String,
+        val caption: String,
         val big: String,
-        val bigColor: Int,
-        val line: String,
-        val buttons: List<Btn>,
+        val bigColor: Int = FG,
+        val lines: List<String> = emptyList(),
         val note: String = "",
+        val cardButtons: List<Btn> = emptyList(),
+        val shortcuts: List<Btn> = emptyList(),
+        val today: String = "",
+        val extra: String = "",
     )
 
     companion object {
-        val BG: Int = Color.rgb(12, 12, 14)
-        val CARD: Int = Color.rgb(34, 34, 40)
-        val FG: Int = Color.rgb(238, 238, 240)
-        val DIM: Int = Color.rgb(140, 140, 150)
-        val GREEN: Int = Color.rgb(30, 150, 70)
-        val YELLOW: Int = Color.rgb(200, 150, 20)
-        val RED: Int = Color.rgb(190, 50, 50)
-        val BLUE: Int = Color.rgb(45, 105, 210)
-        val GRAY: Int = Color.rgb(60, 60, 68)
+        val FG: Int = Color.WHITE
+        val DIM: Int = Color.argb(200, 255, 255, 255)
+        val GREEN: Int = Color.rgb(52, 199, 89)
+        val YELLOW: Int = Color.rgb(255, 204, 0)
+        val RED: Int = Color.rgb(255, 69, 58)
+        val BLUE: Int = Color.rgb(10, 132, 255)
+        val GRAY: Int = Color.argb(110, 255, 255, 255)
+        private val CARD_BG = Color.argb(105, 0, 0, 0)
+        private val SMALL_BG = Color.argb(80, 0, 0, 0)
+        private val KEY_BG = Color.argb(70, 255, 255, 255)
+        const val BG_FILE = "perde_arka.jpg"
     }
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val density = ctx.resources.displayMetrics.density
     private val h = Handler(Looper.getMainLooper())
-    private val clockFmt = SimpleDateFormat("HH:mm", Locale("tr", "TR"))
-    private val dateFmt = SimpleDateFormat("d MMMM EEEE", Locale("tr", "TR"))
+    private val tr = Locale("tr", "TR")
+    private val clockFmt = SimpleDateFormat("HH:mm", tr)
+    private val dateFmt = SimpleDateFormat("d MMMM EEEE", tr)
 
     var isShown = false
         private set
-    private var keypadOpen = false
-    private var lastState: State? = null
+    var codeOpen = false
+        private set
+    private var lastSig = ""
+    private var lastButtonsSig = "-"
+    private var cardActions: List<Btn> = emptyList()
+    private var shortcutActions: List<Btn> = emptyList()
 
     private fun dp(v: Int) = (v * density).toInt()
 
-    private fun tv(size: Float, color: Int = FG, bold: Boolean = false) = TextView(ctx).apply {
-        textSize = size; setTextColor(color); gravity = Gravity.CENTER
-        if (bold) typeface = Typeface.DEFAULT_BOLD
+    private fun tv(size: Float, color: Int = FG, bold: Boolean = false, light: Boolean = false) = TextView(ctx).apply {
+        textSize = size; setTextColor(color)
+        typeface = when {
+            bold -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            light -> Typeface.create("sans-serif-light", Typeface.NORMAL)
+            else -> Typeface.DEFAULT
+        }
+        setShadowLayer(8f, 0f, 1f, Color.argb(120, 0, 0, 0))
+        includeFontPadding = false
     }
 
-    private val clockTv = tv(64f, FG, true)
-    private val dateTv = tv(16f, DIM)
-    private val titleTv = tv(15f, DIM, true)
-    private val bigTv = tv(46f, FG, true)
-    private val lineTv = tv(17f, FG)
-    private val noteTv = tv(15f, YELLOW, true)
-    private val btnBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private fun rounded(color: Int, radiusDp: Int) = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(radiusDp).toFloat()
+    }
 
-    private val peekTv = tv(14f, DIM).apply {
-        text = "Alttaki uygulamayı göster"
-        setPadding(dp(12), dp(14), dp(12), dp(14))
+    // ------------------------------------------------------------ görünümler
+
+    private val bgImage = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+    private val scrim = View(ctx).apply { setBackgroundColor(Color.argb(60, 0, 0, 0)) }
+
+    private val clockTv = tv(78f, FG, light = true)
+    private val dateTv = tv(17f, FG).apply { setPadding(0, dp(6), 0, 0) }
+    private val wTempTv = tv(30f, FG, light = true).apply { gravity = Gravity.END }
+    private val wLabelTv = tv(14f, FG).apply { gravity = Gravity.END }
+    private val wRainTv = tv(13f, FG).apply { gravity = Gravity.END; setPadding(0, dp(6), 0, 0) }
+    private val wNextTv = tv(12f, DIM).apply { gravity = Gravity.END }
+
+    private val header = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        val left = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(clockTv); addView(dateTv)
+        }
+        val right = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+            setPadding(dp(8), dp(14), 0, 0)
+            addView(wTempTv); addView(wLabelTv); addView(wRainTv); addView(wNextTv)
+        }
+        addView(left, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f))
+        addView(right, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    }
+
+    // Küçük bildirim kartı: bugünün özeti ve sıradaki iş
+    private val todayTv = tv(14f, FG)
+    private val extraTv = tv(14f, FG).apply { setPadding(0, dp(4), 0, 0) }
+    private val smallCard = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(SMALL_BG, 18)
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        addView(todayTv); addView(extraTv)
+    }
+
+    // Ana iş kartı
+    private val captionTv = tv(13f, DIM)
+    private val bigTv = tv(30f, FG, bold = true).apply { setPadding(0, dp(4), 0, dp(4)) }
+    private val linesTv = tv(15f, FG).apply { setLineSpacing(dp(3).toFloat(), 1f) }
+    private val noteTv = tv(14f, YELLOW, bold = true).apply { setPadding(0, dp(6), 0, 0) }
+    private val cardBtnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
+    private val mainCard = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(CARD_BG, 22)
+        setPadding(dp(18), dp(14), dp(18), dp(16))
+        addView(captionTv); addView(bigTv); addView(linesTv); addView(noteTv); addView(cardBtnRow)
+    }
+
+    // Kod kartı
+    private val codeTitleTv = tv(13f, DIM).apply { text = "Yolcunun kodu" }
+    private val codeDigitsTv = tv(40f, FG, bold = true).apply { gravity = Gravity.CENTER; letterSpacing = 0.3f }
+    private val codeStatusTv = tv(14f, YELLOW).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, dp(6)) }
+    private val keyBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val codeCard = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(CARD_BG, 22)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        visibility = View.GONE
+        addView(codeTitleTv); addView(codeDigitsTv); addView(codeStatusTv); addView(keyBox)
+    }
+
+    private val shortcutRow = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+        setPadding(0, dp(14), 0, dp(6))
+    }
+
+    private val hintTv = tv(12f, DIM).apply {
+        text = "Kilidi açmak için kaydırın"
+        gravity = Gravity.CENTER
+    }
+    private val peekTv = tv(12f, DIM).apply {
+        text = "Alttakini göster"
+        setPadding(dp(4), dp(10), dp(4), dp(10))
         setOnClickListener { onPeek() }
     }
+    private val bottomRow = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(View(ctx), LinearLayout.LayoutParams(dp(90), 1))
+        addView(hintTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(peekTv, LinearLayout.LayoutParams(dp(90), LinearLayout.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.END })
+        peekTv.gravity = Gravity.END
+    }
 
-    private val root = LinearLayout(ctx).apply {
+    private val content = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(BG)
-        setPadding(dp(18), dp(40), dp(18), dp(18))
-        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dp(22), dp(44), dp(22), dp(18))
+        addView(header)
+        addView(View(ctx), LinearLayout.LayoutParams(1, 0, 1f))
+        addView(smallCard, mlp(bottom = 10))
+        addView(mainCard, mlp())
+        addView(codeCard, mlp())
+        addView(shortcutRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(bottomRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun mlp(bottom: Int = 0) = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+    ).apply { setMargins(0, 0, 0, dp(bottom)) }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private val root = FrameLayout(ctx).apply {
+        setBackgroundColor(Color.BLACK)
+        addView(bgImage, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(scrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(content, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         isClickable = true   // altına dokunuş geçmesin
-        addView(clockTv)
-        addView(dateTv)
-        addView(View(ctx), LinearLayout.LayoutParams(1, 0, 1f))
-        addView(titleTv)
-        addView(bigTv)
-        addView(lineTv)
-        addView(noteTv)
-        addView(View(ctx), LinearLayout.LayoutParams(1, 0, 1f))
-        addView(btnBox, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        addView(peekTv)
+        var dx0 = 0f; var dy0 = 0f
+        setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { dx0 = e.rawX; dy0 = e.rawY; true }
+                MotionEvent.ACTION_UP -> {
+                    val dx = e.rawX - dx0; val dy = e.rawY - dy0
+                    if (!codeOpen && (dy < -dp(140) || abs(dx) > dp(160))) onSwipe()
+                    true
+                }
+                else -> true
+            }
+        }
     }
 
     private val lp = WindowManager.LayoutParams(
@@ -109,12 +240,64 @@ class Cover(private val ctx: Context, private val onPeek: () -> Unit) {
 
     private val clockTick = object : Runnable {
         override fun run() {
-            val now = Date()
-            clockTv.text = clockFmt.format(now)
-            dateTv.text = dateFmt.format(now)
-            if (isShown) h.postDelayed(this, 15_000)
+            updateClock()
+            if (isShown) h.postDelayed(this, 10_000)
         }
     }
+
+    init { loadBackground() }
+
+    private fun updateClock() {
+        val now = Date()
+        clockTv.text = clockFmt.format(now)
+        dateTv.text = dateFmt.format(now)
+        val w = Weather.now
+        if (w != null) {
+            wTempTv.text = "${w.icon} ${w.tempC}°"
+            wLabelTv.text = w.label
+            wRainTv.text = w.rainLine
+            wNextTv.text = w.rainNext
+            wNextTv.visibility = if (w.rainNext.isBlank()) View.GONE else View.VISIBLE
+        } else {
+            wTempTv.text = ""; wLabelTv.text = ""; wRainTv.text = ""; wNextTv.visibility = View.GONE
+        }
+    }
+
+    // ------------------------------------------------------------ arka plan
+
+    /** Kullanıcının seçtiği resim, yoksa kilit ekranına benzeyen renkli bir desen. */
+    fun loadBackground() {
+        val f = File(ctx.filesDir, BG_FILE)
+        val dm = ctx.resources.displayMetrics
+        val bmp: Bitmap? = if (f.exists()) try {
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(f.path, o)
+            var s = 1
+            while (o.outWidth / (s * 2) >= dm.widthPixels && o.outHeight / (s * 2) >= dm.heightPixels) s *= 2
+            BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })
+        } catch (_: Exception) { null } else null
+        bgImage.setImageBitmap(bmp ?: defaultWallpaper(dm.widthPixels / 2, dm.heightPixels / 2))
+    }
+
+    private fun defaultWallpaper(w: Int, hgt: Int): Bitmap {
+        val b = Bitmap.createBitmap(w.coerceAtLeast(10), hgt.coerceAtLeast(10), Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.shader = LinearGradient(0f, 0f, w.toFloat(), hgt.toFloat(),
+            intArrayOf(Color.rgb(16, 28, 66), Color.rgb(78, 42, 132), Color.rgb(196, 86, 120), Color.rgb(242, 160, 102)),
+            floatArrayOf(0f, 0.45f, 0.78f, 1f), Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w.toFloat(), hgt.toFloat(), p)
+        fun blob(cx: Float, cy: Float, r: Float, color: Int) {
+            p.shader = RadialGradient(cx, cy, r, color, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawCircle(cx, cy, r, p)
+        }
+        blob(w * 0.15f, hgt * 0.25f, w * 0.8f, Color.argb(120, 40, 120, 200))
+        blob(w * 0.9f, hgt * 0.55f, w * 0.7f, Color.argb(110, 230, 90, 160))
+        blob(w * 0.3f, hgt * 0.95f, w * 0.9f, Color.argb(120, 255, 170, 90))
+        return b
+    }
+
+    // ------------------------------------------------------------ göster / gizle
 
     fun show() {
         if (isShown) return
@@ -132,106 +315,142 @@ class Cover(private val ctx: Context, private val onPeek: () -> Unit) {
         if (!isShown) return
         try { wm.removeView(root) } catch (_: Exception) {}
         isShown = false
-        keypadOpen = false
         h.removeCallbacks(clockTick)
     }
 
-    /** Kısa süre dokunuşları alttaki uygulamaya geçirir (kaydırma hareketi için). */
-    fun passThrough(ms: Long) {
-        if (!isShown) return
-        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        try { wm.updateViewLayout(root, lp) } catch (_: Exception) {}
-        h.postDelayed({
-            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            if (isShown) try { wm.updateViewLayout(root, lp) } catch (_: Exception) {}
-        }, ms)
-    }
+    // ------------------------------------------------------------ çizim
 
-    /** Aynı içerik tekrar gelirse butonları yeniden kurma (dokunuş yarıda kalmasın). */
-    private fun keyOf(s: State) =
-        listOf(s.title, s.big, s.bigColor.toString(), s.line, s.note).joinToString("|") +
-            "|" + s.buttons.joinToString(",") { it.label + it.color }
+    private fun sigOf(s: State) = listOf(
+        s.caption, s.big, s.bigColor.toString(), s.lines.joinToString("¦"), s.note, s.today, s.extra,
+        s.cardButtons.joinToString(",") { it.label + it.color }, s.shortcuts.joinToString(",") { it.label },
+    ).joinToString("|")
 
     fun render(s: State) {
-        if (keypadOpen) return
-        val old = lastState
-        if (old != null && keyOf(old) == keyOf(s) && btnBox.childCount > 0) {
-            lastState = s   // eylemler güncel kalsın
-            currentButtons = s.buttons
-            return
-        }
-        lastState = s
-        currentButtons = s.buttons
-        titleTv.text = s.title
+        updateClock()
+        if (codeOpen) { cardActions = s.cardButtons; shortcutActions = s.shortcuts; return }
+        cardActions = s.cardButtons
+        shortcutActions = s.shortcuts
+        val sig = sigOf(s)
+        if (sig == lastSig) return
+        lastSig = sig
+
+        todayTv.text = s.today
+        todayTv.visibility = if (s.today.isBlank()) View.GONE else View.VISIBLE
+        extraTv.text = s.extra
+        extraTv.visibility = if (s.extra.isBlank()) View.GONE else View.VISIBLE
+        smallCard.visibility = if (s.today.isBlank() && s.extra.isBlank()) View.GONE else View.VISIBLE
+
+        captionTv.text = s.caption
         bigTv.text = s.big
         bigTv.setTextColor(s.bigColor)
-        lineTv.text = s.line
+        bigTv.visibility = if (s.big.isBlank()) View.GONE else View.VISIBLE
+        linesTv.text = s.lines.joinToString("\n")
+        linesTv.visibility = if (s.lines.isEmpty()) View.GONE else View.VISIBLE
         noteTv.text = s.note
         noteTv.visibility = if (s.note.isBlank()) View.GONE else View.VISIBLE
-        btnBox.removeAllViews()
-        s.buttons.withIndex().chunked(2).forEach { row ->
-            val r = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            row.forEach { (i, b) ->
-                val v = button(b)
-                v.setOnClickListener { currentButtons.getOrNull(i)?.action?.invoke() }
-                r.addView(v, rowParams())
+
+        val newButtons = s.shortcuts.joinToString(",") { it.label } + s.cardButtons.joinToString(",") { it.label + it.color }
+        if (newButtons != lastButtonsSig) { lastButtonsSig = newButtons; rebuildButtons(s) }
+    }
+
+    private fun rebuildButtons(s: State) {
+        cardBtnRow.removeAllViews()
+        s.cardButtons.forEachIndexed { i, b ->
+            val v = tv(20f, Color.WHITE, bold = true).apply {
+                text = b.label; gravity = Gravity.CENTER
+                background = rounded(if (b.color != 0) b.color else GRAY, 18)
+                setOnClickListener { cardActions.getOrNull(i)?.action?.invoke() }
             }
-            btnBox.addView(r)
+            cardBtnRow.addView(v, LinearLayout.LayoutParams(0, dp(68), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
         }
-    }
+        cardBtnRow.visibility = if (s.cardButtons.isEmpty()) View.GONE else View.VISIBLE
 
-    private var currentButtons: List<Btn> = emptyList()
-
-    private fun rowParams() = LinearLayout.LayoutParams(0, dp(78), 1f).apply {
-        setMargins(dp(5), dp(5), dp(5), dp(5))
-    }
-
-    private fun button(b: Btn) = tv(20f, Color.WHITE, true).apply {
-        text = b.label
-        background = GradientDrawable().apply { setColor(b.color); cornerRadius = dp(18).toFloat() }
-        setOnClickListener { b.action() }
-    }
-
-    /** 4 haneli kod için tuş takımı. Tamam'a basınca [onDone] çağrılır. */
-    fun showKeypad(title: String, onDone: (String) -> Unit) {
-        if (!isShown) return
-        keypadOpen = true
-        var code = ""
-        titleTv.text = title
-        bigTv.text = "_ _ _ _"
-        bigTv.setTextColor(FG)
-        lineTv.text = ""
-        noteTv.visibility = View.GONE
-        fun refresh() {
-            bigTv.text = (code + "____".drop(code.length)).toCharArray().joinToString(" ")
+        shortcutRow.removeAllViews()
+        s.shortcuts.forEachIndexed { i, b ->
+            val col = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                val circle = tv(24f, Color.WHITE).apply {
+                    text = b.icon; gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(if (b.color != 0) b.color else KEY_BG)
+                    }
+                }
+                addView(circle, LinearLayout.LayoutParams(dp(66), dp(66)))
+                addView(tv(12f, FG).apply { text = b.label; gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) })
+                setOnClickListener { shortcutActions.getOrNull(i)?.action?.invoke() }
+                circle.setOnClickListener { shortcutActions.getOrNull(i)?.action?.invoke() }
+            }
+            shortcutRow.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
-        btnBox.removeAllViews()
-        val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "Sil", "0", "Tamam")
+        shortcutRow.visibility = if (s.shortcuts.isEmpty()) View.INVISIBLE else View.VISIBLE
+    }
+
+    // ------------------------------------------------------------ kod kartı
+
+    private var code = ""
+    private var onCodeDone: ((String) -> Unit)? = null
+
+    /** Kod kartını açar. Tuşla 4 hane girilince [onDone] çağrılır; Vazgeç'te boş metinle. */
+    fun openCode(status: String, onDone: (String) -> Unit) {
+        onCodeDone = onDone
+        code = ""
+        codeOpen = true
+        refreshDigits()
+        codeStatusTv.text = status
+        if (keyBox.childCount == 0) buildKeypad()
+        mainCard.visibility = View.GONE
+        smallCard.visibility = View.GONE
+        shortcutRow.visibility = View.GONE
+        codeCard.visibility = View.VISIBLE
+    }
+
+    fun setCodeStatus(text: String) { codeStatusTv.text = text }
+
+    fun showCode(digits: String) { code = digits.take(4); refreshDigits() }
+
+    fun closeCode() {
+        if (!codeOpen) return
+        codeOpen = false
+        onCodeDone = null
+        codeCard.visibility = View.GONE
+        mainCard.visibility = View.VISIBLE
+        shortcutRow.visibility = View.VISIBLE
+        lastSig = ""          // sonraki çizimde her şey yenilensin
+        lastButtonsSig = "-"
+    }
+
+    private fun refreshDigits() {
+        codeDigitsTv.text = (code + "____".drop(code.length)).toCharArray().joinToString(" ")
+    }
+
+    private fun buildKeypad() {
+        val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "Sil", "0", "Vazgeç")
         keys.chunked(3).forEach { row ->
             val r = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             row.forEach { k ->
-                val color = when (k) { "Tamam" -> GREEN; "Sil" -> GRAY; else -> CARD }
-                r.addView(button(Btn(k, color) {
-                    when (k) {
-                        "Sil" -> code = code.dropLast(1)
-                        "Tamam" -> if (code.length == 4) {
-                            keypadOpen = false
-                            lastState = null
-                            onDone(code)
-                        }
-                        else -> if (code.length < 4) code += k
-                    }
-                    refresh()
-                }), LinearLayout.LayoutParams(0, dp(70), 1f).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) })
+                val v = tv(if (k.length > 1) 16f else 24f, Color.WHITE).apply {
+                    text = k; gravity = Gravity.CENTER
+                    background = rounded(if (k == "Vazgeç") Color.argb(90, 255, 69, 58) else KEY_BG, 16)
+                    setOnClickListener { key(k) }
+                }
+                r.addView(v, LinearLayout.LayoutParams(0, dp(58), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
             }
-            btnBox.addView(r)
+            keyBox.addView(r)
         }
-        val cancel = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        cancel.addView(button(Btn("Vazgeç", GRAY) {
-            keypadOpen = false
-            lastState = null
-            onDone("")
-        }), rowParams())
-        btnBox.addView(cancel)
+    }
+
+    private fun key(k: String) {
+        when (k) {
+            "Sil" -> code = code.dropLast(1)
+            "Vazgeç" -> { val cb = onCodeDone; closeCode(); cb?.invoke(""); return }
+            else -> if (code.length < 4) code += k
+        }
+        refreshDigits()
+        if (code.length == 4) {
+            val c = code
+            onCodeDone?.invoke(c)
+        }
     }
 }

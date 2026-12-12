@@ -32,7 +32,11 @@ object Reports {
         val gross: Double, val bonus: Double,
         val fuelTl: Double, val pkgTl: Double, val fuelBought: Double,
         val expenses: Map<String, Double> = emptyMap(),
+        /** Bankaya havale ile gelen ve bir işle eşleşen ödemeler. */
+        val transferIn: Double = 0.0,
     ) {
+        /** Yolcudan alınan − havale = elden (nakit) alınan. */
+        val cashIn get() = (gross - transferIn).coerceAtLeast(0.0)
         /** Yakıt hariç harcamalar (yakıt zaten km × fiyat olarak düşülüyor). */
         val otherExpenses get() = expenses.filterKeys { it != "Yakıt" }.values.sum()
         val pocket get() = net - otherExpenses
@@ -89,7 +93,8 @@ object Reports {
             title, from, to, shifts.size, online, empty, pick, trip,
             done.size, jobs.size - done.size,
             done.sumOf { it.optDouble("passenger", 0.0) }, done.sumOf { it.optDouble("bonus", 0.0) },
-            kmForFuel * p.fuelTlPerKm, pkg, fuelBought, exp
+            kmForFuel * p.fuelTlPerKm, pkg, fuelBought, exp,
+            Expenses.transferTotal(ctx, done.map { it.optLong("accepted") }.toSet()),
         )
     }
 
@@ -112,6 +117,7 @@ object Reports {
         append("Saat başı net:  ${money(t.netPerHour)}\n")
         append("────────────────────\n")
         append("Yolcudan alınan: ${money(t.gross)}\n")
+        append("  nakit ${money(t.cashIn)} · havale ${money(t.transferIn)}\n")
         append("Uzak eşleşme bonusu: ${money(t.bonus)}\n")
         append("Yakıt (km × fiyat): −${money(t.fuelTl)}\n")
         if (t.pkgTl > 0) append("Martı paketi: −${money(t.pkgTl)}\n")
@@ -141,14 +147,16 @@ object Reports {
 
     fun jobsCsv(ctx: Context, from: Long, to: Long = Long.MAX_VALUE): String = buildString {
         append('﻿')
-        append("Tarih;Saat;Durum;Seviye;Teklif ücreti;Yolcudan;Bonus;Teklif km;GPS km;TL/km;Net\n")
+        append("Tarih;Saat;Durum;Seviye;Teklif ücreti;Yolcudan;Bonus;Teklif km;GPS km;TL/km;Net;Ödeme\n")
+        val paid = Store.readAll(ctx, Expenses.PAYMENTS).map { it.optLong("job") }.toSet()
         Store.readAll(ctx, Store.JOBS).filter { it.optLong("accepted") in from until to }.forEach { j ->
             val t = Date(j.optLong("accepted"))
             val gps = j.optDouble("gpsPickupKm", 0.0) + j.optDouble("gpsTripKm", 0.0)
             fun n(v: Double) = String.format(tr, "%.1f", v)
             append("${dayFmt.format(t)};${timeFmt.format(t)};${j.optString("status")};${j.optString("level")};")
             append("${n(j.optDouble("fare", 0.0))};${n(j.optDouble("passenger", 0.0))};${n(j.optDouble("bonus", 0.0))};")
-            append("${n(j.optDouble("offerKm", 0.0))};${n(gps)};${n(j.optDouble("tlPerKm", 0.0))};${n(j.optDouble("net", 0.0))}\n")
+            append("${n(j.optDouble("offerKm", 0.0))};${n(gps)};${n(j.optDouble("tlPerKm", 0.0))};${n(j.optDouble("net", 0.0))};")
+            append((if (j.optLong("accepted") in paid) "Havale" else j.optString("payMethod", "Nakit").ifBlank { "Nakit" }) + "\n")
         }
     }
 

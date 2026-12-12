@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private var speaker: Speaker? = null
     private val h = Handler(Looper.getMainLooper())
     private val tr = Locale("tr", "TR")
+    private val REQ_BG = 31
 
     // renkler
     private val bgDark = Color.rgb(16, 16, 19)
@@ -357,7 +358,7 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             toast("Yüklü uygulamalar → TAG Asistan → Aç")
         })
-        col.addView(button("2) İzinleri ver (konum, arama, bildirim)", card) { askPermissions() })
+        col.addView(button("2) İzinleri ver (konum, arama, mikrofon, bildirim)", card) { askPermissions() })
         col.addView(button("Üstte göster izni" + (if (Settings.canDrawOverlays(this)) " ✓" else ""), card) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
@@ -387,10 +388,37 @@ class MainActivity : Activity() {
 
         if (Features.MARTI_AUTOMATION) {
             col.addView(section("Perde"))
-            col.addView(tv("Vardiya açıkken Martı'nın üstünü sade bir ekranla örter. Kabul, yol tarifi, arama, kod ve bitir perdeden yapılır. Selfie ekranında perde kendiliğinden kalkar.", 13f, false, dim))
+            col.addView(tv("Vardiya açıkken Martı'nın ve arama ekranının üstünü kilit ekranı gibi görünen bir ekranla örter. Kabul, yol tarifi, arama, kod ve bitir perdeden yapılır. Yukarı kaydırınca Haritalar açılır; baloncuğa dokununca perde geri gelir. Selfie ekranında perde kendiliğinden kalkar.", 13f, false, dim))
             col.addView(sw("Perde modu", prefs.cover) {
                 prefs.cover = it; MartiAccessibilityService.instance?.applyPrefs()
             })
+            col.addView(button("Perde arka planı: galeriden resim seç", card) {
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE); type = "image/*"
+                    }, REQ_BG)
+                } catch (_: Exception) { toast("Galeri açılamadı") }
+            })
+            col.addView(button("Perde arka planını varsayılana döndür", card) {
+                File(filesDir, Cover.BG_FILE).delete()
+                MartiAccessibilityService.instance?.applyPrefs()
+                toast("Varsayılan arka plan")
+            })
+
+            col.addView(section("Yolcuya varınca"))
+            col.addView(sw("Yolcuya yaklaşınca Adresteyim'e otomatik bas", prefs.autoArrive) { prefs.autoArrive = it })
+            col.addView(label("Kaç metre kala (100–300)"))
+            val arriveE = num(prefs.arriveMeters); col.addView(arriveE)
+            col.addView(button("Mesafeyi kaydet", card) {
+                val v = arriveE.text.toString().replace(',', '.').toFloatOrNull()
+                if (v != null) { prefs.arriveMeters = v.coerceIn(50f, 500f); toast("${prefs.arriveMeters.roundToInt()} m kaydedildi") }
+            })
+            col.addView(sw("Adresteyim'den sonra yolcuyu hoparlörden ara", prefs.callOnArrive) { prefs.callOnArrive = it })
+            col.addView(sw("Kodu sesle al (mikrofon)", prefs.voiceCode) { prefs.voiceCode = it })
+            col.addView(tv(
+                if (prefs.linkSeen) "Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geliyor ✓ (kesin konum)"
+                else "Daha kesin konum için: Martı'da Yol Tarifi'ne bas, çıkan listede \"TAG Asistan (rota)\" ve \"Her zaman\" seç. Seçilmezse adres kullanılır.",
+                13f, false, dim))
 
             col.addView(section("Otomasyon (kişisel)"))
             col.addView(sw("Talep bildirimi gelince teklifi öne getir (ekran kapalıysa uyandırır)", prefs.openOfferNotification) { prefs.openOfferNotification = it })
@@ -525,10 +553,26 @@ class MainActivity : Activity() {
         }, "Kayıtları gönder"))
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_BG || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            contentResolver.openInputStream(uri)?.use { inp ->
+                File(filesDir, Cover.BG_FILE).outputStream().use { inp.copyTo(it) }
+            }
+            MartiAccessibilityService.instance?.applyPrefs()
+            toast("Perde arka planı değişti")
+        } catch (e: Exception) {
+            toast("Resim alınamadı: ${e.message}")
+        }
+    }
+
     private fun askPermissions() {
         val perms = mutableListOf(
             Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
-            Manifest.permission.CALL_PHONE,
+            Manifest.permission.CALL_PHONE, Manifest.permission.RECORD_AUDIO,
         )
         if (Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.POST_NOTIFICATIONS
         requestPermissions(perms.toTypedArray(), 7)

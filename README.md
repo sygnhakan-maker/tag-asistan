@@ -1,5 +1,7 @@
 # TAG Asistan
 
+> **v0.6** · Kilit ekranı görünümlü perde (saat, hava durumu, yağmur saatleri, alış/varış adresi), adım adım kontrol edilen iş akışları, yolcuya yaklaşınca otomatik Adresteyim + hoparlörden arama, sesle 4 haneli kod, Haritalar'da doğrudan yeni rota, sıradaki işe otomatik geçiş, Enpara gelen para/harcama takibi (nakit/havale ayrımı).
+>
 > **v0.4** · Vardiya (GPS km), anlık/günlük/haftalık/aylık rapor, saat önerileri, yakıt ve Martı paketi amorti takibi, sade "Asistan" baloncuğu, uygulama içi güncelleme.
 >
 > **İki katman:** Çekirdek (takip, rapor, analiz; yayınlanabilir) + kişisel Martı otomasyonları (`Features.MARTI_AUTOMATION`).
@@ -18,8 +20,9 @@ Martı TAG Sürücü için kişisel yardımcı Android uygulaması.
 
 ## Ne yapmaz
 
-- **Hiçbir işi senin yerine kabul etmez, hiçbir butona basmaz.** Karar her zaman sende.
+- Kişisel otomasyonlar (otomatik kabul, Adresteyim, kod, arama) ayarlardan açılır; kapalıyken hiçbir butona basmaz.
 - Okuduğu hiçbir şeyi internete göndermez. Kayıt sadece telefonda durur; sen paylaşırsan gider.
+  Tek istisna hava durumu: yaklaşık konum Open-Meteo'ya gönderilir (hesap/anahtar yok).
 
 ## Kurulum
 

@@ -1,0 +1,121 @@
+package com.hakan.tagasistan
+
+/**
+ * Martı ekranlarını yazılardan tanır. Android'e bağlı değildir (test edilebilir).
+ * Kaynak: 12.12.2026 kayıtlarındaki ekran ağaçları (Martı v2.48.3).
+ */
+object MartiScreen {
+
+    /** Bir bacak: "8 dk (2.6 km) uzaklıkta" + altındaki adres. */
+    data class Leg(val min: Int?, val km: Double?, val address: String) {
+        /** "KADIKÖY, Ardıç Sk. 6B, 34744 Kadıköy/İstanbul,..." → "Kadıköy, Ardıç Sk. 6B" */
+        val short: String get() = shortAddress(address)
+    }
+
+    private val legRe = Regex("""(\d+)\s*dk\s*\(([\d.,]+)\s*(km|m)\)\s*uzaklıkta""", RegexOption.IGNORE_CASE)
+
+    fun legs(t: List<String>): List<Leg> {
+        val out = ArrayList<Leg>()
+        t.forEachIndexed { i, s ->
+            if (!s.contains("uzaklıkta", true)) return@forEachIndexed
+            val m = legRe.find(s)
+            val min = m?.groupValues?.get(1)?.toIntOrNull()
+            val km = m?.let {
+                val v = it.groupValues[2].replace(',', '.').toDoubleOrNull()
+                if (v != null && it.groupValues[3].equals("m", true)) v / 1000.0 else v
+            }
+            // Adres aynı satırda "... uzaklıkta | ADRES" olabilir ya da bir sonraki öğededir
+            val after = s.substringAfter("uzaklıkta", "").trim().trimStart('|', ' ', '\n')
+            val addr = after.ifBlank { t.getOrNull(i + 1)?.takeIf { !it.contains("uzaklıkta", true) } ?: "" }
+            out += Leg(min, km, addr.trim())
+        }
+        return out
+    }
+
+    /** Ekrandaki "Ödeme Yöntemi" yanındaki değer: "Nakit", "Kart" vb. */
+    fun paymentMethod(t: List<String>): String? {
+        val i = t.indexOfFirst { it.equals("Ödeme Yöntemi", true) }
+        if (i < 0) return null
+        return t.getOrNull(i + 1)?.takeIf { it.length in 2..30 && !it.contains("uzaklıkta", true) }
+    }
+
+    fun shortAddress(a: String): String {
+        val clean = a.replace("...", "").replace("…", "").trim().trimEnd(',')
+        val parts = clean.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return ""
+        val district = districtName(parts[0])
+        val street = parts.drop(1).firstOrNull { p -> !p.contains("/") && !p.matches(Regex("""\d{5}.*""")) && !p.equals("Türkiye", true) }
+        return if (street != null) "$district, $street" else district
+    }
+
+    private val TR = java.util.Locale("tr", "TR")
+
+    /** Martı ilçeyi büyük harfle ve bazen yanlış "I" ile yazıyor (ATAŞEHIR). Bilinen adla düzelt. */
+    private val DISTRICTS = listOf(
+        "Adalar", "Arnavutköy", "Ataşehir", "Avcılar", "Bağcılar", "Bahçelievler", "Bakırköy", "Başakşehir",
+        "Bayrampaşa", "Beşiktaş", "Beykoz", "Beylikdüzü", "Beyoğlu", "Büyükçekmece", "Çatalca", "Çekmeköy",
+        "Esenler", "Esenyurt", "Eyüpsultan", "Fatih", "Gaziosmanpaşa", "Güngören", "Kadıköy", "Kağıthane",
+        "Kartal", "Küçükçekmece", "Maltepe", "Pendik", "Sancaktepe", "Sarıyer", "Silivri", "Sultanbeyli",
+        "Sultangazi", "Şile", "Şişli", "Tuzla", "Ümraniye", "Üsküdar", "Zeytinburnu",
+    )
+
+    private fun fold(s: String) = s.uppercase(TR).replace('İ', 'I')
+
+    fun districtName(raw: String): String {
+        val f = fold(raw.trim())
+        DISTRICTS.firstOrNull { fold(it) == f }?.let { return it }
+        return raw.trim().lowercase(TR).replaceFirstChar { it.titlecase(TR) }
+    }
+
+    // ------------------------------------------------------------ ekran türleri
+
+    /** Yolculuk alt paneli (ana yolculuk ekranı): Yol Tarifi + Adresteyim/Kodu Gir/Bitir. */
+    fun isTripSheet(t: List<String>) =
+        t.any { it.equals("Yol Tarifi", true) } &&
+            t.any { isArrivedLabel(it) || it.equals("Kodu Gir", true) || it.equals("Bitir", true) }
+
+    /** "Adresteyim", "76%, Adresteyim\n3", "-8%, Adresteyim" */
+    fun isArrivedLabel(s: String) = s.contains("Adresteyim", true) && s.length < 40
+
+    fun hasCodeButton(t: List<String>) = t.any { it.equals("Kodu Gir", true) }
+    fun hasFinishButton(t: List<String>) = t.any { it.equals("Bitir", true) }
+    fun hasArrivedButton(t: List<String>) = t.any { isArrivedLabel(it) }
+
+    /** Yolcuyla sohbet ekranı: "O. T. (4.0 ★) | Yolcuyu Ara | ..." (yazı kutusu var, Yol Tarifi yok). */
+    fun isChat(t: List<String>) =
+        t.any { it.equals("Yolcuyu Ara", false) } && t.none { it.equals("Yol Tarifi", true) } &&
+            t.none { it.contains("Yolculuk Planlayıcı", true) }
+
+    fun isPlanner(t: List<String>) = t.any { it.contains("Yolculuk Planlayıcı", true) }
+
+    fun isCodeScreen(t: List<String>) = t.any { it.contains("Yolculuk Doğrulaması", true) }
+
+    fun isFinished(t: List<String>) = t.any { it.contains("Yolculuk sona erdi", true) }
+
+    fun isPrefsDialog(t: List<String>) = t.any { it.contains("Bu tercihlere uyum", true) }
+
+    fun isFinishConfirm(t: List<String>) = t.any { it.contains("bitirmek istediğine emin", true) }
+
+    fun isRequestGone(t: List<String>) = t.any { it.contains("talep artık geçerli değil", true) }
+
+    /** Kod ekranında yanlış kod uyarısı. */
+    fun isWrongCode(t: List<String>) = t.any {
+        it.contains("hatalı", true) || it.contains("yanlış", true) || it.contains("geçersiz", true) ||
+            it.contains("tekrar dene", true)
+    }
+
+    fun isIdle(t: List<String>) =
+        t.any {
+            it.contains("Yolcu aranıyor", true) || it.contains("Yol arkadaşı aranıyor", true) ||
+                it.contains("Değerlendirilmemiş", true)
+        } || (t.any { it.equals("Müsait", true) } && t.any { it.equals("Meşgul", true) })
+
+    /** "İ. Ç.(4.63 ★)\n₺600" → "İÇ" */
+    fun passengerKey(t: List<String>): String? =
+        t.firstOrNull { it.contains("★") && it.contains("(") }
+            ?.substringBefore("(")?.replace(".", "")?.replace(" ", "")?.trim()?.takeIf { it.isNotBlank() }
+
+    /** "O. T.(4.0 ★)\n₺380" → "O. T." */
+    fun passengerName(t: List<String>): String? =
+        t.firstOrNull { it.contains("★") && it.contains("(") }?.substringBefore("(")?.trim()?.takeIf { it.isNotBlank() }
+}

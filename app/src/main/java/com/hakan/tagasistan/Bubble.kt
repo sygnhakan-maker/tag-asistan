@@ -14,10 +14,11 @@ import kotlin.math.abs
 
 /**
  * Her uygulamanın üstünde duran, sürüklenebilir sade asistan baloncuğu.
+ * Dokununca perde geri gelir, basılı tutunca uygulama açılır.
  * Üzerinde sadece "Asistan" yazar; rakam ya da uygulama adı göstermez.
  * Durum, çevresindeki ışık halkasının renginden anlaşılır.
  */
-class Bubble(private val ctx: Context, private val onTap: () -> Unit) {
+class Bubble(private val ctx: Context, private val onTap: () -> Unit, private val onLongPress: () -> Unit = {}) {
 
     enum class Mode(val color: Int) {
         IDLE(Color.rgb(120, 120, 130)),
@@ -64,10 +65,12 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit) {
     @SuppressLint("ClickableViewAccessibility")
     private fun attachDrag() {
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
+        var downAt = 0L
         view.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; moved = false; true
+                    downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; moved = false
+                    downAt = System.currentTimeMillis(); true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
@@ -79,7 +82,10 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit) {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) onTap(); true
+                    if (!moved) {
+                        if (System.currentTimeMillis() - downAt > 700) onLongPress() else onTap()
+                    }
+                    true
                 }
                 else -> false
             }

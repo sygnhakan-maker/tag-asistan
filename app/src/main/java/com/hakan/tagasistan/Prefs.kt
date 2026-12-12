@@ -112,6 +112,15 @@ class Prefs(private val context: Context) {
     var acceptDelaySec: Float get() = f("acceptDelaySec", 3f); set(v) = putF("acceptDelaySec", v)
     /** Perde modu: vardiya açıkken Martı'nın üstünü sade bir ekranla örter. */
     var cover: Boolean get() = b("cover", true); set(v) = putB("cover", v)
+    /** Yolcuya bu kadar metre kala Adresteyim'e otomatik bas. */
+    var autoArrive: Boolean get() = b("autoArrive", true); set(v) = putB("autoArrive", v)
+    var arriveMeters: Float get() = f("arriveMeters", 150f); set(v) = putF("arriveMeters", v)
+    /** Adresteyim'den sonra yolcuyu ara. */
+    var callOnArrive: Boolean get() = b("callOnArrive", true); set(v) = putB("callOnArrive", v)
+    /** Kodu sesle al (mikrofon). */
+    var voiceCode: Boolean get() = b("voiceCode", true); set(v) = putB("voiceCode", v)
+    /** Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geldi mi (varsayılan seçilmiş mi). */
+    var linkSeen: Boolean get() = b("linkSeen", false); set(v) = putB("linkSeen", v)
     /** Martı'dan başlayan yolcu aramalarını telefon hoparlörüne al (Android Auto yerine). */
     var callOnSpeaker: Boolean get() = b("callOnSpeaker", true); set(v) = putB("callOnSpeaker", v)
 

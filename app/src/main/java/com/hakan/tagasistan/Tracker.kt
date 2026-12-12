@@ -26,6 +26,8 @@ object Tracker {
     @Volatile var shiftPayments = 0.0; private set
     @Volatile var lastFixAt = 0L; private set
     private var lastLoc: Location? = null
+    /** Son iyi konum (vardiya kapalıyken de güncellenir): hava durumu ve alış noktasına mesafe için. */
+    @Volatile var lastLocation: Location? = null; private set
     private var lastSaveAt = 0L
 
     val shiftActive: Boolean get() = shiftStart > 0L
@@ -90,6 +92,7 @@ object Tracker {
     // ------------------------------------------------------------ GPS
 
     fun onLocation(ctx: Context, loc: Location) {
+        if (!loc.hasAccuracy() || loc.accuracy <= 60f) lastLocation = loc
         if (!shiftActive) return
         if (loc.hasAccuracy() && loc.accuracy > 35f) return
         val prev = lastLoc
@@ -139,6 +142,20 @@ object Tracker {
         shiftBonus += v?.offer?.bonusTl ?: 0.0
         hourAdd(ctx, "jobs", 1.0)
         saveLive(ctx, true)
+    }
+
+    /** Sürmekte olan işin kabul zamanı ve tutarı (yoksa null). */
+    fun activeJob(): Pair<Long, Double?>? {
+        val j = job ?: return null
+        val fare = j.optDouble("passenger", Double.NaN).takeIf { !it.isNaN() }
+            ?: j.optDouble("sheetFare", Double.NaN).takeIf { !it.isNaN() }
+        return j.optLong("accepted") to fare
+    }
+
+    /** Aktif işe bilgi ekler (ödeme yöntemi, yolcu vb.). */
+    fun jobPut(key: String, value: Any?) {
+        if (value == null) return
+        job?.put(key, value)
     }
 
     fun onPickedUp(ctx: Context) {

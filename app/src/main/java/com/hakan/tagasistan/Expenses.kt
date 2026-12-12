@@ -6,17 +6,12 @@ import org.json.JSONObject
 /**
  * Vardiya sırasındaki harcamalar (yemek, kahve, otopark, köprü...).
  * Kaynaklar: banka (Enpara vb.) harcama bildirimleri ve elle ekleme.
+ * Gelen paralar işlerle eşleştirilir (havale ile ödeme takibi).
  * Not: "Yakıt" kategorisi raporda ayrıca gösterilir ama nete tekrar eklenmez,
  * çünkü yakıt zaten km × litre fiyatı olarak düşülüyor.
  */
 object Expenses {
     val CATEGORIES = listOf("Yemek", "Kahve", "Market", "Otopark", "Köprü/Otoyol", "Yakıt", "Martı", "Diğer")
-
-    private val amountRe = Regex("""(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:,\d{1,2})?)\s*(?:TL|₺)""", RegexOption.IGNORE_CASE)
-    private val amountRe2 = Regex("""₺\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:,\d{1,2})?)""")
-
-    private val spendWords = listOf("harcama", "ödeme yap", "satın", "pos", "çekildi", "çekim", "kartınızdan", "encard")
-    private val incomeWords = listOf("gelen", "yatırıldı", "hesabınıza", "gönderdi", "transfer geldi", "para geldi")
 
     private val rules: List<Pair<String, List<String>>> = listOf(
         "Martı" to listOf("MARTI"),
@@ -35,38 +30,83 @@ object Expenses {
         return rules.firstOrNull { (_, words) -> words.any { u.contains(it) } }?.first ?: "Diğer"
     }
 
-    private fun parseAmount(text: String): Double? {
-        val m = amountRe.find(text) ?: amountRe2.find(text) ?: return null
-        return m.groupValues[1].replace(".", "").replace(',', '.').toDoubleOrNull()
-    }
-
     private var lastRaw = ""
     private var lastAt = 0L
 
-    /** Banka bildirimini inceler. Harcama ise kaydeder; para girişi ise sadece günlüğe yazar. */
-    fun fromBankNotification(ctx: Context, pkg: String, raw: String) {
+    /**
+     * Banka bildirimini inceler ([BankParser]).
+     *  - Kart harcaması → vardiya açıksa gider olarak kaydedilir.
+     *  - Gelen para → kaydedilir ve son işlerden aynı tutarlısıyla eşleştirilir (havale ile ödendi).
+     *  - Giden transfer → sadece günlüğe yazılır (kişisel, gider sayılmaz).
+     * Sesli söylenecek kısa bir cümle döner (yoksa null).
+     */
+    fun fromBankNotification(ctx: Context, pkg: String, raw: String): String? {
         val now = System.currentTimeMillis()
-        if (raw == lastRaw && now - lastAt < 120_000) return
+        if (raw == lastRaw && now - lastAt < 120_000) return null
         lastRaw = raw; lastAt = now
-        val low = raw.lowercase(java.util.Locale("tr", "TR"))
-        val amount = parseAmount(raw) ?: return
-        val isIncome = incomeWords.any { low.contains(it) }
-        val isSpend = spendWords.any { low.contains(it) } && !isIncome
-        if (isIncome) {
-            Recorder.log(ctx, "PARA GELDİ", "₺$amount · $raw")
-            Store.append(ctx, INCOME, JSONObject().put("t", now).put("amount", amount).put("raw", raw).put("pkg", pkg))
-            return
+        val tx = BankParser.parse(raw)
+        val amount = tx.amount
+        when (tx.type) {
+            BankParser.Type.IN -> {
+                if (amount == null) { Recorder.log(ctx, "BANKA", "Gelen para, tutar okunamadı: $raw"); return null }
+                Store.append(ctx, INCOME, JSONObject().put("t", now).put("amount", amount).put("from", tx.party ?: "")
+                    .put("raw", raw).put("pkg", pkg))
+                val job = matchJob(ctx, amount, now)
+                val who = tx.party?.let { " · $it" } ?: ""
+                return if (job != null) {
+                    Store.append(ctx, PAYMENTS, JSONObject().put("t", now).put("amount", amount)
+                        .put("job", job).put("from", tx.party ?: ""))
+                    Recorder.log(ctx, "PARA GELDİ", "₺$amount$who · ${timeOf(job)} işinin ödemesi (havale)")
+                    "${amount.toInt()} lira geldi. İşin ödemesi."
+                } else {
+                    Recorder.log(ctx, "PARA GELDİ", "₺$amount$who · bir işle eşleşmedi")
+                    "${amount.toInt()} lira geldi."
+                }
+            }
+            BankParser.Type.OUT_CARD -> {
+                if (amount == null) { Recorder.log(ctx, "BANKA", "Harcama, tutar okunamadı: $raw"); return null }
+                val note = tx.party ?: raw.take(120)
+                if (!Tracker.shiftActive) {
+                    Recorder.log(ctx, "BANKA", "Vardiya kapalı, harcama kaydedilmedi: ₺$amount · $note")
+                    return null
+                }
+                add(ctx, amount, categorize(note), note.take(120), "banka")
+                return null
+            }
+            BankParser.Type.OUT_TRANSFER -> {
+                Recorder.log(ctx, "BANKA", "Giden transfer: ₺${amount ?: "?"}" + (tx.party?.let { " · $it" } ?: "") + " (gider sayılmadı)")
+                return null
+            }
+            BankParser.Type.UNKNOWN -> {
+                Recorder.log(ctx, "BANKA", "Tanınmayan bildirim: $raw")
+                return null
+            }
         }
-        if (!isSpend) {
-            Recorder.log(ctx, "BANKA", "Tanınmayan bildirim: $raw")
-            return
-        }
-        if (!Tracker.shiftActive) {
-            Recorder.log(ctx, "BANKA", "Vardiya kapalı, harcama kaydedilmedi: ₺$amount")
-            return
-        }
-        add(ctx, amount, categorize(raw), raw.take(120), "banka")
     }
+
+    /**
+     * Gelen parayı bir işle eşleştirir: son 6 saatteki (ya da sürmekte olan) işlerden tutarı ±1 TL tutan,
+     * henüz ödemesi eşleşmemiş, en yakın zamanlısı. İşin kabul zamanını döner.
+     */
+    private fun matchJob(ctx: Context, amount: Double, now: Long): Long? {
+        val paid = Store.readAll(ctx, PAYMENTS).map { it.optLong("job") }.toSet()
+        val candidates = ArrayList<Pair<Long, Double>>()
+        Store.readAll(ctx, Store.JOBS).forEach { j ->
+            val acc = j.optLong("accepted")
+            if (j.optString("status") == "tamam" && now - acc < 6 * 3_600_000L) {
+                candidates += acc to j.optDouble("passenger", j.optDouble("sheetFare", 0.0))
+            }
+        }
+        Tracker.activeJob()?.let { (acc, fare) -> if (fare != null) candidates += acc to fare }
+        return candidates.filter { (acc, fare) -> acc !in paid && kotlin.math.abs(fare - amount) <= 1.0 }
+            .maxByOrNull { it.first }?.first
+    }
+
+    private fun timeOf(t: Long) = java.text.SimpleDateFormat("HH:mm", java.util.Locale("tr", "TR")).format(java.util.Date(t))
+
+    /** Dönemdeki işlerden havaleyle ödenenlerin toplamı. */
+    fun transferTotal(ctx: Context, jobAccepted: Set<Long>): Double =
+        Store.readAll(ctx, PAYMENTS).filter { it.optLong("job") in jobAccepted }.sumOf { it.optDouble("amount", 0.0) }
 
     fun add(ctx: Context, amount: Double, category: String, note: String, source: String) {
         val o = JSONObject().put("t", System.currentTimeMillis()).put("amount", amount)
@@ -80,4 +120,5 @@ object Expenses {
 
     const val FILE = "harcamalar.jsonl"
     const val INCOME = "gelenler.jsonl"
+    const val PAYMENTS = "odemeler.jsonl"
 }
