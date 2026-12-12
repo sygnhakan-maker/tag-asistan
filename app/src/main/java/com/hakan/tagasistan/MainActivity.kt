@@ -105,6 +105,7 @@ class MainActivity : Activity() {
         setContentView(root)
         showTab(0)
         checkUpdate(false)
+        Thread { Reports.autoSave(this, includeToday = false) }.start()
     }
 
     override fun onResume() { super.onResume(); h.post(ticker) }
@@ -222,11 +223,13 @@ class MainActivity : Activity() {
         val c = cardBox(); col.addView(c)
         c.addView(tv(money(t.net), 36f, true, if (t.net >= 0) green else red))
         c.addView(tv("net · saat başı ${money(t.netPerHour)}", 14f, false, dim))
+        if (t.otherExpenses > 0) c.addView(tv("Harcamalar sonrası cebinde: ${money(t.pocket)}", 15f, true, if (t.pocket >= 0) green else red))
         c.addView(tv(Reports.text(t), 14f).apply { typeface = Typeface.MONOSPACE; setPadding(0, dp(10), 0, 0) })
 
-        col.addView(button("Dosyaya kaydet ve paylaş", blue) {
+        col.addView(tv("Raporlar otomatik kaydedilir: vardiya bitince günlük, hafta ve ay dolunca haftalık ve aylık (İndirilenler/TagAsistan).", 12f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
+        col.addView(button("Paylaş", blue) {
             val files = Reports.export(this, t)
-            toast("İndirilenler/TagAsistan klasörüne kaydedildi")
+            toast("Kaydedildi: İndirilenler/TagAsistan")
             shareFiles(files, t.title)
         })
 
@@ -287,6 +290,36 @@ class MainActivity : Activity() {
         })
         if (prefs.refuelHistory.isNotBlank()) {
             c.addView(tv("Son alımlar:\n" + prefs.refuelHistory.lines().take(5).joinToString("\n"), 13f, false, dim))
+        }
+
+        // --- Harcamalar
+        val e = cardBox(); col.addView(e)
+        e.addView(tv("HARCAMALAR (BUGÜN)", 12f, true, dim))
+        val todayExp = Expenses.list(this, Reports.dayStart())
+        val others = todayExp.filter { it.optString("category") != "Yakıt" }.sumOf { it.optDouble("amount", 0.0) }
+        e.addView(tv("Yakıt hariç: ${money(others)}", 18f, true))
+        e.addView(tv("Vardiya açıkken Enpara harcama bildirimleri otomatik eklenir. Nakit harcamaları aşağıdan ekle.", 12f, false, dim))
+        val f = SimpleDateFormat("HH:mm", tr)
+        todayExp.takeLast(12).reversed().forEach { o ->
+            e.addView(tv("${f.format(Date(o.optLong("t")))} · ${money(o.optDouble("amount", 0.0))} · ${o.optString("category")}" +
+                (if (o.optString("source") == "banka") " · " + o.optString("note").take(40) else ""), 13f).apply { setPadding(0, dp(3), 0, 0) })
+        }
+        e.addView(label("Tutar (TL)"))
+        val ea = num(null); e.addView(ea)
+        e.addView(label("Kategori seç ve ekle:"))
+        Expenses.CATEGORIES.filter { it != "Martı" }.chunked(3).forEach { row ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.forEach { cat ->
+                val b = button(cat, card) {
+                    val a = ea.text.toString().replace(',', '.').toDoubleOrNull()
+                    if (a == null || a <= 0) { toast("Önce tutarı yaz"); return@button }
+                    Expenses.add(this, a, cat, "elle", "elle"); toast("$cat ₺${a.roundToInt()} eklendi"); showTab(2)
+                }
+                b.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginEnd = dp(4); topMargin = dp(6) }
+                r.addView(b)
+            }
+            e.addView(r)
         }
 
         val p = cardBox(); col.addView(p)

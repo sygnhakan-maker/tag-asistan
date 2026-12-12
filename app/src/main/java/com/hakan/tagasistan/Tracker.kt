@@ -74,6 +74,7 @@ object Tracker {
         shiftStart = 0L
         lastLoc = null
         Reports.updateExpectedKm(ctx)
+        Reports.autoSave(ctx, includeToday = true)
         return summary
     }
 

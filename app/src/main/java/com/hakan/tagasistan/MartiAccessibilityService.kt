@@ -147,6 +147,10 @@ class MartiAccessibilityService : AccessibilityService() {
         val big = ex?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: ""
         val sub = ex?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString() ?: ""
         if (watched) Recorder.log(this, "BİLDİRİM $pkg", "başlık=$title | metin=$text | uzun=$big | alt=$sub")
+        if (Recorder.isBank(pkg)) {
+            Expenses.fromBankNotification(this, pkg, listOf(title, text, big, sub).filter { it.isNotBlank() }.distinct().joinToString(" · "))
+            return
+        }
 
         if (isMarti && Features.MARTI_AUTOMATION && prefs.openOfferNotification &&
             (title.contains("Yolculuk Talebi", true) || text.contains("yolculuk talebi", true))

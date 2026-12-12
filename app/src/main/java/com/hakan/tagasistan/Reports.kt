@@ -31,7 +31,11 @@ object Reports {
         val jobsDone: Int, val jobsCancel: Int,
         val gross: Double, val bonus: Double,
         val fuelTl: Double, val pkgTl: Double, val fuelBought: Double,
+        val expenses: Map<String, Double> = emptyMap(),
     ) {
+        /** Yakıt hariç harcamalar (yakıt zaten km × fiyat olarak düşülüyor). */
+        val otherExpenses get() = expenses.filterKeys { it != "Yakıt" }.values.sum()
+        val pocket get() = net - otherExpenses
         val gpsKm get() = emptyKm + pickupKm + tripKm
         val net get() = gross + bonus - fuelTl - pkgTl
         val netPerHour get() = if (onlineMin > 0) net / (onlineMin / 60.0) else 0.0
@@ -78,11 +82,14 @@ object Reports {
         val kmForFuel = if (gps > 0.5) gps else done.sumOf { it.optDouble("offerKm", 0.0) }
         val online = shifts.sumOf { (it.optLong("end") - it.optLong("start")).coerceAtLeast(0L) } / 60_000
 
+        val exp = Expenses.list(ctx, from, to).groupBy { it.optString("category", "Diğer") }
+            .mapValues { (_, l) -> l.sumOf { it.optDouble("amount", 0.0) } }
+
         return Totals(
             title, from, to, shifts.size, online, empty, pick, trip,
             done.size, jobs.size - done.size,
             done.sumOf { it.optDouble("passenger", 0.0) }, done.sumOf { it.optDouble("bonus", 0.0) },
-            kmForFuel * p.fuelTlPerKm, pkg, fuelBought
+            kmForFuel * p.fuelTlPerKm, pkg, fuelBought, exp
         )
     }
 
@@ -115,6 +122,15 @@ object Reports {
         append("Km (GPS): ${km(t.gpsKm)}\n")
         append("  boş ${km(t.emptyKm)} (%${t.emptyShare.roundToInt()}) · yolcuya ${km(t.pickupKm)} · yolcuyla ${km(t.tripKm)}\n")
         if (t.gpsKm > 0) append("Km başı net: ${money(t.net / t.gpsKm)}\n")
+        if (t.expenses.isNotEmpty()) {
+            append("────────────────────\n")
+            append("Harcamalar (vardiya sırasında):\n")
+            t.expenses.entries.sortedByDescending { it.value }.forEach { (k, v) ->
+                append("  $k: ${money(v)}" + (if (k == "Yakıt") " (bilgi, nete tekrar eklenmez)" else "") + "\n")
+            }
+            append("Toplam (yakıt hariç): −${money(t.otherExpenses)}\n")
+            append("CEBİNDE KALAN:  ${money(t.pocket)}\n")
+        }
     }
 
     fun shiftText(ctx: Context, o: JSONObject): String {
@@ -138,36 +154,77 @@ object Reports {
 
     // ------------------------------------------------------------ dosya
 
-    /** Raporu İndirilenler/TagAsistan klasörüne yazar; paylaşmak için kopyaları döner. */
+    private val isoDay = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    private val isoMonth = SimpleDateFormat("yyyy-MM", Locale.US)
+
+    /** Raporu İndirilenler/TagAsistan klasörüne yazar (aynı adlıysa üstüne); paylaşmak için kopyaları döner. */
     fun export(ctx: Context, t: Totals): List<File> {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-        val kind = when {
-            t.title.startsWith("Gün") -> "gunluk"
-            t.title.startsWith("Haf") -> "haftalik"
-            t.title.startsWith("Ay") -> "aylik"
-            else -> "vardiya"
+        val (kind, tag) = when {
+            t.title.startsWith("Gün") -> "gunluk" to isoDay.format(Date(t.from))
+            t.title.startsWith("Haf") -> "haftalik" to isoDay.format(Date(t.from))
+            t.title.startsWith("Ay") -> "aylik" to isoMonth.format(Date(t.from))
+            else -> "vardiya" to SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date(t.from))
         }
-        val txtName = "TagAsistan_${kind}_$stamp.txt"
-        val csvName = "TagAsistan_${kind}_isler_$stamp.csv"
+        val txtName = "TagAsistan_${kind}_$tag.txt"
+        val csvName = "TagAsistan_${kind}_${tag}_isler.csv"
         val txt = text(t) + "\nÖneriler:\n" + recommendations(ctx).joinToString("\n") { "• $it" } + "\n"
         val csv = jobsCsv(ctx, t.from, t.to)
         saveToDownloads(ctx, txtName, "text/plain", txt)
         saveToDownloads(ctx, csvName, "text/csv", csv)
         val a = File(ctx.cacheDir, txtName).apply { writeText(txt) }
         val b = File(ctx.cacheDir, csvName).apply { writeText(csv) }
+        Recorder.log(ctx, "RAPOR", "Kaydedildi: $txtName")
         return listOf(a, b)
+    }
+
+    /**
+     * Otomatik kayıt: bugünün raporunu yazar; biten hafta ve ay için
+     * daha önce yazılmadıysa haftalık ve aylık raporu da yazar.
+     */
+    fun autoSave(ctx: Context, includeToday: Boolean) {
+        try {
+            val sp = ctx.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE)
+            if (includeToday) export(ctx, today(ctx))
+            val thisWeek = weekStart()
+            val lastWeek = thisWeek - 7L * 24 * 3600 * 1000
+            if (sp.getLong("autoWeekSaved", 0L) < lastWeek && Store.readAll(ctx, Store.SHIFTS).any { it.optLong("start") in lastWeek until thisWeek }) {
+                export(ctx, period(ctx, "Haftalık rapor", lastWeek, thisWeek))
+                sp.edit().putLong("autoWeekSaved", lastWeek).apply()
+            }
+            val thisMonth = monthStart()
+            val lastMonth = Calendar.getInstance().apply { timeInMillis = thisMonth; add(Calendar.MONTH, -1) }.timeInMillis
+            if (sp.getLong("autoMonthSaved", 0L) < lastMonth && Store.readAll(ctx, Store.SHIFTS).any { it.optLong("start") in lastMonth until thisMonth }) {
+                export(ctx, period(ctx, "Aylık rapor", lastMonth, thisMonth))
+                sp.edit().putLong("autoMonthSaved", lastMonth).apply()
+            }
+        } catch (e: Exception) {
+            Recorder.log(ctx, "RAPOR", "Otomatik kayıt hatası: ${e.message}")
+        }
     }
 
     private fun saveToDownloads(ctx: Context, name: String, mime: String, content: String) {
         try {
             if (Build.VERSION.SDK_INT >= 29) {
-                val v = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, name)
-                    put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TagAsistan")
+                val cr = ctx.contentResolver
+                val rel = Environment.DIRECTORY_DOWNLOADS + "/TagAsistan/"
+                var uri: android.net.Uri? = null
+                cr.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID),
+                    "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=?",
+                    arrayOf(name, rel), null
+                )?.use { c ->
+                    if (c.moveToFirst()) uri = android.content.ContentUris.withAppendedId(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0))
                 }
-                val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: return
-                ctx.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray()) }
+                if (uri == null) {
+                    val v = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, name)
+                        put(MediaStore.Downloads.MIME_TYPE, mime)
+                        put(MediaStore.Downloads.RELATIVE_PATH, rel)
+                    }
+                    uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)
+                }
+                uri?.let { u -> cr.openOutputStream(u, "wt")?.use { it.write(content.toByteArray()) } }
             } else {
                 val d = File(ctx.getExternalFilesDir(null), "TagAsistan").apply { mkdirs() }
                 File(d, name).writeText(content)
