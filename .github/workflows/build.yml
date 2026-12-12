@@ -36,7 +36,7 @@ jobs:
           name: TagAsistan
           path: TagAsistan.apk
 
-      - name: "Son sürüm" olarak yayınla
+      - name: Son sürüm olarak yayınla
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
