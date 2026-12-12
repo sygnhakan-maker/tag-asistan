@@ -1,5 +1,9 @@
 # TAG Asistan
 
+> **v0.4** · Vardiya (GPS km), anlık/günlük/haftalık/aylık rapor, saat önerileri, yakıt ve Martı paketi amorti takibi, sade "Asistan" baloncuğu, uygulama içi güncelleme.
+>
+> **İki katman:** Çekirdek (takip, rapor, analiz; yayınlanabilir) + kişisel Martı otomasyonları (`Features.MARTI_AUTOMATION`).
+
 Martı TAG Sürücü için kişisel yardımcı Android uygulaması.
 
 ## Ne yapar

@@ -9,7 +9,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import java.io.File
 
-/** Kayıt zip dosyasını başka uygulamalarla (WhatsApp, Claude, Drive) paylaşmak için. */
+/** Kayıt, rapor ve güncelleme dosyalarını başka uygulamalara (WhatsApp, Claude, Drive, kurulum) açmak için. */
 class ShareProvider : ContentProvider() {
     override fun onCreate() = true
 
@@ -24,7 +24,12 @@ class ShareProvider : ContentProvider() {
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
-    override fun getType(uri: Uri) = "application/zip"
+    override fun getType(uri: Uri): String = when (uri.lastPathSegment?.substringAfterLast('.')?.lowercase()) {
+        "apk" -> "application/vnd.android.package-archive"
+        "csv" -> "text/csv"
+        "txt" -> "text/plain"
+        else -> "application/zip"
+    }
 
     override fun query(
         uri: Uri, projection: Array<out String>?, selection: String?,

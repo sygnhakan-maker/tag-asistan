@@ -1,0 +1,209 @@
+package com.hakan.tagasistan
+
+import android.content.Context
+import android.location.Location
+import org.json.JSONObject
+import java.util.Calendar
+
+/**
+ * Canlı durum: vardiya, GPS km sayacı, aktif iş ve saat istatistikleri.
+ * Km üçe ayrılır: boş (iş ararken), yolcuya giderken, yolcuyla.
+ */
+object Tracker {
+    enum class Phase { NONE, PICKUP, DROPOFF }
+
+    @Volatile var phase = Phase.NONE
+        private set
+
+    // --- vardiya
+    @Volatile var shiftStart = 0L; private set
+    @Volatile var emptyKm = 0.0; private set
+    @Volatile var pickupKm = 0.0; private set
+    @Volatile var tripKm = 0.0; private set
+    @Volatile var shiftJobs = 0; private set
+    @Volatile var shiftGross = 0.0; private set
+    @Volatile var shiftBonus = 0.0; private set
+    @Volatile var shiftPayments = 0.0; private set
+    @Volatile var lastFixAt = 0L; private set
+    private var lastLoc: Location? = null
+    private var lastSaveAt = 0L
+
+    val shiftActive: Boolean get() = shiftStart > 0L
+    val shiftKm: Double get() = emptyKm + pickupKm + tripKm
+
+    // --- aktif iş
+    private var job: JSONObject? = null
+    private var jobKmAtStart = 0.0
+    private var jobKmAtPickup = 0.0
+
+    // ------------------------------------------------------------ vardiya
+
+    fun restore(ctx: Context) {
+        if (shiftActive) return
+        val o = Store.readObj(ctx, Store.LIVE)
+        if (o.optLong("start", 0L) > 0L) {
+            shiftStart = o.optLong("start")
+            emptyKm = o.optDouble("empty", 0.0); pickupKm = o.optDouble("pickup", 0.0)
+            tripKm = o.optDouble("trip", 0.0); shiftJobs = o.optInt("jobs", 0)
+            shiftGross = o.optDouble("gross", 0.0); shiftBonus = o.optDouble("bonus", 0.0)
+        }
+    }
+
+    fun startShift(ctx: Context) {
+        if (shiftActive) return
+        shiftStart = System.currentTimeMillis()
+        emptyKm = 0.0; pickupKm = 0.0; tripKm = 0.0
+        shiftJobs = 0; shiftGross = 0.0; shiftBonus = 0.0; shiftPayments = 0.0
+        lastLoc = null
+        saveLive(ctx, true)
+        Recorder.log(ctx, "VARDİYA", "Başladı")
+    }
+
+    /** Vardiyayı bitirir, kaydeder ve özet metni döner. */
+    fun endShift(ctx: Context): String {
+        if (!shiftActive) return ""
+        val end = System.currentTimeMillis()
+        val o = JSONObject()
+            .put("start", shiftStart).put("end", end)
+            .put("empty", emptyKm).put("pickup", pickupKm).put("trip", tripKm)
+            .put("jobs", shiftJobs).put("gross", shiftGross).put("bonus", shiftBonus)
+        Store.append(ctx, Store.SHIFTS, o)
+        Store.delete(ctx, Store.LIVE)
+        val summary = Reports.shiftText(ctx, o)
+        Recorder.log(ctx, "VARDİYA", "Bitti · " + summary.replace("\n", " · "))
+        shiftStart = 0L
+        lastLoc = null
+        Reports.updateExpectedKm(ctx)
+        return summary
+    }
+
+    private fun saveLive(ctx: Context, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastSaveAt < 30_000) return
+        lastSaveAt = now
+        Store.writeObj(ctx, Store.LIVE, JSONObject()
+            .put("start", shiftStart).put("empty", emptyKm).put("pickup", pickupKm)
+            .put("trip", tripKm).put("jobs", shiftJobs).put("gross", shiftGross).put("bonus", shiftBonus))
+    }
+
+    // ------------------------------------------------------------ GPS
+
+    fun onLocation(ctx: Context, loc: Location) {
+        if (!shiftActive) return
+        if (loc.hasAccuracy() && loc.accuracy > 35f) return
+        val prev = lastLoc
+        lastLoc = loc
+        lastFixAt = System.currentTimeMillis()
+        if (prev == null) return
+        val dtSec = (loc.time - prev.time) / 1000.0
+        if (dtSec <= 0) return
+        val m = prev.distanceTo(loc).toDouble()
+        if (m < 8) return                      // yerinde titreşim
+        if (m / dtSec > 45) return             // 160 km/s üstü: hatalı ölçüm
+        val km = m / 1000.0
+        when (phase) {
+            Phase.NONE -> emptyKm += km
+            Phase.PICKUP -> pickupKm += km
+            Phase.DROPOFF -> tripKm += km
+        }
+        hourAdd(ctx, "km", km)
+        hourAdd(ctx, "moveSec", dtSec)
+        saveLive(ctx)
+    }
+
+    /** Vardiya hizmeti her dakika çağırır. */
+    fun tick(ctx: Context) {
+        if (!shiftActive) return
+        hourAdd(ctx, "onlineSec", 60.0)
+        saveLive(ctx)
+    }
+
+    // ------------------------------------------------------------ işler
+
+    fun onOffer(ctx: Context) = hourAdd(ctx, "offers", 1.0)
+
+    fun onJobAccepted(ctx: Context, v: Verdict?) {
+        phase = Phase.PICKUP
+        jobKmAtStart = shiftKm
+        val now = System.currentTimeMillis()
+        job = JSONObject().put("accepted", now).put("status", "aktif")
+        v?.let {
+            job!!.put("fare", it.offer.fareTl).put("bonus", it.offer.bonusTl)
+                .put("passenger", it.offer.passengerTl).put("offerKm", it.offer.totalKm)
+                .put("offerPickupKm", it.offer.pickupKm ?: 0.0).put("offerTripKm", it.offer.tripKm ?: 0.0)
+                .put("tlPerKm", it.tlPerKm).put("level", it.label())
+        }
+        shiftJobs++
+        shiftGross += v?.offer?.passengerTl ?: 0.0
+        shiftBonus += v?.offer?.bonusTl ?: 0.0
+        hourAdd(ctx, "jobs", 1.0)
+        saveLive(ctx, true)
+    }
+
+    fun onPickedUp(ctx: Context) {
+        if (phase != Phase.PICKUP) return
+        phase = Phase.DROPOFF
+        jobKmAtPickup = shiftKm
+        job?.put("pickedUp", System.currentTimeMillis())
+    }
+
+    fun onJobEnded(ctx: Context, cancelled: Boolean) {
+        if (phase == Phase.NONE) return
+        val j = job
+        val now = System.currentTimeMillis()
+        if (j != null) {
+            val pickupGps = (if (phase == Phase.DROPOFF) jobKmAtPickup else shiftKm) - jobKmAtStart
+            val tripGps = if (phase == Phase.DROPOFF) shiftKm - jobKmAtPickup else 0.0
+            j.put("ended", now).put("status", if (cancelled) "iptal" else "tamam")
+                .put("gpsPickupKm", pickupGps).put("gpsTripKm", tripGps)
+            val prefs = Prefs(ctx)
+            val gpsKm = pickupGps + tripGps
+            val km = if (gpsKm > 0.3 && shiftActive) gpsKm else j.optDouble("offerKm", 0.0)
+            val income = if (cancelled) 0.0 else j.optDouble("passenger", 0.0) + j.optDouble("bonus", 0.0)
+            val net = income - km * prefs.fuelTlPerKm
+            j.put("net", net)
+            if (cancelled) {
+                shiftJobs = (shiftJobs - 1).coerceAtLeast(0)
+                shiftGross -= j.optDouble("passenger", 0.0)
+                shiftBonus -= j.optDouble("bonus", 0.0)
+            } else {
+                hourAdd(ctx, "net", net, j.optLong("accepted", now))
+            }
+            Store.append(ctx, Store.JOBS, j)
+            Recorder.log(ctx, "İŞ", j.toString())
+        }
+        job = null
+        phase = Phase.NONE
+        saveLive(ctx, true)
+    }
+
+    // ------------------------------------------------------------ saat istatistiği
+
+    fun hourKey(t: Long = System.currentTimeMillis()): String {
+        val c = Calendar.getInstance().apply { timeInMillis = t }
+        // 1=Pazartesi ... 7=Pazar
+        val dow = ((c.get(Calendar.DAY_OF_WEEK) + 5) % 7) + 1
+        return "$dow-${c.get(Calendar.HOUR_OF_DAY)}"
+    }
+
+    private var hoursCache: JSONObject? = null
+    private var hoursDirty = 0
+
+    @Synchronized
+    private fun hourAdd(ctx: Context, field: String, v: Double, t: Long = System.currentTimeMillis()) {
+        val all = hoursCache ?: Store.readObj(ctx, Store.HOURS).also { hoursCache = it }
+        val k = hourKey(t)
+        val b = all.optJSONObject(k) ?: JSONObject().also { all.put(k, it) }
+        b.put(field, b.optDouble(field, 0.0) + v)
+        hoursDirty++
+        if (hoursDirty >= 10 || field == "net" || field == "jobs") {
+            Store.writeObj(ctx, Store.HOURS, all); hoursDirty = 0
+        }
+    }
+
+    fun flush(ctx: Context) {
+        hoursCache?.let { Store.writeObj(ctx, Store.HOURS, it) }
+        hoursDirty = 0
+        if (shiftActive) saveLive(ctx, true)
+    }
+}

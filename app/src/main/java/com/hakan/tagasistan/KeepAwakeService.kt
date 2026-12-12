@@ -1,5 +1,7 @@
 package com.hakan.tagasistan
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,27 +9,81 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import java.util.Locale
 
-/** Sürüş sırasında ekranı açık tutar. Bildirimden ya da uygulamadan kapatılır. */
-class KeepAwakeService : Service() {
+/**
+ * Vardiya hizmeti: ekranı açık tutar, GPS ile km sayar, her dakika istatistik yazar.
+ * Bildirimden ya da uygulamadan "Vardiyayı bitir" ile kapanır.
+ */
+class KeepAwakeService : Service(), LocationListener {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var lm: LocationManager? = null
+    private val h = Handler(Looper.getMainLooper())
+    private val ticker = object : Runnable {
+        override fun run() {
+            Tracker.tick(this@KeepAwakeService)
+            updateNotification()
+            h.postDelayed(this, 60_000)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            lastSummary = Tracker.endShift(this)
             stopSelf()
             return START_NOT_STICKY
         }
+        Tracker.restore(this)
+        if (!Tracker.shiftActive) Tracker.startShift(this)
         startForegroundCompat()
         acquire()
+        startGps()
+        h.removeCallbacks(ticker)
+        h.postDelayed(ticker, 60_000)
         running = true
         return START_STICKY
+    }
+
+    private fun hasLocation() =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    @SuppressLint("MissingPermission")
+    private fun startGps() {
+        if (!hasLocation()) {
+            Recorder.log(this, "VARDİYA", "Konum izni yok, km sayılamıyor")
+            return
+        }
+        lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        try {
+            lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 3000L, 10f, this, Looper.getMainLooper())
+            gpsOn = true
+        } catch (e: Exception) {
+            Recorder.log(this, "VARDİYA", "GPS başlatılamadı: ${e.message}")
+        }
+    }
+
+    override fun onLocationChanged(location: Location) {
+        Tracker.onLocation(this, location)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+    override fun onProviderEnabled(provider: String) {}
+    override fun onProviderDisabled(provider: String) {
+        Recorder.log(this, "VARDİYA", "GPS kapatıldı")
     }
 
     @Suppress("DEPRECATION")
@@ -36,15 +92,15 @@ class KeepAwakeService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-            "TagAsistan:ekran"
-        ).apply { acquire(12 * 60 * 60 * 1000L) }
+            "TagAsistan:vardiya"
+        ).apply { acquire(14 * 60 * 60 * 1000L) }
     }
 
-    private fun startForegroundCompat() {
+    private fun buildNotification(): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Ekranı açık tut", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL, "Vardiya", NotificationManager.IMPORTANCE_LOW)
             )
         }
         val stopIntent = PendingIntent.getService(
@@ -52,25 +108,42 @@ class KeepAwakeService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
         val openIntent = PendingIntent.getActivity(
-            this, 2, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
+            this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        val n: Notification = Notification.Builder(this, CHANNEL)
+        val mins = ((System.currentTimeMillis() - Tracker.shiftStart) / 60_000).coerceAtLeast(0)
+        val text = "${mins / 60} sa ${mins % 60} dk · " +
+            String.format(Locale("tr", "TR"), "%.1f km", Tracker.shiftKm) + " · ${Tracker.shiftJobs} iş"
+        return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentTitle("TAG Asistan · vardiya açık")
-            .setContentText("Ekran açık tutuluyor")
+            .setContentTitle("Asistan · vardiya açık")
+            .setContentText(text)
             .setContentIntent(openIntent)
             .addAction(Notification.Action.Builder(null, "Vardiyayı bitir", stopIntent).build())
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .build()
+    }
+
+    private fun startForegroundCompat() {
+        val n = buildNotification()
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            if (hasLocation()) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            startForeground(ID, n, type)
         } else {
             startForeground(ID, n)
         }
     }
 
+    private fun updateNotification() {
+        try { getSystemService(NotificationManager::class.java).notify(ID, buildNotification()) } catch (_: Exception) {}
+    }
+
     override fun onDestroy() {
+        h.removeCallbacks(ticker)
+        try { lm?.removeUpdates(this) } catch (_: Exception) {}
+        gpsOn = false
+        Tracker.flush(this)
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         running = false
@@ -78,9 +151,11 @@ class KeepAwakeService : Service() {
     }
 
     companion object {
-        const val CHANNEL = "ekran"
+        const val CHANNEL = "vardiya"
         const val ID = 42
         const val ACTION_STOP = "com.hakan.tagasistan.STOP"
         @Volatile var running = false
+        @Volatile var gpsOn = false
+        @Volatile var lastSummary: String = ""
     }
 }

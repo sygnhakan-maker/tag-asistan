@@ -12,11 +12,15 @@ import android.view.WindowManager
 import android.widget.TextView
 import kotlin.math.abs
 
-/** Her uygulamanın üstünde duran, sürüklenebilir renkli asistan baloncuğu. */
+/**
+ * Her uygulamanın üstünde duran, sürüklenebilir sade asistan baloncuğu.
+ * Üzerinde sadece "Asistan" yazar; rakam ya da uygulama adı göstermez.
+ * Durum, çevresindeki ışık halkasının renginden anlaşılır.
+ */
 class Bubble(private val ctx: Context, private val onTap: () -> Unit) {
 
     enum class Mode(val color: Int) {
-        IDLE(Color.rgb(60, 60, 66)),
+        IDLE(Color.rgb(120, 120, 130)),
         GOOD(Color.rgb(27, 160, 70)),
         OK(Color.rgb(230, 170, 20)),
         BAD(Color.rgb(205, 40, 40)),
@@ -25,7 +29,7 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit) {
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val density = ctx.resources.displayMetrics.density
-    private val size = (84 * density).toInt()
+    private val size = (74 * density).toInt()
     private var shown = false
     private val bg = GradientDrawable().apply { shape = GradientDrawable.OVAL }
 
@@ -33,7 +37,8 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit) {
         gravity = Gravity.CENTER
         setTextColor(Color.WHITE)
         typeface = Typeface.DEFAULT_BOLD
-        textSize = 15f
+        textSize = 11f
+        text = "✦\nAsistan"
         background = bg
         elevation = 8 * density
         setShadowLayer(3f, 0f, 1f, Color.BLACK)
@@ -52,7 +57,7 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit) {
     }
 
     init {
-        setMode(Mode.IDLE, "TAG")
+        setMode(Mode.IDLE)
         attachDrag()
     }
 
@@ -92,10 +97,11 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit) {
         shown = false
     }
 
-    fun setMode(mode: Mode, text: String) {
-        bg.setColor(mode.color)
-        bg.setStroke((3 * density).toInt(), Color.argb(200, 255, 255, 255))
-        view.text = text
-        view.textSize = if (text.length > 9) 12f else 15f
+    /** Halka rengini değiştirir. [hint] gösterilmez (gizlilik); geriye dönük uyumluluk için duruyor. */
+    @Suppress("UNUSED_PARAMETER")
+    fun setMode(mode: Mode, hint: String = "") {
+        bg.setColor(Color.rgb(28, 28, 32))
+        val w = if (mode == Mode.IDLE) 2f else 5f
+        bg.setStroke((w * density).toInt(), mode.color)
     }
 }

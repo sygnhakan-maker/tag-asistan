@@ -7,7 +7,7 @@ import java.util.Date
 import java.util.Locale
 
 /** Uygulama ayarları ve günlük sayaç. Hepsi telefonda saklanır. */
-class Prefs(context: Context) {
+class Prefs(private val context: Context) {
     private val sp: SharedPreferences =
         context.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE)
 
@@ -36,6 +36,9 @@ class Prefs(context: Context) {
     fun refuel(liters: Float, amountTl: Float) {
         if (liters <= 0f || amountTl <= 0f) return
         fuelPrice = amountTl / liters
+        Store.append(context, Store.FUEL, org.json.JSONObject()
+            .put("t", System.currentTimeMillis()).put("liters", liters.toDouble())
+            .put("amount", amountTl.toDouble()).put("price", fuelPrice.toDouble()))
         val line = "${stamp()} · ${fmt1(liters)} L · ₺${amountTl.toInt()} · ₺${fmt2(fuelPrice)}/L"
         refuelHistory = (line + "\n" + refuelHistory).lines().take(30).joinToString("\n")
     }
@@ -68,6 +71,8 @@ class Prefs(context: Context) {
 
     fun startPackage(amount: Float, type: String) {
         if (pkgActive) pkgHistory = (pkgSummary() + "\n" + pkgHistory).lines().take(20).joinToString("\n")
+        Store.append(context, Store.PKGS, org.json.JSONObject()
+            .put("t", System.currentTimeMillis()).put("amount", amount.toDouble()).put("type", type))
         sp.edit().putFloat("pkgAmount", amount).putString("pkgType", type)
             .putLong("pkgStart", System.currentTimeMillis())
             .putFloat("pkgNet", 0f).putFloat("pkgKm", 0f).putInt("pkgJobs", 0)

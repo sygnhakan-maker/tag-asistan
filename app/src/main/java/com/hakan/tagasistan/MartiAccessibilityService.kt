@@ -41,9 +41,9 @@ class MartiAccessibilityService : AccessibilityService() {
     private var lastVerdict: Verdict? = null
     private var lastVerdictAt = 0L
 
-    private enum class Phase { NONE, PICKUP, DROPOFF }
-    private var phase = Phase.NONE
     private var tripKey: String? = null
+    private var cancelSeen = false
+    private val phase get() = Tracker.phase
 
     private var pendingAccept: Runnable? = null
     private var mapsStartUntil = 0L
@@ -56,6 +56,7 @@ class MartiAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         prefs = Prefs(this)
+        Tracker.restore(this)
         speaker = Speaker(this) { prefs.speechRate }
         bubble = Bubble(this) { onBubbleTap() }
         applyPrefs()
@@ -147,7 +148,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val sub = ex?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString() ?: ""
         if (watched) Recorder.log(this, "BİLDİRİM $pkg", "başlık=$title | metin=$text | uzun=$big | alt=$sub")
 
-        if (isMarti && prefs.openOfferNotification &&
+        if (isMarti && Features.MARTI_AUTOMATION && prefs.openOfferNotification &&
             (title.contains("Yolculuk Talebi", true) || text.contains("yolculuk talebi", true))
         ) {
             val pi = n?.contentIntent
@@ -179,7 +180,8 @@ class MartiAccessibilityService : AccessibilityService() {
         lastOfferAt = now
 
         val v = OfferParser.evaluate(offer, prefs)
-        val queued = phase != Phase.NONE
+        val queued = phase != Tracker.Phase.NONE
+        Tracker.onOffer(this)
         lastVerdict = v
         lastVerdictAt = now
         prefs.lastOffer = (if (queued) "Sıradaki · " else "") + v.summary()
@@ -199,7 +201,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
         if (prefs.speakOffers) speaker?.say(v.speech(queued))
 
-        if (prefs.autoAccept && KeepAwakeService.running && v.level != Verdict.Level.BAD) {
+        if (Features.MARTI_AUTOMATION && prefs.autoAccept && KeepAwakeService.running && v.level != Verdict.Level.BAD) {
             scheduleAccept(mode)
         }
     }
@@ -253,10 +255,15 @@ class MartiAccessibilityService : AccessibilityService() {
     // ------------------------------------------------------------------ yolculuk
 
     private fun checkTrip(root: AccessibilityNodeInfo, texts: List<String>, pkg: String) {
+        if (phase != Tracker.Phase.NONE && texts.any { it.contains("iptal", true) &&
+                (it.contains("neden", true) || it.contains("edildi", true)) }) {
+            cancelSeen = true
+        }
         val idle = texts.any { it.contains("Yol arkadaşı aranıyor", true) }
-        if (idle && phase != Phase.NONE) {
-            Recorder.log(this, "YOLCULUK", "Bitti / boşta")
-            phase = Phase.NONE
+        if (idle && phase != Tracker.Phase.NONE) {
+            Recorder.log(this, "YOLCULUK", if (cancelSeen) "İptal edildi" else "Bitti / boşta")
+            Tracker.onJobEnded(this, cancelSeen)
+            cancelSeen = false
             tripKey = null
             showIdle()
             return
@@ -266,11 +273,12 @@ class MartiAccessibilityService : AccessibilityService() {
             it.contains("adresten al", true) || it.contains("Yolcudan Alınacak Tutar", true) ||
                 it.equals("Adresteyim", true)
         }
-        if (pickupScreen && phase == Phase.NONE) {
+        if (pickupScreen && phase == Tracker.Phase.NONE) {
             val now = System.currentTimeMillis()
             val v = lastVerdict?.takeIf { now - lastVerdictAt < 5 * 60_000 }
             tripKey = lastOfferKey ?: texts.firstOrNull { it.startsWith("₺") }
-            phase = Phase.PICKUP
+            Tracker.onJobAccepted(this, v)
+            cancelSeen = false
             cancelAccept()
             h.removeCallbacks(idleReset)
             var amortized = false
@@ -295,23 +303,26 @@ class MartiAccessibilityService : AccessibilityService() {
         val dropScreen = texts.any { it.contains("bırak", true) } &&
             texts.none { it.contains("adresten al", true) } &&
             texts.any { it.equals("Yol Tarifi", true) }
-        if (dropScreen && phase == Phase.PICKUP) {
-            phase = Phase.DROPOFF
+        if (dropScreen && phase == Tracker.Phase.PICKUP) {
+            Tracker.onPickedUp(this)
             Recorder.log(this, "YOLCULUK", "Yolcu alındı, varış aşaması")
             Recorder.tree(this, root, pkg, "varis_asamasi")
             Recorder.shot(this, pkg, "varis_asamasi")
             bubble?.setMode(Bubble.Mode.BUSY, "VARIŞA")
-            if (prefs.autoRoute) h.postDelayed({ pressRoute() }, 1000)
+            if (Features.MARTI_AUTOMATION && prefs.autoRoute) h.postDelayed({ pressRoute() }, 1000)
         }
 
         // Kod ekranı: şimdilik sadece kayıt
-        if (texts.any { it.contains("kod", true) } && phase == Phase.PICKUP) {
+        if (texts.any { it.contains("kod", true) } && phase == Tracker.Phase.PICKUP) {
             Recorder.tree(this, root, pkg, "kod_ekrani")
             Recorder.shot(this, pkg, "kod_ekrani")
         }
     }
 
     private fun afterAccept() {
+        if (!Features.MARTI_AUTOMATION) {
+            h.postDelayed({ speaker?.say("Yolcuyu ara.") }, 1500); return
+        }
         if (prefs.autoRoute) {
             callAfterNav = prefs.autoCall
             h.postDelayed({ pressRoute() }, 1200)
@@ -333,7 +344,7 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun tryStartNav(root: AccessibilityNodeInfo) {
-        if (!prefs.autoStartNav) return
+        if (!Features.MARTI_AUTOMATION || !prefs.autoStartNav) return
         val ok = clickByText(root, "Başla") || clickByText(root, "Başlat") || clickByText(root, "Start")
         if (!ok) return
         mapsStartUntil = 0L
@@ -416,10 +427,8 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun showIdle() {
-        if (phase != Phase.NONE) return
-        val d = prefs.day()
-        val nf = NumberFormat.getIntegerInstance(Locale("tr", "TR"))
-        bubble?.setMode(Bubble.Mode.IDLE, if (d.jobs == 0) "TAG" else "₺${nf.format(d.net.roundToInt())}\n${d.jobs} iş")
+        if (phase != Tracker.Phase.NONE) return
+        bubble?.setMode(Bubble.Mode.IDLE)
     }
 
     private fun isDialer(pkg: String): Boolean {

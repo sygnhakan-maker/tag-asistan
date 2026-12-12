@@ -26,8 +26,13 @@ jobs:
       - name: APK derle
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
-      - name: APK'yı adlandır
-        run: cp app/build/outputs/apk/debug/app-debug.apk TagAsistan.apk
+      - name: APK'yı adlandır ve sürüm dosyası yaz
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk TagAsistan.apk
+          CODE=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)
+          NAME=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "{\"versionCode\": $CODE, \"versionName\": \"$NAME\"}" > version.json
+          cat version.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -39,6 +44,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete son-surum -y --cleanup-tag || true
-          gh release create son-surum TagAsistan.apk \
+          gh release create son-surum TagAsistan.apk version.json \
             --title "TAG Asistan - son sürüm" \
             --notes "Otomatik derleme: ${GITHUB_SHA::7}. Telefona indirip kur."
