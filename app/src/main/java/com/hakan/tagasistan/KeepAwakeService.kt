@@ -129,7 +129,13 @@ class KeepAwakeService : Service(), LocationListener {
         if (Build.VERSION.SDK_INT >= 34) {
             var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             if (hasLocation()) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            startForeground(ID, n, type)
+            try {
+                startForeground(ID, n, type)
+            } catch (e: Exception) {
+                // Arka planda yeniden başlatılırken konum türüne izin verilmeyebilir
+                Recorder.log(this, "VARDİYA", "Konumlu başlatılamadı: ${e.message}")
+                startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            }
         } else {
             startForeground(ID, n)
         }
