@@ -7,9 +7,12 @@ data class Offer(
     val fareTl: Double,
     val pickupKm: Double?,
     val tripKm: Double?,
-    val phone: String?,
+    val pickupMin: Int? = null,
+    val tripMin: Int? = null,
 ) {
     val totalKm: Double get() = (pickupKm ?: 0.0) + (tripKm ?: 0.0)
+    val totalMin: Int? get() =
+        if (pickupMin == null && tripMin == null) null else (pickupMin ?: 0) + (tripMin ?: 0)
 }
 
 data class Verdict(
@@ -17,6 +20,7 @@ data class Verdict(
     val tlPerKm: Double,
     val fuelTl: Double,
     val netTl: Double,
+    val tlPerHour: Double?,
     val level: Level,
     val pickupTooFar: Boolean,
 ) {
@@ -28,6 +32,7 @@ data class Verdict(
         sb.append("${offer.fareTl.roundToInt()} lira, ")
         sb.append("toplam ${fmtKm(offer.totalKm)} kilometre, ")
         sb.append("kilometresi ${tlPerKm.roundToInt()} lira. ")
+        tlPerHour?.let { sb.append("Saatte yaklaşık ${roundTo10(it)} lira. ") }
         sb.append(
             when (level) {
                 Level.GOOD -> "Çok iyi."
@@ -41,14 +46,16 @@ data class Verdict(
         return sb.toString()
     }
 
-    fun summary(): String =
-        "${offer.fareTl.roundToInt()} TL · ${fmtKm(offer.totalKm)} km · " +
-            "${tlPerKm.roundToInt()} TL/km · net ~${netTl.roundToInt()} TL · " +
+    fun summary(): String {
+        val hour = tlPerHour?.let { " · ~${roundTo10(it)} TL/saat" } ?: ""
+        return "${offer.fareTl.roundToInt()} TL · ${fmtKm(offer.totalKm)} km · " +
+            "${tlPerKm.roundToInt()} TL/km$hour · net ~${netTl.roundToInt()} TL · " +
             when (level) {
                 Level.GOOD -> "ÇOK İYİ"
                 Level.OK -> "UYGUN"
                 Level.BAD -> "DEĞMEZ"
             }
+    }
 
     companion object {
         fun fmtKm(km: Double): String {
@@ -56,80 +63,84 @@ data class Verdict(
             return if (r == r.toLong().toDouble()) r.toLong().toString()
             else r.toString().replace('.', ',')
         }
+
+        fun roundTo10(v: Double): Int = ((v / 10).roundToInt()) * 10
     }
 }
 
+/**
+ * Martı TAG Sürücü teklif ekranı (v2.48) şöyle görünür:
+ *   "Sana Özel" | "₺506" | "(₺50 Uzak eşleşme bonusu dahil)" | "Eko" | "4.86" |
+ *   "12 dk (10.7 km) uzaklıkta" | "ÇEKMEKÖY, Saray Caddesi" |
+ *   "26 dk (14 km) uzaklıkta" | "ÜMRANİYE, ..." | "Kabul et"
+ * İlk "uzaklıkta" satırı yolcuya, ikincisi varış noktasına olan mesafedir.
+ */
 object OfferParser {
 
-    // "312 TL", "312,50 TL", "1.250 TL", "₺312", "312 ₺"
-    private val tlAfter = Regex("""(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?\s*(?:TL|₺)""", RegexOption.IGNORE_CASE)
-    private val tlBefore = Regex("""₺\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?""")
+    // Tek başına duran tutar: "₺506", "₺1.250", "₺312,50", "506 ₺", "506 TL"
+    private val fareOnly = Regex("""^\s*(?:₺\s*([\d.]+)(?:,(\d{1,2}))?|([\d.]+)(?:,(\d{1,2}))?\s*(?:₺|TL))\s*$""")
 
-    // "4,2 km", "4.2 km", "12 km"
-    private val km = Regex("""(\d+(?:[.,]\d+)?)\s*km\b""", RegexOption.IGNORE_CASE)
-
-    // "850 m" (metre) -> km
-    private val meters = Regex("""(?<![\d.,])(\d{2,4})\s*m\b""")
-
-    // Türkiye cep numarası: 05xx xxx xx xx, +90 5xx ...
-    private val phone = Regex("""(?:\+?90[\s-]?)?0?(5\d{2})[\s-]?(\d{3})[\s-]?(\d{2})[\s-]?(\d{2})""")
+    // "12 dk (10.7 km) uzaklıkta", "3 dk (850 m) uzaklıkta"
+    private val leg = Regex("""(\d+)\s*dk\s*\(\s*(\d+(?:[.,]\d+)?)\s*(km|m)\s*\)""", RegexOption.IGNORE_CASE)
 
     private fun toNumber(intPart: String, frac: String?): Double {
         val whole = intPart.replace(".", "").toDouble()
         return if (frac.isNullOrEmpty()) whole else whole + ("0.$frac").toDouble()
     }
 
-    /** Ekrandaki yazılardan teklif çıkarır. Ücret ve en az bir mesafe yoksa null. */
-    fun parse(texts: List<String>): Offer? {
-        val joined = texts.joinToString(" | ")
-
-        val fares = mutableListOf<Double>()
-        tlAfter.findAll(joined).forEach { fares += toNumber(it.groupValues[1], it.groupValues[2]) }
-        tlBefore.findAll(joined).forEach { fares += toNumber(it.groupValues[1], it.groupValues[2]) }
-        // Mantıksız tutarları ele (ör. bakiye, haftalık kazanç)
-        val fare = fares.filter { it in 50.0..5000.0 }.maxOrNull() ?: return null
-
-        val dists = mutableListOf<Double>()
-        km.findAll(joined).forEach { dists += it.groupValues[1].replace(',', '.').toDouble() }
-        if (dists.isEmpty()) {
-            meters.findAll(joined).forEach { dists += it.groupValues[1].toDouble() / 1000.0 }
-        } else {
-            meters.findAll(joined).forEach { dists.add(0, it.groupValues[1].toDouble() / 1000.0) }
-        }
-        val clean = dists.filter { it in 0.05..300.0 }
-        if (clean.isEmpty()) return null
-
-        // Varsayım: ilk mesafe yolcuya uzaklık, ikincisi yolculuk mesafesi.
-        // Tek mesafe varsa onu yolculuk sayarız.
-        val pickup: Double?
-        val trip: Double?
-        if (clean.size >= 2) {
-            pickup = clean[0]; trip = clean[1]
-        } else {
-            pickup = null; trip = clean[0]
-        }
-
-        val ph = phone.find(joined)?.let { m ->
-            "0" + m.groupValues[1] + m.groupValues[2] + m.groupValues[3] + m.groupValues[4]
-        }
-        return Offer(fare, pickup, trip, ph)
+    /** Bu ekran bir iş teklifi mi? */
+    fun isOfferScreen(texts: List<String>): Boolean {
+        val hasAccept = texts.any { it.trim().equals("Kabul et", ignoreCase = true) }
+        val legs = texts.count { it.contains("uzaklıkta", ignoreCase = true) }
+        return hasAccept && legs >= 1
     }
 
-    fun findPhone(texts: List<String>): String? {
-        val m = phone.find(texts.joinToString(" | ")) ?: return null
-        return "0" + m.groupValues[1] + m.groupValues[2] + m.groupValues[3] + m.groupValues[4]
+    /** Ekrandaki yazılardan teklif çıkarır. Teklif ekranı değilse null. */
+    fun parse(texts: List<String>): Offer? {
+        if (!isOfferScreen(texts)) return null
+
+        val fare = texts.firstNotNullOfOrNull { t ->
+            fareOnly.find(t)?.let { m ->
+                if (m.groupValues[1].isNotEmpty()) toNumber(m.groupValues[1], m.groupValues[2])
+                else toNumber(m.groupValues[3], m.groupValues[4])
+            }
+        }?.takeIf { it in 20.0..10000.0 } ?: return null
+
+        val legs = texts.flatMap { t -> leg.findAll(t).toList() }.map { m ->
+            val v = m.groupValues[2].replace(',', '.').toDouble()
+            val km = if (m.groupValues[3].equals("m", ignoreCase = true)) v / 1000.0 else v
+            m.groupValues[1].toInt() to km
+        }
+        if (legs.isEmpty()) return null
+
+        return if (legs.size >= 2) {
+            Offer(fare, legs[0].second, legs[1].second, legs[0].first, legs[1].first)
+        } else {
+            Offer(fare, null, legs[0].second, null, legs[0].first)
+        }
+    }
+
+    /** Arama ekranındaki numara: "+90 850 307 8247" → "+908503078247" */
+    fun findDialNumber(texts: List<String>): String? {
+        for (t in texts) {
+            val digits = t.replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
+            val m = Regex("""(\+90|0)(\d{10})""").find(digits) ?: continue
+            return "+90" + m.groupValues[2]
+        }
+        return null
     }
 
     fun evaluate(offer: Offer, p: Prefs): Verdict {
         val total = offer.totalKm.coerceAtLeast(0.1)
         val perKm = offer.fareTl / total
         val fuel = total * p.fuelTlPerKm
+        val perHour = offer.totalMin?.takeIf { it > 0 }?.let { offer.fareTl / it * 60.0 }
         val level = when {
             perKm >= p.goodTlPerKm -> Verdict.Level.GOOD
             perKm >= p.minTlPerKm -> Verdict.Level.OK
             else -> Verdict.Level.BAD
         }
         val far = (offer.pickupKm ?: 0.0) > p.maxPickupKm
-        return Verdict(offer, perKm, fuel, offer.fareTl - fuel, level, far)
+        return Verdict(offer, perKm, fuel, offer.fareTl - fuel, perHour, level, far)
     }
 }

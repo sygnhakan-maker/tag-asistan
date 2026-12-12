@@ -30,7 +30,11 @@ class Prefs(context: Context) {
 
     /** Virgülle ayrılmış paket adı parçaları, örn. "marti,tag". */
     var packageFilter: String
-        get() = sp.getString("packageFilter", "marti,tag") ?: "marti,tag"
+        get() {
+            val v = sp.getString("packageFilter", "marti") ?: "marti"
+            // "tag" Instagram gibi başka uygulamalara da uyuyordu
+            return if (v == "marti,tag") "marti" else v
+        }
         set(v) = sp.edit().putString("packageFilter", v).apply()
 
     /** Keşif modu: Martı ekranındaki yazıları dosyaya kaydeder. */
@@ -43,7 +47,7 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("speakOffers", true)
         set(v) = sp.edit().putBoolean("speakOffers", v).apply()
 
-    /** Ekranda yolcu telefon numarası görünürse otomatik ara. */
+    /** İş kabul edilince Martı'nın "Yolcuyu ara" butonuna basıp yolcuyu ara. */
     var autoCall: Boolean
         get() = sp.getBoolean("autoCall", false)
         set(v) = sp.edit().putBoolean("autoCall", v).apply()

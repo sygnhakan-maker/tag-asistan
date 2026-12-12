@@ -66,7 +66,7 @@ class MainActivity : Activity() {
         })
         col.addView(button("İzinleri ver (bildirim, arama, konum)") { askPermissions() })
         col.addView(button("Sesli okumayı dene") {
-            val demo = Offer(312.0, 2.0, 8.4, null)
+            val demo = Offer(506.0, 10.7, 14.0, 12, 26)
             speaker?.say(OfferParser.evaluate(demo, prefs).speech())
         })
 
@@ -74,7 +74,7 @@ class MainActivity : Activity() {
         awakeBtn = button("") { toggleAwake() }
         col.addView(awakeBtn)
         col.addView(switch("Teklifleri sesli oku", prefs.speakOffers) { prefs.speakOffers = it })
-        col.addView(switch("Ekranda yolcu numarası görünürse otomatik ara", prefs.autoCall) {
+        col.addView(switch("İş kabul edilince yolcuyu otomatik ara", prefs.autoCall) {
             prefs.autoCall = it
         })
 
@@ -144,7 +144,7 @@ class MainActivity : Activity() {
         prefs.goodTlPerKm = f(goodEt, prefs.goodTlPerKm)
         prefs.fuelTlPerKm = f(fuelEt, prefs.fuelTlPerKm)
         prefs.maxPickupKm = f(pickupEt, prefs.maxPickupKm)
-        prefs.packageFilter = pkgEt.text.toString().ifBlank { "marti,tag" }
+        prefs.packageFilter = pkgEt.text.toString().ifBlank { "marti" }
         toast("Kaydedildi")
     }
 

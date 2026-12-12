@@ -12,10 +12,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 /**
  * Martı TAG Sürücü ekranını okur.
- * - Keşif modunda ekrandaki tüm yazıları kaydeder.
- * - Ücret + mesafe bulursa kâr/zarar hesaplayıp sesli söyler.
- * - İstenirse ekranda görünen yolcu numarasını arar.
- * Hiçbir butona basmaz, hiçbir işi kabul etmez.
+ * - Keşif modunda ekrandaki yazıları kaydeder.
+ * - Teklif ekranında (₺ tutar + "uzaklıkta" + "Kabul et") kâr/zarar hesaplayıp sesli söyler.
+ * - Yolculuk başlayınca "yolcuyu ara" hatırlatır; ayar açıksa Martı'nın
+ *   "Yolcuyu ara" butonuna basar ve açılan arama ekranındaki numarayı arar.
+ * Teklifleri ASLA kabul etmez.
  */
 class MartiAccessibilityService : AccessibilityService() {
 
@@ -26,7 +27,8 @@ class MartiAccessibilityService : AccessibilityService() {
     private var lastScanAt = 0L
     private var lastOfferKey: String? = null
     private var lastOfferAt = 0L
-    private val calledAt = HashMap<String, Long>()
+    private var lastTripKey: String? = null
+    private var dialPendingUntil = 0L
     private val recentPackages = ArrayDeque<String>()
 
     override fun onServiceConnected() {
@@ -40,54 +42,47 @@ class MartiAccessibilityService : AccessibilityService() {
         event ?: return
         val pkg = event.packageName?.toString() ?: return
         rememberPackage(pkg)
-        if (!prefs.matchesPackage(pkg)) return
 
-        // Bildirimlerdeki yazılar
-        if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
-            val texts = event.text.mapNotNull { it?.toString()?.trim() }.filter { it.isNotEmpty() }
-            handleTexts(pkg, "bildirim", texts)
+        // Martı'nın "Yolcuyu ara" butonu telefon uygulamasını numarayla açar
+        if (System.currentTimeMillis() < dialPendingUntil && isDialer(pkg)) {
+            rootInActiveWindow?.let { root ->
+                val texts = ArrayList<String>()
+                collect(root, texts, 0)
+                OfferParser.findDialNumber(texts)?.let { placeCall(it) }
+            }
             return
         }
 
-        // Ekran değişiklikleri çok sık gelir: en fazla yarım saniyede bir tara
+        if (!prefs.matchesPackage(pkg)) return
+
         val now = System.currentTimeMillis()
-        if (now - lastScanAt < 500) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastScanAt < 400) return
         lastScanAt = now
 
         val root = rootInActiveWindow ?: return
         val texts = ArrayList<String>()
         collect(root, texts, 0)
-        handleTexts(pkg, "ekran", texts)
+        if (texts.isEmpty()) return
+
+        if (prefs.discoveryMode) LogStore.append(this, pkg, "ekran", texts)
+
+        OfferParser.parse(texts)?.let { onOffer(it); return }
+        checkTripStarted(root, texts)
     }
 
     private fun collect(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
         if (node == null || depth > 40 || out.size > 400) return
-        node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { out += it }
-        node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            if (it != node.text?.toString()?.trim()) out += it
-        }
-        for (i in 0 until node.childCount) {
-            collect(node.getChild(i), out, depth + 1)
-        }
-    }
-
-    private fun handleTexts(pkg: String, kind: String, texts: List<String>) {
-        if (texts.isEmpty()) return
-        if (prefs.discoveryMode) LogStore.append(this, pkg, kind, texts)
-
-        val offer = OfferParser.parse(texts)
-        if (offer != null) onOffer(offer)
-
-        if (prefs.autoCall) {
-            OfferParser.findPhone(texts)?.let { maybeCall(it) }
-        }
+        val t = node.text?.toString()?.trim()
+        if (!t.isNullOrEmpty()) out += t
+        val d = node.contentDescription?.toString()?.trim()
+        if (!d.isNullOrEmpty() && d != t) out += d
+        for (i in 0 until node.childCount) collect(node.getChild(i), out, depth + 1)
     }
 
     private fun onOffer(offer: Offer) {
         val key = "${offer.fareTl}|${offer.pickupKm}|${offer.tripKm}"
         val now = System.currentTimeMillis()
-        // Aynı teklifi 60 saniye içinde tekrar okuma
-        if (key == lastOfferKey && now - lastOfferAt < 60_000) return
+        if (key == lastOfferKey && now - lastOfferAt < 90_000) return
         lastOfferKey = key
         lastOfferAt = now
 
@@ -97,26 +92,66 @@ class MartiAccessibilityService : AccessibilityService() {
         if (prefs.speakOffers) speaker?.say(v.speech())
     }
 
-    private fun maybeCall(number: String) {
-        val now = System.currentTimeMillis()
-        val last = calledAt[number]
-        if (last != null && now - last < 15 * 60_000) return
-        if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
-            LogStore.note(this, "Arama izni yok, $number aranamadı")
+    /** "Devam Eden Yolculuk" ekranı yeni bir yolculuk için ilk kez göründü mü? */
+    private fun checkTripStarted(root: AccessibilityNodeInfo, texts: List<String>) {
+        val idx = texts.indexOfFirst { it.contains("adresten al", ignoreCase = true) }
+        if (idx < 0) return
+        val hasCall = texts.any { it.equals("Yolcuyu ara", ignoreCase = true) }
+        if (!hasCall) return
+        val tripKey = texts[idx] + "|" + texts.getOrNull(idx + 1)
+        if (tripKey == lastTripKey) return
+        lastTripKey = tripKey
+        LogStore.note(this, "Yolculuk başladı: $tripKey")
+
+        if (!prefs.autoCall) {
+            speaker?.say("İş kabul edildi. Yola çıkmadan yolcuyu ara.")
             return
         }
-        calledAt[number] = now
-        LogStore.note(this, "Yolcu aranıyor: $number")
         speaker?.say("Yolcu aranıyor.")
-        handler.postDelayed({
-            val i = Intent(Intent.ACTION_CALL, Uri.parse("tel:$number"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try {
-                startActivity(i)
-            } catch (e: Exception) {
-                LogStore.note(this, "Arama başlatılamadı: ${e.message}")
+        handler.postDelayed({ pressCallButton() }, 1200)
+    }
+
+    private fun pressCallButton() {
+        val root = rootInActiveWindow ?: return
+        val nodes = root.findAccessibilityNodeInfosByText("Yolcuyu ara")
+        for (n in nodes) {
+            var cur: AccessibilityNodeInfo? = n
+            var depth = 0
+            while (cur != null && !cur.isClickable && depth < 5) {
+                cur = cur.parent; depth++
             }
-        }, 1500)
+            if (cur != null && cur.isClickable) {
+                dialPendingUntil = System.currentTimeMillis() + 15_000
+                cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                LogStore.note(this, "Yolcuyu ara butonuna basıldı")
+                return
+            }
+        }
+        LogStore.note(this, "Yolcuyu ara butonu bulunamadı")
+        speaker?.say("Arama butonunu bulamadım, yolcuyu sen ara.")
+    }
+
+    private fun placeCall(number: String) {
+        dialPendingUntil = 0L
+        if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            LogStore.note(this, "Arama izni yok")
+            speaker?.say("Arama izni yok, aramayı sen başlat.")
+            return
+        }
+        LogStore.note(this, "Aranıyor: $number")
+        try {
+            startActivity(
+                Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(number)))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {
+            LogStore.note(this, "Arama başlatılamadı: ${e.message}")
+        }
+    }
+
+    private fun isDialer(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return p.contains("dialer") || p.contains("contacts") || p.contains("telecom") || p.contains("incall")
     }
 
     private fun rememberPackage(pkg: String) {
