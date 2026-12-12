@@ -110,6 +110,20 @@ object MartiScreen {
                 it.contains("Değerlendirilmemiş", true)
         } || (t.any { it.equals("Müsait", true) } && t.any { it.equals("Meşgul", true) })
 
+    /** Martı'nın seviye rozetleri (açılış ekranında tek başına yazar). */
+    private val LEVELS = setOf("BRONZ", "GÜMÜŞ", "GUMUS", "ALTIN", "PLATİN", "PLATIN", "ELMAS", "TAG SÜRÜCÜ")
+
+    /**
+     * Açılış (yükleniyor) ekranı: "TAG sürücü · BRONZ" rozeti, 8-12 sn sürer.
+     * Ağaçta sadece seviye yazısı vardır (12.12.2026 kaydı) ya da henüz hiç yazı yoktur.
+     * Bu ekranda Geri'ye basılmaz, beklenir.
+     */
+    fun isSplash(t: List<String>): Boolean {
+        val s = t.map { it.trim() }.filter { it.isNotEmpty() }
+        if (s.isEmpty()) return true
+        return s.size <= 2 && s.all { it.uppercase(TR) in LEVELS }
+    }
+
     /** Ana ekran: Meşgul / Müsait düğmeleri görünüyor. */
     fun isHome(t: List<String>) = t.any { it.equals("Müsait", true) } && t.any { it.equals("Meşgul", true) }
 

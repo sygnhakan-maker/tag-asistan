@@ -104,6 +104,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private var peekUntil = 0L
     private var coverSuppressUntil = 0L
     private var martiNeedsUser = false
+    private var availableRetryUntil = 0L   // Müsait olamadıysa ana ekran gelince bir kez daha dene
     private var todayCache: String = ""
     private var todayAt = 0L
     private val coverRefresh = Runnable { refreshCover() }
@@ -588,6 +589,14 @@ class MartiAccessibilityService : AccessibilityService() {
                 startSelfie()
             }
             return
+        }
+
+        // Vardiya başında Müsait olamadık (Martı geç açıldı): ana ekran gelince yeniden dene
+        if (availableRetryUntil > 0 && MartiScreen.isHome(texts) && !runner.busy && phase == Tracker.Phase.NONE) {
+            if (now < availableRetryUntil) {
+                availableRetryUntil = 0L
+                h.postDelayed({ if (phase == Tracker.Phase.NONE && !runner.busy) startSetAvailable(true, retry = true) }, 1500)
+            } else availableRetryUntil = 0L
         }
 
         // Teklif ekranı ama okunamadı: perdeyi kaldır ki sen görebil
@@ -1288,31 +1297,43 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     /** Perdeden Meşgul / Müsait. */
-    private fun startSetAvailable(target: Boolean) {
+    private fun startSetAvailable(target: Boolean, retry: Boolean = false) {
+        if (!target) availableRetryUntil = 0L
         val label = if (target) "Müsait" else "Meşgul"
         runner.start(Flow(FLOW_STATUS, 3, listOf(
             Step("Martı öne", act = { if (!martiTop()) bringMarti() }, done = { martiTop() }, doneMs = 3000, tries = 2),
+            // Martı kapalıyken açılınca önce "BRONZ" açılış ekranı gelir (8-12 sn). Bitene kadar bekle, Geri'ye basma.
+            Step("Açılış", ready = { martiTop() && !MartiScreen.isSplash(mt()) }, readyMs = 30_000),
             Step("Ana ekran",
                 act = {
                     val t = mt()
-                    if (!MartiScreen.isHome(t)) {
+                    if (!MartiScreen.isHome(t) && !MartiScreen.isSplash(t)) {
                         if (MartiScreen.isFinished(t) || MartiScreen.isChat(t) || MartiScreen.isPlanner(t) || MartiScreen.isPrefsDialog(t)) leaveSubScreens()
                         else if (martiTop() && phase == Tracker.Phase.NONE && !isSelfieish(t) && !MartiScreen.isCarPhotoRequest(t)) performGlobalAction(GLOBAL_ACTION_BACK)
                     }
                 },
-                done = { MartiScreen.isHome(mt()) }, doneMs = 1500, tries = 4),
+                done = { MartiScreen.isHome(mt()) }, doneMs = 2500, tries = 4),
             Step(label,
                 act = { martiRoot()?.let { r -> clickByText(r, label, exact = true) } },
                 done = { true }),
             Step("Tamam", ready = { true }, act = {
                 available = target
+                availableRetryUntil = 0L
                 Recorder.log(this, "ASISTAN", "Durum: $label")
                 speaker?.say(if (target) "Müsaitsin." else "Meşgule geçildi.")
                 scheduleCover()
             }),
         ), onFail = { st ->
-            speaker?.say("$label düğmesine basamadım.")
             Recorder.log(this, "ASISTAN", "Durum değiştirilemedi: $st")
+            if (target && !retry) {
+                // Martı geç açıldı: ana ekran (Meşgul/Müsait) görünür görünmez bir kez daha dene
+                availableRetryUntil = System.currentTimeMillis() + 60_000
+                Recorder.log(this, "ASISTAN", "Müsait: ana ekran gelince yeniden denenecek")
+            } else {
+                availableRetryUntil = 0L
+                speaker?.say("$label düğmesine basamadım. Martı'yı gösteriyorum, kendin bas.")
+                peek()
+            }
         }), force = true)
     }
 
