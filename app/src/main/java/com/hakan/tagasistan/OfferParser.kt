@@ -42,9 +42,9 @@ data class Verdict(
         val sb = StringBuilder()
         if (queued) sb.append("Sıradaki. ")
         sb.append(label()).append(". ")
-        sb.append("Kilometresi ${tlPerKm.roundToInt()}.")
+        sb.append("Kilometre başı ${tlPerKm.roundToInt()} lira.")
         if (pickupTooFar && offer.pickupKm != null) {
-            sb.append(" Yolcu ${fmtKm(offer.pickupKm)} kilometre uzakta.")
+            sb.append(" Yolcu ${spokenDistance(offer.pickupKm)} uzakta.")
         }
         return sb.toString()
     }
@@ -62,6 +62,11 @@ data class Verdict(
             return if (r == r.toLong().toDouble()) r.toLong().toString()
             else r.toString().replace('.', ',')
         }
+
+        /** Konuşmak için: 1 km altı metre (yüzlüğe yuvarlı), üstü tam km. */
+        fun spokenDistance(km: Double): String =
+            if (km < 1.0) "${((km * 1000) / 100).roundToInt() * 100} metre"
+            else "${km.roundToInt()} kilometre"
 
         fun roundTo10(v: Double): Int = ((v / 10).roundToInt()) * 10
     }

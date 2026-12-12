@@ -106,6 +106,8 @@ class Prefs(private val context: Context) {
     var autoStartNav: Boolean get() = b("autoStartNav", false); set(v) = putB("autoStartNav", v)
     var bringMartiBack: Boolean get() = b("bringMartiBack", false); set(v) = putB("bringMartiBack", v)
     var autoCall: Boolean get() = b("autoCall", false); set(v) = putB("autoCall", v)
+    /** Martı'dan başlayan yolcu aramalarını telefon hoparlörüne al (Android Auto yerine). */
+    var callOnSpeaker: Boolean get() = b("callOnSpeaker", true); set(v) = putB("callOnSpeaker", v)
 
     // --- Kayıt tutucu ---
     var recorder: Boolean get() = b("recorder", true); set(v) = putB("recorder", v)

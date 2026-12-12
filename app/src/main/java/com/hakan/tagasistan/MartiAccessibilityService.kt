@@ -9,6 +9,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.telecom.TelecomManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -49,6 +52,9 @@ class MartiAccessibilityService : AccessibilityService() {
     private var mapsStartUntil = 0L
     private var dialPendingUntil = 0L
     private var callAfterNav = false
+    private var speakerUntil = 0L
+    private var speakerDoneAt = 0L
+    private var lastMartiAt = 0L
     private val recentPackages = ArrayDeque<String>()
     private val idleReset = Runnable { showIdle() }
 
@@ -85,6 +91,9 @@ class MartiAccessibilityService : AccessibilityService() {
                 handleNotification(event, pkg, isMarti, watched); return
             }
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                if (isMarti && event.text.joinToString(" ").contains("Yolcuyu ara", true)) {
+                    speakerUntil = System.currentTimeMillis() + 60_000
+                }
                 if (watched) {
                     val src = event.source
                     Recorder.log(this, "DOKUNUŞ $pkg",
@@ -114,12 +123,20 @@ class MartiAccessibilityService : AccessibilityService() {
             }
             isDialer -> {
                 if (stateChanged) Recorder.shot(this, pkg, "arama")
+                // Martı'dan hemen sonra açılan arama ekranı = yolcu araması
+                if (stateChanged && now - lastMartiAt < 10_000) speakerUntil = maxOf(speakerUntil, now + 60_000)
+                if (now < speakerUntil && prefs.callOnSpeaker && now - speakerDoneAt > 5000) {
+                    speakerDoneAt = now
+                    h.postDelayed({ forceSpeaker("1") }, 1500)
+                    h.postDelayed({ forceSpeaker("2") }, 4000)
+                }
                 if (now < dialPendingUntil) OfferParser.findDialNumber(texts)?.let { placeCall(it) }
             }
             isBank -> {
                 if (stateChanged) Recorder.tree(this, root, pkg, "banka")
             }
             isMarti -> {
+                lastMartiAt = now
                 if (prefs.martiPackage != pkg) prefs.martiPackage = pkg
                 if (stateChanged) { Recorder.tree(this, root, pkg, "marti"); Recorder.shot(this, pkg, "marti") }
                 val offer = OfferParser.parse(texts)
@@ -379,6 +396,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return
         if (clickByText(root, "Yolcuyu ara") || clickByText(root, "Yolcuyu Ara")) {
             dialPendingUntil = System.currentTimeMillis() + 15_000
+            speakerUntil = System.currentTimeMillis() + 60_000
             speaker?.say("Yolcu aranıyor.")
             Recorder.log(this, "ASISTAN", "Yolcuyu ara'ya basıldı")
         } else {
@@ -397,10 +415,31 @@ class MartiAccessibilityService : AccessibilityService() {
         try {
             startActivity(
                 Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(number)))
+                    .putExtra(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, prefs.callOnSpeaker)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
+            speakerUntil = System.currentTimeMillis() + 60_000
         } catch (e: Exception) {
             Recorder.log(this, "ASISTAN", "Arama başlatılamadı: ${e.message}")
+        }
+    }
+
+    /** Aktif aramanın sesini telefon hoparlörüne alır (Android Auto / Bluetooth yerine). */
+    @Suppress("DEPRECATION")
+    private fun forceSpeaker(tag: String) {
+        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val spk = am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                val ok = spk != null && am.setCommunicationDevice(spk)
+                Recorder.log(this, "ARAMA", "Hoparlöre alma $tag: ${if (ok) "tamam" else "olmadı"} (önceki: ${am.communicationDevice?.type})")
+                if (!ok) am.isSpeakerphoneOn = true
+            } else {
+                am.isSpeakerphoneOn = true
+                Recorder.log(this, "ARAMA", "Hoparlöre alma $tag (eski yöntem)")
+            }
+        } catch (e: Exception) {
+            Recorder.log(this, "ARAMA", "Hoparlöre alınamadı: ${e.message}")
         }
     }
 

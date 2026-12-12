@@ -365,6 +365,7 @@ class MainActivity : Activity() {
         col.addView(sw("Yüzen 'Asistan' baloncuğu", prefs.bubble) {
             prefs.bubble = it; MartiAccessibilityService.instance?.applyPrefs()
         })
+        col.addView(sw("Yolcu aramalarını telefon hoparlöründen yap (Android Auto yerine)", prefs.callOnSpeaker) { prefs.callOnSpeaker = it })
         col.addView(label("Konuşma hızı (1,0 normal · 1,4 hızlı)"))
         val rate = num(prefs.speechRate); col.addView(rate)
 
