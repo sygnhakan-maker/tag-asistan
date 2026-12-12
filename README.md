@@ -1,0 +1,42 @@
+# TAG Asistan
+
+Martı TAG Sürücü için kişisel yardımcı Android uygulaması.
+
+## Ne yapar
+
+- Martı ekranına gelen iş tekliflerini **okur** (uygulama arka plandayken de).
+- Ücret ve km'den **TL/km, yakıt maliyeti ve neti** hesaplar.
+- Sonucu **sesli söyler**: "312 lira, toplam 10 kilometre, kilometresi 30 lira. Uygun."
+- Yolcu fazla uzaktaysa uyarır.
+- Sürüş sırasında **ekranı açık tutar**.
+- İstenirse ekranda görünen yolcu numarasını **arar**.
+- **Keşif modu:** Martı ekranındaki yazıları telefonda bir dosyaya kaydeder (teklif okumayı ayarlamak için).
+
+## Ne yapmaz
+
+- **Hiçbir işi senin yerine kabul etmez, hiçbir butona basmaz.** Karar her zaman sende.
+- Okuduğu hiçbir şeyi internete göndermez. Kayıt sadece telefonda durur; sen paylaşırsan gider.
+
+## Kurulum
+
+1. Repo'nun **Releases** bölümünden `TagAsistan.apk` dosyasını telefona indir.
+2. Dosyayı aç. "Bilinmeyen kaynaklardan yükleme" izni isterse ver.
+3. Uygulamayı aç:
+   - **Erişilebilirlik ayarlarını aç** → *Yüklü uygulamalar* → **TAG Asistan - teklif okuyucu** → Aç.
+     (Samsung'da "kısıtlanmış ayar" uyarısı çıkarsa: Ayarlar → Uygulamalar → TAG Asistan → sağ üst ⋮ → *Kısıtlanmış ayarlara izin ver*, sonra tekrar dene.)
+   - **İzinleri ver**'e bas.
+   - **Sesli okumayı dene** ile sesi kontrol et.
+4. Sürüşe başlarken **Ekranı açık tut**'a bas.
+
+## Ayarlar (varsayılan)
+
+| Ayar | Değer |
+|---|---|
+| En az TL/km | 25 |
+| Çok iyi TL/km | 32 |
+| Yakıt TL/km | 5,2 (6,3 L/100 km × ~82,5 TL) |
+| Yolcuya en fazla | 4 km |
+
+## Sürüm
+
+`main` dalına her gönderimde GitHub Actions APK'yı derleyip **son-surum** adıyla yayınlar.
