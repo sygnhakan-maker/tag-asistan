@@ -106,6 +106,12 @@ class Prefs(private val context: Context) {
     var autoStartNav: Boolean get() = b("autoStartNav", false); set(v) = putB("autoStartNav", v)
     var bringMartiBack: Boolean get() = b("bringMartiBack", false); set(v) = putB("bringMartiBack", v)
     var autoCall: Boolean get() = b("autoCall", false); set(v) = putB("autoCall", v)
+    /** Yolculuk sürerken gelen "sıradaki" işleri de otomatik kabul et. Varsayılan kapalı. */
+    var autoAcceptQueued: Boolean get() = b("autoAcceptQueued", false); set(v) = putB("autoAcceptQueued", v)
+    /** Otomatik kabulden önce bekleme (sn). Bu sürede perdeye/baloncuğa dokununca iptal. */
+    var acceptDelaySec: Float get() = f("acceptDelaySec", 3f); set(v) = putF("acceptDelaySec", v)
+    /** Perde modu: vardiya açıkken Martı'nın üstünü sade bir ekranla örter. */
+    var cover: Boolean get() = b("cover", true); set(v) = putB("cover", v)
     /** Martı'dan başlayan yolcu aramalarını telefon hoparlörüne al (Android Auto yerine). */
     var callOnSpeaker: Boolean get() = b("callOnSpeaker", true); set(v) = putB("callOnSpeaker", v)
 

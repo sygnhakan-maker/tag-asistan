@@ -148,16 +148,28 @@ object Tracker {
         job?.put("pickedUp", System.currentTimeMillis())
     }
 
-    fun onJobEnded(ctx: Context, cancelled: Boolean) {
-        if (phase == Phase.NONE) return
+    /**
+     * İşi kapatır. [fareTl]: Martı'nın "Yolculuk sona erdi" ekranındaki gerçek tutar
+     * (teklif okunamadıysa ya da farklıysa bununla düzeltilir).
+     * Martı paketi bu işle çıktıysa true döner.
+     */
+    fun onJobEnded(ctx: Context, cancelled: Boolean, fareTl: Double? = null): Boolean {
+        if (phase == Phase.NONE) return false
         val j = job
         val now = System.currentTimeMillis()
+        var amortized = false
         if (j != null) {
             val pickupGps = (if (phase == Phase.DROPOFF) jobKmAtPickup else shiftKm) - jobKmAtStart
             val tripGps = if (phase == Phase.DROPOFF) shiftKm - jobKmAtPickup else 0.0
             j.put("ended", now).put("status", if (cancelled) "iptal" else "tamam")
                 .put("gpsPickupKm", pickupGps).put("gpsTripKm", tripGps)
             val prefs = Prefs(ctx)
+            if (!cancelled && fareTl != null && fareTl > 0) {
+                // Ekrandaki tutar = yolcudan alınan. Teklifte okunan farklıysa düzelt.
+                val old = j.optDouble("passenger", 0.0)
+                j.put("passenger", fareTl).put("finalFare", fareTl)
+                shiftGross += fareTl - old
+            }
             val gpsKm = pickupGps + tripGps
             val km = if (gpsKm > 0.3 && shiftActive) gpsKm else j.optDouble("offerKm", 0.0)
             val income = if (cancelled) 0.0 else j.optDouble("passenger", 0.0) + j.optDouble("bonus", 0.0)
@@ -169,6 +181,7 @@ object Tracker {
                 shiftBonus -= j.optDouble("bonus", 0.0)
             } else {
                 hourAdd(ctx, "net", net, j.optLong("accepted", now))
+                amortized = prefs.addJob(j.optDouble("passenger", 0.0), j.optDouble("bonus", 0.0), km)
             }
             Store.append(ctx, Store.JOBS, j)
             Recorder.log(ctx, "İŞ", j.toString())
@@ -176,6 +189,7 @@ object Tracker {
         job = null
         phase = Phase.NONE
         saveLive(ctx, true)
+        return amortized
     }
 
     // ------------------------------------------------------------ saat istatistiği

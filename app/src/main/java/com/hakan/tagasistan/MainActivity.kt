@@ -104,11 +104,17 @@ class MainActivity : Activity() {
         root.addView(bar)
         setContentView(root)
         showTab(0)
+        if (intent?.action == Updater.ACTION_INSTALL) installPendingUpdate()
         checkUpdate(false)
         Thread { Reports.autoSave(this, includeToday = false) }.start()
     }
 
-    override fun onResume() { super.onResume(); h.post(ticker) }
+    override fun onResume() {
+        super.onResume()
+        h.post(ticker)
+        // Ayardan geri dönüldüyse bekleyen güncellemeyi kur
+        if (Updater.pendingApk != null) installPendingUpdate()
+    }
     override fun onPause() { h.removeCallbacks(ticker); super.onPause() }
     override fun onDestroy() { speaker?.shutdown(); super.onDestroy() }
 
@@ -352,6 +358,16 @@ class MainActivity : Activity() {
             toast("Yüklü uygulamalar → TAG Asistan → Aç")
         })
         col.addView(button("2) İzinleri ver (konum, arama, bildirim)", card) { askPermissions() })
+        col.addView(button("Üstte göster izni" + (if (Settings.canDrawOverlays(this)) " ✓" else ""), card) {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        })
+        col.addView(button("Pil: kısıtlamasız yap", card) {
+            try {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
+        })
         col.addView(button("3) Sesi dene", card) {
             speaker?.say(OfferParser.evaluate(Offer(506.0, 10.7, 14.0, 12, 26, 50.0), prefs).speech())
         })
@@ -370,11 +386,18 @@ class MainActivity : Activity() {
         val rate = num(prefs.speechRate); col.addView(rate)
 
         if (Features.MARTI_AUTOMATION) {
+            col.addView(section("Perde"))
+            col.addView(tv("Vardiya açıkken Martı'nın üstünü sade bir ekranla örter. Kabul, yol tarifi, arama, kod ve bitir perdeden yapılır. Selfie ekranında perde kendiliğinden kalkar.", 13f, false, dim))
+            col.addView(sw("Perde modu", prefs.cover) {
+                prefs.cover = it; MartiAccessibilityService.instance?.applyPrefs()
+            })
+
             col.addView(section("Otomasyon (kişisel)"))
-            col.addView(sw("Talep bildirimi gelince teklifi öne getir", prefs.openOfferNotification) { prefs.openOfferNotification = it })
+            col.addView(sw("Talep bildirimi gelince teklifi öne getir (ekran kapalıysa uyandırır)", prefs.openOfferNotification) { prefs.openOfferNotification = it })
             col.addView(swConfirm("Kârlı ve makul işleri otomatik kabul et (vardiya açıkken)", prefs.autoAccept,
-                "Otomatik kabul, Martı'nın kabul butonunu senin yerine kaydırır. Martı bunu fark ederse hesabın askıya alınabilir. Kabulden önce 1,5 sn beklenir; baloncuğa dokunursan iptal olur. Açılsın mı?"
+                "Otomatik kabul, Martı'nın kabul butonuna senin yerine basar. Martı bunu fark ederse hesabın askıya alınabilir. Kabulden önce ${prefs.acceptDelaySec.roundToInt()} sn beklenir ve sesli söylenir; perdede GEÇ'e ya da baloncuğa dokunursan iptal olur. Sen ekrana dokunuyorsan ya da teklif değişirse basmaz. Açılsın mı?"
             ) { prefs.autoAccept = it })
+            col.addView(sw("Yolculuk sürerken gelen sıradaki işleri de otomatik kabul et", prefs.autoAcceptQueued) { prefs.autoAcceptQueued = it })
             col.addView(sw("Kabulden sonra Yol Tarifi'ne bas", prefs.autoRoute) { prefs.autoRoute = it })
             col.addView(sw("Haritalar'da Başla'ya bas", prefs.autoStartNav) { prefs.autoStartNav = it })
             col.addView(sw("Navigasyon başlayınca Martı'yı öne getir (Android Auto)", prefs.bringMartiBack) { prefs.bringMartiBack = it })
@@ -448,12 +471,43 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (f == null) {
                     updateBtn.text = "İndirilemedi — tekrar dokun"
+                } else if (Updater.isSamsung()) {
+                    updateBtn.text = "İndirildi — kurulum bekliyor"
+                    askAutoBlocker(f)
                 } else {
                     updateBtn.text = "Kurulum açılıyor…"
                     Updater.install(this, f)
                 }
             }
         }.start()
+    }
+
+    /** Samsung Otomatik Engelleyici açıksa kurulum engellenir: ayara götür, kapatınca kendiliğinden kur. */
+    private fun askAutoBlocker(f: File) {
+        AlertDialog.Builder(this)
+            .setTitle("Güncelleme indirildi")
+            .setMessage("Kurulum için Otomatik Engelleyici kapalı olmalı.\n\n" +
+                "Ayara götürüyorum: Otomatik Engelleyici'yi kapat. Kapattığın an kurulum kendiliğinden açılır " +
+                "(açılmazsa geri tuşuyla buraya dön, yine kurulur).")
+            .setPositiveButton("Ayara git") { _, _ ->
+                Updater.openAutoBlocker(this, f)
+                toast("Otomatik Engelleyici'yi kapat")
+            }
+            .setNeutralButton("Zaten kapalı, kur") { _, _ ->
+                updateBtn.text = "Kurulum açılıyor…"
+                Updater.install(this, f)
+            }
+            .setNegativeButton("Sonra", null)
+            .show()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent?.action == Updater.ACTION_INSTALL) installPendingUpdate()
+    }
+
+    private fun installPendingUpdate() {
+        if (Updater.installPending(this)) updateBtn.text = "Kurulum açılıyor…"
     }
 
     // ------------------------------------------------------------ ortak

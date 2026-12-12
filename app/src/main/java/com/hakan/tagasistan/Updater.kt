@@ -2,6 +2,8 @@ package com.hakan.tagasistan
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -45,6 +47,58 @@ object Updater {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         ctx.startActivity(i)
+    }
+
+    // ------------------------------------------------------------ Samsung Otomatik Engelleyici
+    // Açıkken mağaza dışı kurulumu engelliyor ve kapatılsa da bir süre sonra kendini açıyor.
+    // Akış: indir → ayara götür → kullanıcı kapatınca (erişilebilirlik görür) ya da geri dönünce kur.
+
+    @Volatile var pendingApk: File? = null
+    @Volatile private var waitBlockerUntil = 0L
+
+    const val ACTION_INSTALL = "com.hakan.tagasistan.KUR"
+
+    fun isSamsung(): Boolean = Build.MANUFACTURER.equals("samsung", true)
+
+    fun waitingForBlocker(): Boolean = pendingApk != null && System.currentTimeMillis() < waitBlockerUntil
+
+    /** Otomatik Engelleyici ayarını açar ve kapatılmasını beklemeye başlar. */
+    fun openAutoBlocker(ctx: Context, apk: File) {
+        pendingApk = apk
+        waitBlockerUntil = System.currentTimeMillis() + 5 * 60_000
+        val candidates = listOf(
+            Intent("com.samsung.android.settings.action.AUTO_BLOCKER"),
+            Intent("com.samsung.android.settings.AUTO_BLOCKER_SETTINGS"),
+            Intent(Settings.ACTION_SECURITY_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (i in candidates) {
+            try {
+                ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                Recorder.log(ctx, "GÜNCELLEME", "Otomatik Engelleyici için açıldı: ${i.action}")
+                return
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Erişilebilirlik servisi anahtarın kapandığını gördü: kuruluma geç. */
+    fun blockerOff(ctx: Context) {
+        if (!waitingForBlocker()) return
+        waitBlockerUntil = 0L
+        Recorder.log(ctx, "GÜNCELLEME", "Otomatik Engelleyici kapalı görüldü, kurulum başlıyor")
+        ctx.startActivity(Intent(ctx, MainActivity::class.java).setAction(ACTION_INSTALL)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+    }
+
+    /** Bekleyen indirilmiş güncelleme varsa kurar. */
+    fun installPending(ctx: Context): Boolean {
+        val f = pendingApk ?: return false
+        pendingApk = null
+        waitBlockerUntil = 0L
+        if (!f.exists()) return false
+        install(ctx, f)
+        return true
     }
 
     private fun get(url: String): ByteArray {

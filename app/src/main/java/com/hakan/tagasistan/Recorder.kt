@@ -44,10 +44,25 @@ object Recorder {
 
     private fun enabled(ctx: Context) = Prefs(ctx).recorder
 
+    // Kayıtta kişisel bilgi kalmasın: IBAN, telefon numarası, hesap bakiyesi, kart sonu.
+    private val ibanRe = Regex("""TR\d{2}(?:\s?\d{4}){5}\s?\d{2}""", RegexOption.IGNORE_CASE)
+    private val phoneRe = Regex("""(?<![\d.,])(?:\+90|0)?\s?\(?[58]\d{2}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?![\d.,])""")
+    private val balanceRe = Regex("""(bakiye(?:si|niz)?\s*:?\s*)[\d.,]+""", RegexOption.IGNORE_CASE)
+    private val cardRe = Regex("""(\d{4})(\s*ile biten)""", RegexOption.IGNORE_CASE)
+
+    fun mask(s: String): String = s
+        .replace(ibanRe, "TR** **** (gizlendi)")
+        .replace(phoneRe) { m ->
+            val d = m.value.filter { it.isDigit() }
+            if (d.length >= 10) "*** *** ** " + d.takeLast(2) else m.value
+        }
+        .replace(balanceRe) { it.groupValues[1] + "***" }
+        .replace(cardRe) { "****" + it.groupValues[2] }
+
     /** Her şey için tek satır. */
     fun log(ctx: Context, tag: String, msg: String) {
         if (!enabled(ctx) && tag != "ASISTAN") return
-        val line = "[${timeFmt.format(Date())}] [$tag] $msg\n"
+        val line = "[${timeFmt.format(Date())}] [$tag] ${mask(msg)}\n"
         io.execute {
             try {
                 val f = logFile(ctx)
@@ -82,7 +97,7 @@ object Recorder {
         dump(root, sb, 0)
         val name = "${fileFmt.format(Date())}_${safe(reason)}.txt"
         io.execute {
-            try { File(treeDir(ctx), name).writeText(sb.toString()) } catch (_: Exception) {}
+            try { File(treeDir(ctx), name).writeText(mask(sb.toString())) } catch (_: Exception) {}
         }
         log(ctx, "AGAC", "$pkg · $reason → agac/$name")
     }
