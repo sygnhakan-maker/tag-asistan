@@ -9,7 +9,10 @@ data class Offer(
     val tripKm: Double?,
     val pickupMin: Int? = null,
     val tripMin: Int? = null,
+    val bonusTl: Double = 0.0,
 ) {
+    /** Yolcudan alınacak tutar (bonus Martı yakıt bakiyesine yüklenir). */
+    val passengerTl: Double get() = fareTl - bonusTl
     val totalKm: Double get() = (pickupKm ?: 0.0) + (tripKm ?: 0.0)
     val totalMin: Int? get() =
         if (pickupMin == null && tripMin == null) null else (pickupMin ?: 0) + (tripMin ?: 0)
@@ -26,22 +29,20 @@ data class Verdict(
 ) {
     enum class Level { GOOD, OK, BAD }
 
-    /** Sesli okunacak cümle. */
-    fun speech(): String {
+    fun label(): String = when (level) {
+        Level.GOOD -> "Kârlı iş"
+        Level.OK -> "Makul iş"
+        Level.BAD -> "Zarar iş"
+    }
+
+    /** Kısa sesli uyarı: önce karar, sonra km başı kazanç. */
+    fun speech(queued: Boolean = false): String {
         val sb = StringBuilder()
-        sb.append("${offer.fareTl.roundToInt()} lira, ")
-        sb.append("toplam ${fmtKm(offer.totalKm)} kilometre, ")
-        sb.append("kilometresi ${tlPerKm.roundToInt()} lira. ")
-        tlPerHour?.let { sb.append("Saatte yaklaşık ${roundTo10(it)} lira. ") }
-        sb.append(
-            when (level) {
-                Level.GOOD -> "Çok iyi."
-                Level.OK -> "Uygun."
-                Level.BAD -> "Değmez."
-            }
-        )
+        if (queued) sb.append("Sıradaki. ")
+        sb.append(label()).append(". ")
+        sb.append("Kilometresi ${tlPerKm.roundToInt()}.")
         if (pickupTooFar && offer.pickupKm != null) {
-            sb.append(" Dikkat, yolcu ${fmtKm(offer.pickupKm)} kilometre uzakta.")
+            sb.append(" Yolcu ${fmtKm(offer.pickupKm)} kilometre uzakta.")
         }
         return sb.toString()
     }
@@ -50,11 +51,7 @@ data class Verdict(
         val hour = tlPerHour?.let { " · ~${roundTo10(it)} TL/saat" } ?: ""
         return "${offer.fareTl.roundToInt()} TL · ${fmtKm(offer.totalKm)} km · " +
             "${tlPerKm.roundToInt()} TL/km$hour · net ~${netTl.roundToInt()} TL · " +
-            when (level) {
-                Level.GOOD -> "ÇOK İYİ"
-                Level.OK -> "UYGUN"
-                Level.BAD -> "DEĞMEZ"
-            }
+            label().uppercase(java.util.Locale("tr", "TR"))
     }
 
     companion object {
@@ -82,6 +79,9 @@ object OfferParser {
 
     // "12 dk (10.7 km) uzaklıkta", "3 dk (850 m) uzaklıkta"
     private val leg = Regex("""(\d+)\s*dk\s*\(\s*(\d+(?:[.,]\d+)?)\s*(km|m)\s*\)""", RegexOption.IGNORE_CASE)
+
+    // "(₺50 Uzak eşleşme bonusu dahil)"
+    private val bonus = Regex("""₺\s*([\d.]+)\s*[^|]*bonus""", RegexOption.IGNORE_CASE)
 
     private fun toNumber(intPart: String, frac: String?): Double {
         val whole = intPart.replace(".", "").toDouble()
@@ -113,10 +113,14 @@ object OfferParser {
         }
         if (legs.isEmpty()) return null
 
+        val bonusTl = texts.firstNotNullOfOrNull { t ->
+            bonus.find(t)?.groupValues?.get(1)?.replace(".", "")?.toDoubleOrNull()
+        }?.takeIf { it < fare } ?: 0.0
+
         return if (legs.size >= 2) {
-            Offer(fare, legs[0].second, legs[1].second, legs[0].first, legs[1].first)
+            Offer(fare, legs[0].second, legs[1].second, legs[0].first, legs[1].first, bonusTl)
         } else {
-            Offer(fare, null, legs[0].second, null, legs[0].first)
+            Offer(fare, null, legs[0].second, null, legs[0].first, bonusTl)
         }
     }
 

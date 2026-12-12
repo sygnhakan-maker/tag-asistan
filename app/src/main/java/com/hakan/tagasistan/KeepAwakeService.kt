@@ -57,10 +57,10 @@ class KeepAwakeService : Service() {
         )
         val n: Notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentTitle("TAG Asistan çalışıyor")
+            .setContentTitle("TAG Asistan · vardiya açık")
             .setContentText("Ekran açık tutuluyor")
             .setContentIntent(openIntent)
-            .addAction(Notification.Action.Builder(null, "Kapat", stopIntent).build())
+            .addAction(Notification.Action.Builder(null, "Vardiyayı bitir", stopIntent).build())
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= 34) {

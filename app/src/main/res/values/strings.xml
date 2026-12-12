@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_desc">Martı TAG Sürücü ekranındaki iş tekliflerini okur, ücret ve km bilgisinden kâr/zarar hesaplayıp sesli söyler. Hiçbir işi senin yerine kabul etmez. Okunan yazılar sadece telefonda saklanır.</string>
+    <string name="accessibility_desc">TAG Asistan, Martı TAG Sürücü ekranındaki iş tekliflerini okur, kârlı / makul / zarar diye söyler ve ekranda renkli baloncukla gösterir. Ayarlarda açarsan işleri kabul edebilir, rotayı başlatabilir ve yolcuyu arayabilir. Kayıt tutucu açıksa Martı, Haritalar, arama ve banka bildirimlerinde olanları telefona kaydeder. Hiçbir veri internete gönderilmez.</string>
 </resources>

@@ -1,0 +1,217 @@
+package com.hakan.tagasistan
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
+import android.view.Display
+import android.view.accessibility.AccessibilityNodeInfo
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * Kayıt tutucu. Telefonda şunları saklar:
+ *  - olaylar.txt: ekran değişimleri, okunan yazılar, dokunuşlar, bildirimler,
+ *    asistanın kararları ve yaptığı her şey
+ *  - agac/*.txt: ekrandaki öğelerin listesi (yazı, kimlik, konum, tıklanabilir mi)
+ *  - goruntu/*.jpg: önemli anlarda ekran görüntüsü (banka uygulamaları hariç)
+ * Hiçbir şey internete gönderilmez; sadece "Kayıtları paylaş" ile dışarı çıkar.
+ */
+object Recorder {
+    private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    private val fileFmt = SimpleDateFormat("MMdd_HHmmss_SSS", Locale.US)
+    private val io = Executors.newSingleThreadExecutor()
+    private var lastTextLine: String? = null
+    private val lastTreeAt = HashMap<String, Long>()
+    private var lastShotAt = 0L
+    private var shotsToday = 0
+    private var shotsDay = ""
+
+    private const val MAX_LOG_BYTES = 8_000_000L
+    private const val MAX_SHOTS_PER_DAY = 400
+
+    fun dir(ctx: Context) = File(ctx.filesDir, "kayit").apply { mkdirs() }
+    private fun logFile(ctx: Context) = File(dir(ctx), "olaylar.txt")
+    private fun treeDir(ctx: Context) = File(dir(ctx), "agac").apply { mkdirs() }
+    private fun shotDir(ctx: Context) = File(dir(ctx), "goruntu").apply { mkdirs() }
+
+    private fun enabled(ctx: Context) = Prefs(ctx).recorder
+
+    /** Her şey için tek satır. */
+    fun log(ctx: Context, tag: String, msg: String) {
+        if (!enabled(ctx) && tag != "ASISTAN") return
+        val line = "[${timeFmt.format(Date())}] [$tag] $msg\n"
+        io.execute {
+            try {
+                val f = logFile(ctx)
+                if (f.exists() && f.length() > MAX_LOG_BYTES) {
+                    val keep = f.readText().takeLast((MAX_LOG_BYTES / 2).toInt())
+                    f.writeText(keep)
+                }
+                f.appendText(line)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Ekrandaki yazılar (aynısı tekrar gelirse yazmaz). */
+    fun texts(ctx: Context, pkg: String, texts: List<String>) {
+        if (texts.isEmpty()) return
+        val body = texts.joinToString(" | ")
+        if (body == lastTextLine) return
+        lastTextLine = body
+        log(ctx, "EKRAN $pkg", body)
+    }
+
+    /** Ekran öğelerinin ayrıntılı dökümü; aynı paket+sebep için 5 sn'de bir. */
+    fun tree(ctx: Context, root: AccessibilityNodeInfo?, pkg: String, reason: String) {
+        if (root == null || !enabled(ctx)) return
+        val key = "$pkg|$reason"
+        val now = System.currentTimeMillis()
+        if (now - (lastTreeAt[key] ?: 0L) < 5000) return
+        lastTreeAt[key] = now
+        val sb = StringBuilder()
+        sb.append("# $pkg · $reason · ${Date()}\n")
+        dump(root, sb, 0)
+        val name = "${fileFmt.format(Date())}_${safe(reason)}.txt"
+        io.execute {
+            try { File(treeDir(ctx), name).writeText(sb.toString()) } catch (_: Exception) {}
+        }
+        log(ctx, "AGAC", "$pkg · $reason → agac/$name")
+    }
+
+    private fun dump(n: AccessibilityNodeInfo?, sb: StringBuilder, depth: Int) {
+        if (n == null || depth > 45) return
+        val r = Rect()
+        n.getBoundsInScreen(r)
+        val flags = buildString {
+            if (n.isClickable) append("tıkla ")
+            if (n.isEditable) append("yazı ")
+            if (n.isScrollable) append("kaydır ")
+            if (n.isFocused) append("odak ")
+            if (!n.isEnabled) append("pasif ")
+        }
+        sb.append("  ".repeat(depth))
+            .append(n.className?.toString()?.substringAfterLast('.') ?: "?")
+        n.viewIdResourceName?.let { sb.append(" id=").append(it) }
+        n.text?.let { sb.append(" text=\"").append(it).append('"') }
+        n.contentDescription?.let { sb.append(" desc=\"").append(it).append('"') }
+        sb.append(" [").append(r.left).append(',').append(r.top).append(',')
+            .append(r.right).append(',').append(r.bottom).append(']')
+        if (flags.isNotEmpty()) sb.append(" {").append(flags.trim()).append('}')
+        sb.append('\n')
+        for (i in 0 until n.childCount) dump(n.getChild(i), sb, depth + 1)
+    }
+
+    /** Ekran görüntüsü (Android 11+). Banka uygulamalarında alınmaz. */
+    fun shot(service: AccessibilityService, pkg: String, reason: String) {
+        val p = Prefs(service)
+        if (!p.recorder || !p.screenshots) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (isBank(pkg)) return
+        val now = System.currentTimeMillis()
+        if (now - lastShotAt < 2500) return
+        val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        if (day != shotsDay) { shotsDay = day; shotsToday = 0 }
+        if (shotsToday >= MAX_SHOTS_PER_DAY) return
+        lastShotAt = now
+        shotsToday++
+        val name = "${fileFmt.format(Date())}_${safe(reason)}.jpg"
+        try {
+            service.takeScreenshot(
+                Display.DEFAULT_DISPLAY, io,
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                        try {
+                            val hw = result.hardwareBuffer
+                            val bmp = Bitmap.wrapHardwareBuffer(hw, result.colorSpace)
+                            hw.close()
+                            if (bmp != null) {
+                                val soft = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                                val w = 540
+                                val h = (soft.height * (w.toFloat() / soft.width)).toInt()
+                                val small = Bitmap.createScaledBitmap(soft, w, h, true)
+                                FileOutputStream(File(shotDir(service), name)).use {
+                                    small.compress(Bitmap.CompressFormat.JPEG, 60, it)
+                                }
+                                log(service, "GORUNTU", "$pkg · $reason → goruntu/$name")
+                            }
+                        } catch (e: Exception) {
+                            log(service, "GORUNTU", "kaydedilemedi: ${e.message}")
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        log(service, "GORUNTU", "alınamadı (kod $errorCode) · $reason")
+                    }
+                })
+        } catch (e: Exception) {
+            log(service, "GORUNTU", "hata: ${e.message}")
+        }
+    }
+
+    fun isBank(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return listOf("enpara", "bank", "finans", "qnb", "garanti", "akbank", "isbank",
+            "ziraat", "yapikredi", "halkbank", "vakif", "papara").any { p.contains(it) }
+    }
+
+    private fun safe(s: String) = s.replace(Regex("[^A-Za-z0-9]+"), "_").take(30)
+
+    /** Bütün kaydı tek bir zip dosyasına koyar. */
+    fun exportZip(ctx: Context): File? {
+        val out = File(ctx.cacheDir, "TagAsistan_kayit_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}.zip")
+        return try {
+            ctx.cacheDir.listFiles { f -> f.name.startsWith("TagAsistan_kayit_") }?.forEach { it.delete() }
+            val base = dir(ctx)
+            ZipOutputStream(FileOutputStream(out)).use { zip ->
+                // Ayarların özeti
+                val p = Prefs(ctx)
+                val info = buildString {
+                    append("TAG Asistan ${BuildConfigInfo.version(ctx)}\n")
+                    append("Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n")
+                    append("Martı paketi: ${p.martiPackage}\n")
+                    append("Eşik: min ${p.minTlPerKm} · iyi ${p.goodTlPerKm} · yakıt ${p.fuelTlPerKm} · max yolcu km ${p.maxPickupKm}\n")
+                    append("Otomatik kabul: ${p.autoAccept} · rota: ${p.autoRoute} · başlat: ${p.autoStartNav} · Martı'yı öne al: ${p.bringMartiBack} · arama: ${p.autoCall}\n")
+                    append("Son paketler:\n${p.lastPackages}\n")
+                }
+                zip.putNextEntry(ZipEntry("bilgi.txt")); zip.write(info.toByteArray()); zip.closeEntry()
+                base.walkTopDown().filter { it.isFile }.forEach { f ->
+                    zip.putNextEntry(ZipEntry(f.relativeTo(base).path))
+                    f.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+            }
+            out
+        } catch (e: Exception) {
+            log(ctx, "ASISTAN", "zip hatası: ${e.message}")
+            null
+        }
+    }
+
+    fun sizeKb(ctx: Context): Long =
+        dir(ctx).walkTopDown().filter { it.isFile }.sumOf { it.length() } / 1024
+
+    fun shotCount(ctx: Context): Int =
+        shotDir(ctx).listFiles()?.size ?: 0
+
+    fun clear(ctx: Context) {
+        dir(ctx).deleteRecursively()
+        lastTextLine = null
+        lastTreeAt.clear()
+    }
+}
+
+object BuildConfigInfo {
+    fun version(ctx: Context): String = try {
+        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        "v${pi.versionName}"
+    } catch (_: Exception) { "?" }
+}
