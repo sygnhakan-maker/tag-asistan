@@ -362,7 +362,7 @@ class MainActivity : Activity() {
 
         col.addView(section("Ses ve baloncuk"))
         col.addView(sw("Teklifleri sesli söyle", prefs.speakOffers) { prefs.speakOffers = it })
-        col.addView(sw("Yüzen 'Asistan' baloncuğu", prefs.bubble) {
+        col.addView(sw("Yüzen 'Asistan' baloncuğu (sadece vardiya açıkken)", prefs.bubble) {
             prefs.bubble = it; MartiAccessibilityService.instance?.applyPrefs()
         })
         col.addView(sw("Yolcu aramalarını telefon hoparlöründen yap (Android Auto yerine)", prefs.callOnSpeaker) { prefs.callOnSpeaker = it })

@@ -69,8 +69,11 @@ class MartiAccessibilityService : AccessibilityService() {
         Recorder.log(this, "ASISTAN", "Servis başladı · ${BuildConfigInfo.version(this)}")
     }
 
+    /** Baloncuk sadece vardiya açıkken görünür. */
     fun applyPrefs() {
-        if (prefs.bubble) { bubble?.show(); showIdle() } else bubble?.hide()
+        h.post {
+            if (prefs.bubble && KeepAwakeService.running) { bubble?.show(); showIdle() } else bubble?.hide()
+        }
     }
 
     // ------------------------------------------------------------------ olaylar

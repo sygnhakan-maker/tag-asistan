@@ -54,6 +54,7 @@ class KeepAwakeService : Service(), LocationListener {
         h.removeCallbacks(ticker)
         h.postDelayed(ticker, 60_000)
         running = true
+        MartiAccessibilityService.instance?.applyPrefs()
         return START_STICKY
     }
 
@@ -153,6 +154,7 @@ class KeepAwakeService : Service(), LocationListener {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         running = false
+        MartiAccessibilityService.instance?.applyPrefs()
         super.onDestroy()
     }
 
