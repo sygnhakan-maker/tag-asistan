@@ -76,6 +76,10 @@ class MartiAccessibilityService : AccessibilityService() {
     private var passengerName: String? = null
     private var payMethod: String? = null
     private var tripFare: Double? = null
+    // Biten son iş: bittikten sonra birkaç dakika perdede ödeme durumu ve "Nakit ödedi" gösterilir
+    private var lastEndedJob = 0L
+    private var lastEndedFare: Double? = null
+    private var lastEndedAt = 0L
     private var legMin: Int? = null
     private var legKm: Double? = null
     private var arrived = false
@@ -130,6 +134,24 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     /** Baloncuk ve perde sadece vardiya açıkken görünür. */
+    /** Vardiya başlatıldı: Martı'yı öne al, iş yoksa Müsait'e geç. */
+    fun onShiftStarted() {
+        h.postDelayed({
+            Recorder.log(this, "VARDİYA", "Başlatıldı: Martı açılıyor, Müsait'e geçiliyor")
+            if (!martiTop()) bringMarti()
+            h.postDelayed({
+                val t = mt()
+                when {
+                    phase != Tracker.Phase.NONE -> Recorder.log(this, "VARDİYA", "Aktif iş var, durum değiştirilmedi")
+                    isSelfieish(t) || runner.isRunning(FLOW_SELFIE) ->
+                        Recorder.log(this, "VARDİYA", "Selfie isteniyor, Müsait selfie'den sonra")
+                    runner.busy -> h.postDelayed({ if (phase == Tracker.Phase.NONE && !runner.busy) startSetAvailable(true) }, 4000)
+                    else -> startSetAvailable(true)
+                }
+            }, 2500)
+        }, 600)
+    }
+
     fun applyPrefs() {
         h.post {
             cover?.loadBackground()
@@ -291,6 +313,7 @@ class MartiAccessibilityService : AccessibilityService() {
         if (Recorder.isBank(pkg)) {
             val raw = listOf(title, text, big, sub).filter { it.isNotBlank() }.distinct().joinToString(" · ")
             Expenses.fromBankNotification(this, pkg, raw)?.let { speaker?.say(it) }
+            scheduleCover()
             return
         }
 
@@ -391,7 +414,8 @@ class MartiAccessibilityService : AccessibilityService() {
         else if (!KeepAwakeService.running) why = "vardiya kapalı"
         else if (v.level == Verdict.Level.BAD) why = "zarar iş"
         else if (queuedNow && !prefs.autoAcceptQueued) why = "sıradaki iş (ayar kapalı)"
-        else if (now - lastUserTouchAt < 5000) why = "ekrana sen dokunuyordun"
+        // Not: teklif gelmeden ÖNCEKİ dokunuşlar artık engel değil (v0.6.1'de selfie sonrası "Yolculuğa Hazırım"a
+        // basmak 51 TL/km'lik işi kaçırttı). Sadece geri sayım sırasında Martı'ya dokunursan kabul iptal olur.
         val auto = why == null
         if (!auto && prefs.autoAccept) Recorder.log(this, "ASISTAN", "Otomatik kabul yapılmadı: $why")
 
@@ -733,6 +757,9 @@ class MartiAccessibilityService : AccessibilityService() {
         if (phase == Tracker.Phase.NONE) {
             // Kabulü kaçırmışız (ekran kapalıydı vs.): yine de işi say
             Tracker.onJobAccepted(this, null)
+        }
+        Tracker.activeJob()?.let { (acc, f) ->
+            lastEndedJob = acc; lastEndedFare = fare ?: f; lastEndedAt = System.currentTimeMillis()
         }
         val amortized = Tracker.onJobEnded(this, false, fare)
         Recorder.log(this, "YOLCULUK", "$why · tutar ${fare?.roundToInt() ?: "?"} TL")
@@ -1270,7 +1297,7 @@ class MartiAccessibilityService : AccessibilityService() {
                     val t = mt()
                     if (!MartiScreen.isHome(t)) {
                         if (MartiScreen.isFinished(t) || MartiScreen.isChat(t) || MartiScreen.isPlanner(t) || MartiScreen.isPrefsDialog(t)) leaveSubScreens()
-                        else if (martiTop() && phase == Tracker.Phase.NONE) performGlobalAction(GLOBAL_ACTION_BACK)
+                        else if (martiTop() && phase == Tracker.Phase.NONE && !isSelfieish(t) && !MartiScreen.isCarPhotoRequest(t)) performGlobalAction(GLOBAL_ACTION_BACK)
                     }
                 },
                 done = { MartiScreen.isHome(mt()) }, doneMs = 1500, tries = 4),
@@ -1643,6 +1670,9 @@ class MartiAccessibilityService : AccessibilityService() {
                 big = listOfNotNull(etaText()?.let { "Varış $it" }, distanceText()).joinToString(" · ").ifBlank { "Yolda" },
                 lines = listOfNotNull(dropShort.ifBlank { null }?.let { "Varış: $it" },
                     tripFare?.let { "Tutar: ₺${it.roundToInt()}" }),
+                pay = activeJobId()?.let { payLine(it, tripFare).first } ?: "",
+                payColor = activeJobId()?.let { payLine(it, tripFare).second } ?: Cover.FG,
+                cardButtons = activeJobId()?.let { cashButtons(it, tripFare) } ?: emptyList(),
                 note = flowNote,
                 shortcuts = listOf(
                     Cover.Btn("Yol tarifi", "➤") { routeTo(Tracker.Phase.DROPOFF) },
@@ -1653,22 +1683,59 @@ class MartiAccessibilityService : AccessibilityService() {
                 today = today, extra = extra,
             )
             Tracker.Phase.NONE -> Cover.State(
+                pay = recentEndedJob(now)?.let { "Son iş: " + payLine(it, lastEndedFare).first } ?: "",
+                payColor = recentEndedJob(now)?.let { payLine(it, lastEndedFare).second } ?: Cover.FG,
+                cardButtons = recentEndedJob(now)?.let { cashButtons(it, lastEndedFare) } ?: emptyList(),
                 caption = when (available) { true -> "Müsait"; false -> "Meşgul"; null -> "Durum" },
                 big = "",
                 lines = listOf(when (available) {
                     true -> "Teklif bekleniyor"
-                    false -> "Teklif gelmez · Müsait'e bas"
-                    null -> "Müsait ya da Meşgul seç"
+                    false -> "Teklif gelmez · düğmeye basınca Müsait"
+                    null -> "Düğmeye basınca Müsait olursun"
                 }),
                 note = flowNote,
                 shortcuts = listOf(
-                    Cover.Btn("Müsait", "▶", if (available == true) Cover.GREEN else 0) { startSetAvailable(true) },
-                    Cover.Btn("Meşgul", "■", if (available == false) Cover.RED else 0) { startSetAvailable(false) },
+                    // Tek düğme: şu anki durumu gösterir, basınca diğerine geçer
+                    when (available) {
+                        true -> Cover.Btn("Müsait", "●", Cover.GREEN) { startSetAvailable(false) }
+                        false -> Cover.Btn("Meşgul", "■", Cover.RED) { startSetAvailable(true) }
+                        null -> Cover.Btn("Müsait ol", "●") { startSetAvailable(true) }
+                    },
                     mapsBtn,
                 ),
                 today = today, extra = extra,
             )
         }
+    }
+
+    private fun activeJobId(): Long? = Tracker.activeJob()?.first?.takeIf { it > 0 }
+
+    /** Son 5 dakikada biten iş: perdede ödemesi gösterilir. */
+    private fun recentEndedJob(now: Long): Long? {
+        if (lastEndedJob <= 0 || now - lastEndedAt > 5 * 60_000) return null
+        return lastEndedJob
+    }
+
+    /** Ödeme satırı ve rengi: ✓ Enpara'dan geldi / ✓ Nakit alındı / Ödeme bekleniyor. */
+    private fun payLine(job: Long, fare: Double?): Pair<String, Int> = when (Payments.status(this, job)) {
+        Payments.Status.BANK -> "✓ Ödendi · Enpara'dan ₺${Payments.bankAmount(this, job)?.roundToInt() ?: "?"} geldi" to Cover.GREEN
+        Payments.Status.CASH -> "✓ Ödendi · nakit alındı" to Cover.GREEN
+        Payments.Status.NONE -> "Ödeme bekleniyor" + (fare?.let { " · ₺${it.roundToInt()}" } ?: "") to Cover.YELLOW
+    }
+
+    /** Ödeme gelmediyse "Nakit ödedi", nakit işaretliyse geri almak için "Nakit ✓". Havaleyle geldiyse düğme yok. */
+    private fun cashButtons(job: Long, fare: Double?): List<Cover.Btn> = when (Payments.status(this, job)) {
+        Payments.Status.BANK -> emptyList()
+        Payments.Status.CASH -> listOf(Cover.Btn("Nakit ✓ (geri al)", "", Cover.GRAY) { markCash(job, fare, false) })
+        Payments.Status.NONE -> listOf(Cover.Btn("💵 Nakit ödedi", "", Cover.GREEN) { markCash(job, fare, true) })
+    }
+
+    private fun markCash(job: Long, fare: Double?, on: Boolean) {
+        lastUserTouchAt = System.currentTimeMillis()
+        Payments.setCash(this, job, on, fare)
+        if (on && Tracker.activeJob()?.first == job) Tracker.jobPut("payMethod", "Nakit")
+        speaker?.say(if (on) "Nakit alındı." else "Nakit işareti kaldırıldı.")
+        refreshCover()
     }
 
     private fun onCodeButton() {

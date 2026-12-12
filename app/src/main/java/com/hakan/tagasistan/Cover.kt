@@ -54,6 +54,9 @@ class Cover(
         val shortcuts: List<Btn> = emptyList(),
         val today: String = "",
         val extra: String = "",
+        /** Ödeme durumu satırı (✓ Enpara'dan geldi / Nakit alındı / bekleniyor). */
+        val pay: String = "",
+        val payColor: Int = FG,
     )
 
     companion object {
@@ -108,7 +111,12 @@ class Cover(
     private val bgImage = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val scrim = View(ctx).apply { setBackgroundColor(Color.argb(60, 0, 0, 0)) }
 
-    private val clockTv = tv(78f, FG, light = true)
+    // Saat tek satır: sığmazsa yazı küçülür (alt satıra kaymaz)
+    private val clockTv = tv(72f, FG, light = true).apply {
+        maxLines = 1
+        setSingleLine(true)
+        setAutoSizeTextTypeUniformWithConfiguration(36, 72, 2, android.util.TypedValue.COMPLEX_UNIT_SP)
+    }
     private val dateTv = tv(17f, FG).apply { setPadding(0, dp(6), 0, 0) }
     private val wTempTv = tv(30f, FG, light = true).apply { gravity = Gravity.END }
     private val wLabelTv = tv(14f, FG).apply { gravity = Gravity.END }
@@ -119,7 +127,8 @@ class Cover(
         orientation = LinearLayout.HORIZONTAL
         val left = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            addView(clockTv); addView(dateTv)
+            addView(clockTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(84)))
+            addView(dateTv)
         }
         val right = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -127,7 +136,7 @@ class Cover(
             setPadding(dp(8), dp(14), 0, 0)
             addView(wTempTv); addView(wLabelTv); addView(wRainTv); addView(wNextTv)
         }
-        addView(left, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f))
+        addView(left, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f))
         addView(right, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
     }
 
@@ -146,12 +155,13 @@ class Cover(
     private val bigTv = tv(30f, FG, bold = true).apply { setPadding(0, dp(4), 0, dp(4)) }
     private val linesTv = tv(15f, FG).apply { setLineSpacing(dp(3).toFloat(), 1f) }
     private val noteTv = tv(14f, YELLOW, bold = true).apply { setPadding(0, dp(6), 0, 0) }
+    private val payTv = tv(17f, FG, bold = true).apply { setPadding(0, dp(8), 0, 0) }
     private val cardBtnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
     private val mainCard = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         background = rounded(CARD_BG, 22)
         setPadding(dp(18), dp(14), dp(18), dp(16))
-        addView(captionTv); addView(bigTv); addView(linesTv); addView(noteTv); addView(cardBtnRow)
+        addView(captionTv); addView(bigTv); addView(linesTv); addView(payTv); addView(noteTv); addView(cardBtnRow)
     }
 
     // Kod kartı
@@ -382,6 +392,7 @@ class Cover(
 
     private fun sigOf(s: State) = listOf(
         s.caption, s.big, s.bigColor.toString(), s.lines.joinToString("¦"), s.note, s.today, s.extra,
+        s.pay, s.payColor.toString(),
         s.cardButtons.joinToString(",") { it.label + it.color }, s.shortcuts.joinToString(",") { it.label },
     ).joinToString("|")
 
@@ -407,6 +418,9 @@ class Cover(
         bigTv.visibility = if (s.big.isBlank()) View.GONE else View.VISIBLE
         linesTv.text = s.lines.joinToString("\n")
         linesTv.visibility = if (s.lines.isEmpty()) View.GONE else View.VISIBLE
+        payTv.text = s.pay
+        payTv.setTextColor(s.payColor)
+        payTv.visibility = if (s.pay.isBlank()) View.GONE else View.VISIBLE
         noteTv.text = s.note
         noteTv.visibility = if (s.note.isBlank()) View.GONE else View.VISIBLE
 

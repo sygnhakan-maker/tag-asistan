@@ -47,6 +47,7 @@ class KeepAwakeService : Service(), LocationListener {
             return START_NOT_STICKY
         }
         Tracker.restore(this)
+        val userStart = intent?.action == ACTION_START && !running
         if (!Tracker.shiftActive) Tracker.startShift(this)
         startForegroundCompat()
         acquire()
@@ -55,6 +56,8 @@ class KeepAwakeService : Service(), LocationListener {
         h.postDelayed(ticker, 60_000)
         running = true
         MartiAccessibilityService.instance?.applyPrefs()
+        // Kullanıcı "Vardiyayı başlat"a bastıysa: Martı'yı aç ve Müsait'e geç
+        if (userStart) MartiAccessibilityService.instance?.onShiftStarted()
         return START_STICKY
     }
 
@@ -163,6 +166,7 @@ class KeepAwakeService : Service(), LocationListener {
         const val CHANNEL = "vardiya"
         const val ID = 42
         const val ACTION_STOP = "com.hakan.tagasistan.STOP"
+        const val ACTION_START = "com.hakan.tagasistan.START"
         @Volatile var running = false
         @Volatile var gpsOn = false
         @Volatile var lastSummary: String = ""

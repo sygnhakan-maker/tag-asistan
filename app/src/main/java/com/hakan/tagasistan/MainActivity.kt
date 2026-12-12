@@ -209,6 +209,7 @@ class MainActivity : Activity() {
             if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
                 android.content.pm.PackageManager.PERMISSION_GRANTED
             ) toast("GPS ile km için konum izni ver (Ayarlar → Kurulum 2)")
+            i.action = KeepAwakeService.ACTION_START
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
             h.postDelayed({ refreshLive() }, 500)
         }

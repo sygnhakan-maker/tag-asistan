@@ -89,7 +89,12 @@ object Expenses {
      * henüz ödemesi eşleşmemiş, en yakın zamanlısı. İşin kabul zamanını döner.
      */
     private fun matchJob(ctx: Context, amount: Double, now: Long): Long? {
-        val paid = Store.readAll(ctx, PAYMENTS).map { it.optLong("job") }.toSet()
+        // Ödemesi zaten eşleşmiş ya da nakit alındı işaretlenmiş işler aday değil
+        val paid = Store.readAll(ctx, PAYMENTS).map { it.optLong("job") }.toSet() + Payments.cashJobs(ctx)
+        // Sürmekte olan iş: yolcu yukarı yuvarlayıp atabilir (230 yerine 250 gibi), biraz daha esnek eşleştir
+        Tracker.activeJob()?.let { (acc, fare) ->
+            if (fare != null && acc !in paid && amount >= fare - 5 && amount <= fare * 1.25 + 5) return acc
+        }
         val candidates = ArrayList<Pair<Long, Double>>()
         Store.readAll(ctx, Store.JOBS).forEach { j ->
             val acc = j.optLong("accepted")
@@ -97,7 +102,6 @@ object Expenses {
                 candidates += acc to j.optDouble("passenger", j.optDouble("sheetFare", 0.0))
             }
         }
-        Tracker.activeJob()?.let { (acc, fare) -> if (fare != null) candidates += acc to fare }
         return candidates.filter { (acc, fare) -> acc !in paid && kotlin.math.abs(fare - amount) <= 1.0 }
             .maxByOrNull { it.first }?.first
     }
