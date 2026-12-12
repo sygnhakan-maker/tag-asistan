@@ -114,6 +114,9 @@ class MartiAccessibilityService : AccessibilityService() {
         lastScanAt = now
 
         val root = rootInActiveWindow ?: return
+        // Asistan'ın kendi ekranı öndeyken olay başka uygulamadan gelse de okuma
+        // (yoksa Haritalar'da "Başla" ararken "Yeniden Başlat"a basabilir).
+        if (root.packageName?.toString() == packageName) return
         val texts = ArrayList<String>()
         collect(root, texts, 0)
         if (texts.isEmpty()) return
@@ -247,13 +250,29 @@ class MartiAccessibilityService : AccessibilityService() {
         pendingAccept = null
     }
 
+    private fun findAcceptNode(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? =
+        root?.let { findNodeWhere(it) { s -> OfferParser.isAcceptLabel(s) } }
+
     private fun doAccept() {
-        val root = rootInActiveWindow
-        val node = root?.let { findNode(it, "Kabul et") }
+        val node = findAcceptNode(rootInActiveWindow)
         if (node == null) {
             Recorder.log(this, "ASISTAN", "Kabul et butonu bulunamadı (teklif kapanmış olabilir)")
             return
         }
+        if (clickNode(node)) {
+            Recorder.log(this, "ASISTAN", "Kabul et'e basıldı")
+            // Hâlâ teklif ekranındaysak buton kaydırmalıdır: kaydırarak dene
+            h.postDelayed({
+                val again = findAcceptNode(rootInActiveWindow)
+                if (again != null) swipeAccept(again)
+                else Recorder.shot(this, prefs.martiPackage, "kabul_sonrasi")
+            }, 1200)
+        } else {
+            swipeAccept(node)
+        }
+    }
+
+    private fun swipeAccept(node: AccessibilityNodeInfo) {
         val r = Rect()
         node.getBoundsInScreen(r)
         val y = r.centerY().toFloat()
@@ -369,7 +388,8 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun tryStartNav(root: AccessibilityNodeInfo) {
         if (!Features.MARTI_AUTOMATION || !prefs.autoStartNav) return
-        val ok = clickByText(root, "Başla") || clickByText(root, "Başlat") || clickByText(root, "Start")
+        val ok = clickByText(root, "Başla", exact = true) || clickByText(root, "Başlat", exact = true) ||
+            clickByText(root, "Start", exact = true)
         if (!ok) return
         mapsStartUntil = 0L
         Recorder.log(this, "ASISTAN", "Haritalar'da Başla'ya basıldı")
@@ -448,17 +468,35 @@ class MartiAccessibilityService : AccessibilityService() {
 
     // ------------------------------------------------------------------ yardımcılar
 
-    private fun findNode(root: AccessibilityNodeInfo, text: String): AccessibilityNodeInfo? =
-        root.findAccessibilityNodeInfosByText(text)
-            .firstOrNull { (it.text?.toString() ?: it.contentDescription?.toString() ?: "").trim().equals(text, true) }
-            ?: root.findAccessibilityNodeInfosByText(text).firstOrNull()
+    /** Ağacı kendimiz geziyoruz: Martı'nın butonları (Compose) yazıyı sadece açıklamada tutuyor,
+     *  findAccessibilityNodeInfosByText bunları her zaman bulmuyor. */
+    private fun findNodeWhere(
+        node: AccessibilityNodeInfo?, depth: Int = 0, match: (String) -> Boolean,
+    ): AccessibilityNodeInfo? {
+        if (node == null || depth > 40) return null
+        val t = node.text?.toString()?.trim()
+        val d = node.contentDescription?.toString()?.trim()
+        if ((t != null && match(t)) || (d != null && match(d))) return node
+        for (i in 0 until node.childCount) {
+            findNodeWhere(node.getChild(i), depth + 1, match)?.let { return it }
+        }
+        return null
+    }
 
-    private fun clickByText(root: AccessibilityNodeInfo, text: String): Boolean {
-        val n = findNode(root, text) ?: return false
+    private fun findNode(root: AccessibilityNodeInfo, text: String, exact: Boolean = false): AccessibilityNodeInfo? =
+        findNodeWhere(root) { it.equals(text, true) }
+            ?: if (exact) null else findNodeWhere(root) { it.contains(text, true) }
+
+    private fun clickNode(n: AccessibilityNodeInfo): Boolean {
         var cur: AccessibilityNodeInfo? = n
         var d = 0
         while (cur != null && !cur.isClickable && d < 6) { cur = cur.parent; d++ }
         return cur?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    }
+
+    private fun clickByText(root: AccessibilityNodeInfo, text: String, exact: Boolean = false): Boolean {
+        val n = findNode(root, text, exact) ?: return false
+        return clickNode(n)
     }
 
     private fun onBubbleTap() {

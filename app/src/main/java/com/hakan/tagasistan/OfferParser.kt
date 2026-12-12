@@ -76,7 +76,8 @@ data class Verdict(
  * Martı TAG Sürücü teklif ekranı (v2.48) şöyle görünür:
  *   "Sana Özel" | "₺506" | "(₺50 Uzak eşleşme bonusu dahil)" | "Eko" | "4.86" |
  *   "12 dk (10.7 km) uzaklıkta" | "ÇEKMEKÖY, Saray Caddesi" |
- *   "26 dk (14 km) uzaklıkta" | "ÜMRANİYE, ..." | "Kabul et"
+ *   "26 dk (14 km) uzaklıkta" | "ÜMRANİYE, ..." | "-8%, Kabul et"
+ * (v2.48.3'te buton yazısının başında geri sayım yüzdesi var.)
  * İlk "uzaklıkta" satırı yolcuya, ikincisi varış noktasına olan mesafedir.
  */
 object OfferParser {
@@ -95,9 +96,15 @@ object OfferParser {
         return if (frac.isNullOrEmpty()) whole else whole + ("0.$frac").toDouble()
     }
 
+    // Martı v2.48.3 butonu süre çubuğuyla birlikte okunuyor: "-8%, Kabul et", "27%, Kabul et".
+    // "Kabul ettiğin çağrıları..." gibi uyarılar eşleşmesin diye sonda olmalı.
+    private val acceptLabel = Regex("""(?:^|[,\s])Kabul et\s*$""", RegexOption.IGNORE_CASE)
+
+    fun isAcceptLabel(t: String): Boolean = acceptLabel.containsMatchIn(t.trim())
+
     /** Bu ekran bir iş teklifi mi? */
     fun isOfferScreen(texts: List<String>): Boolean {
-        val hasAccept = texts.any { it.trim().equals("Kabul et", ignoreCase = true) }
+        val hasAccept = texts.any { isAcceptLabel(it) }
         val legs = texts.count { it.contains("uzaklıkta", ignoreCase = true) }
         return hasAccept && legs >= 1
     }
