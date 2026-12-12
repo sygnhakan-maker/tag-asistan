@@ -39,6 +39,37 @@ object Nav {
     }
 
     /** Ekrandan okunan adresler. Yeni adres gelirse eski koordinat silinir ve yeniden bulunur. */
+    /** Yolcunun tarif ettiği / gönderdiği yer: Martı adresinin yerine geçer. */
+    fun overridePickup(p: Point) { pickup = p }
+
+    /** Bir yer adını alış noktası çevresinde arar (yaklaşık 4 km). */
+    fun findNear(ctx: Context, name: String, around: Point?, done: (Point?) -> Unit) {
+        if (!Geocoder.isPresent()) { done(null); return }
+        io.execute {
+            try {
+                val g = Geocoder(ctx, Locale("tr", "TR"))
+                @Suppress("DEPRECATION")
+                val r = if (around != null) g.getFromLocationName(name, 1,
+                    around.lat - 0.035, around.lng - 0.045, around.lat + 0.035, around.lng + 0.045)
+                else g.getFromLocationName("$name, İstanbul", 1)
+                val a = r?.firstOrNull()
+                done(a?.let { Point(it.latitude, it.longitude, "yolcu") })
+            } catch (_: Exception) { done(null) }
+        }
+    }
+
+    /** Konumun semt/mahalle adı ("Koşuyolu", "Ünalan Mah."). */
+    fun placeName(ctx: Context, lat: Double, lng: Double, done: (String?) -> Unit) {
+        if (!Geocoder.isPresent()) { done(null); return }
+        io.execute {
+            try {
+                @Suppress("DEPRECATION")
+                val a = Geocoder(ctx, Locale("tr", "TR")).getFromLocation(lat, lng, 1)?.firstOrNull()
+                done(a?.subLocality?.takeIf { it.isNotBlank() } ?: a?.thoroughfare ?: a?.subAdminArea)
+            } catch (_: Exception) { done(null) }
+        }
+    }
+
     fun setAddresses(ctx: Context, pickupA: String?, dropA: String?) {
         if (!pickupA.isNullOrBlank() && pickupA != pickupAddr) {
             pickupAddr = pickupA

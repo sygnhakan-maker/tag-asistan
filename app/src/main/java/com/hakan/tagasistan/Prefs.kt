@@ -92,6 +92,31 @@ class Prefs(private val context: Context) {
         }
     }
 
+    // --- Yolcuyla iletişim (v0.6.5) ---
+    private fun str(k: String, d: String) = sp.getString(k, d) ?: d
+    private fun putS(k: String, v: String) = sp.edit().putString(k, v).apply()
+    /** Kabulde aramak yerine önce Martı sohbetinden yaz; varınca cevap gelmezse ara. */
+    var messageFirst: Boolean get() = b("messageFirst", true); set(v) = putB("messageFirst", v)
+    /** Yolcu mesajlarını sesli oku. */
+    var speakChat: Boolean get() = b("speakChat", true); set(v) = putB("speakChat", v)
+    /** Varıştaki mesaja kaç saniye cevap gelmezse aransın. */
+    var arriveReplyWaitSec: Float get() = f("arriveReplyWaitSec", 60f); set(v) = putF("arriveReplyWaitSec", v)
+    /** Yolcu sohbete numara yazınca WhatsApp'tan konum iste. */
+    var whatsappAuto: Boolean get() = b("whatsappAuto", true); set(v) = putB("whatsappAuto", v)
+    var whatsappText: String
+        get() = str("whatsappText", "Merhaba, Martı TAG sürücünüzüm. Bulunduğunuz yerin konumunu buradan atar mısınız?")
+        set(v) = putS("whatsappText", v)
+    /** Vardiya açıkken gelen aramaları yönet (Martı cevapla, rehber SMS+reddet, bilinmeyen reddet). */
+    var callGuard: Boolean get() = b("callGuard", true); set(v) = putB("callGuard", v)
+    var busySms: String
+        get() = str("busySms", "Şu an araç kullanıyorum, seni sonra arayayım. Acil bir şey varsa mesaj at.")
+        set(v) = putS("busySms", v)
+    // --- Yapay zekâ ---
+    var geminiKey: String get() = str("geminiKey", ""); set(v) = putS("geminiKey", v.trim())
+    var geminiModel: String get() = str("geminiModel", "gemini-flash-latest"); set(v) = putS("geminiModel", v.trim())
+    /** Kalıba uymayan yolcu mesajlarına yapay zekâ cevap yazsın. */
+    var aiReplies: Boolean get() = b("aiReplies", true); set(v) = putB("aiReplies", v)
+
     // --- Ses ---
     var speakOffers: Boolean get() = b("speakOffers", true); set(v) = putB("speakOffers", v)
     var speechRate: Float get() = f("speechRate", 1.4f); set(v) = putF("speechRate", v)

@@ -90,6 +90,28 @@ class MartiAccessibilityService : AccessibilityService() {
     private var statusNote = ""
     private var pickedUpAt = 0L
     private var codeAttempt = 0
+    // v0.6.5: yolcuyla mesajlaşma, aramalar, WhatsApp
+    private var callGuard: CallGuard? = null
+    private val chatLog = ArrayList<String>()
+    private val seenMsgs = HashSet<String>()
+    private val sentTexts = HashSet<String>()
+    private var lastPassengerMsgAt = 0L
+    private var chatHintAt = 0L
+    private var chatReadPending = false
+    private var lastChatReadAt = 0L
+    private var lastOcrAt = 0L
+    private var arrivedAt = 0L
+    private var callAttempts = 0
+    private var passengerCallActive = false
+    private val passengerPhones = HashSet<String>()
+    private val waSent = HashSet<String>()
+    private var waLocationPhone: String? = null
+    private var pickupOverride = false
+    private var mapsDirectionsUntil = 0L
+    private var chatTypeAttempt = 0
+    private var chatOpenTry = 0
+    private var pendingMsgs = ArrayDeque<Pair<String, String?>>()
+    private val arriveReplyCheck = Runnable { onArriveReplyTimeout() }
     private var lastRouteLeg: Tracker.Phase? = null
     private var lastRouteAt = 0L
     private var lastDismissAt = 0L
@@ -133,6 +155,10 @@ class MartiAccessibilityService : AccessibilityService() {
         bubble = Bubble(this, { onBubbleTap() }, { openApp() })
         cover = Cover(this, onPeek = { peek() }, onSwipe = { goMaps() })
         voice = VoiceCode(this) { s -> cover?.setCodeStatus(s) }
+        callGuard = CallGuard(this, prefs, { passengerPhones.toSet() },
+            onAnswered = { pressSpeakerForce() },
+            onEvent = { line -> h.post { statusNote = line; scheduleCover(); h.postDelayed({ if (statusNote == line) sayStatus("") }, 20_000) } })
+        callGuard?.start()
         applyPrefs()
         Recorder.log(this, "ASISTAN", "Servis başladı · ${BuildConfigInfo.version(this)}")
     }
@@ -221,7 +247,12 @@ class MartiAccessibilityService : AccessibilityService() {
                     lastMapsNavAt = now
                     Nav.readMaps(texts)
                 }
+                if (now < mapsDirectionsUntil && topPackage() == MAPS && clickByText(root, "Yol tarifi", exact = true)) {
+                    mapsDirectionsUntil = 0L
+                    Recorder.log(this, "HARITA", "Yolcunun konumu için Yol tarifi'ne basıldı")
+                }
                 if (now < mapsStartUntil && topPackage() == MAPS) tryStartNav(root)
+                checkArriveByMaps()
             }
             isDialer -> {
                 if (stateChanged) { shot(pkg, "arama"); Recorder.tree(this, root, pkg, "arama") }
@@ -271,8 +302,9 @@ class MartiAccessibilityService : AccessibilityService() {
     /** En üstteki uygulama penceresinin paketi (perde, baloncuk, sistem çubukları hariç). */
     private fun topPackage(): String? {
         try {
+            // Haritalar navigasyonu küçük pencerede (PiP) sürerken en üstteki uygulama o sayılmasın
             val app = windows
-                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && !(Build.VERSION.SDK_INT >= 26 && it.isInPictureInPictureMode) }
                 .maxByOrNull { it.layer }
             val p = app?.root?.packageName?.toString()
             if (p != null) return p
@@ -327,6 +359,13 @@ class MartiAccessibilityService : AccessibilityService() {
             return
         }
 
+        if (pkg.startsWith("com.whatsapp")) { onWhatsAppNotification(title, text); return }
+        if (isMarti && phase != Tracker.Phase.NONE && (title + " " + text).contains("mesaj", true) &&
+            !title.contains("Yolculuk Talebi", true)) {
+            Recorder.log(this, "SOHBET", "Martı mesaj bildirimi")
+            requestChatRead()
+        }
+
         if (isMarti && (title.contains("meşgule çekildi", true) || text.contains("meşgule çekildi", true))) {
             available = false
             scheduleCover()
@@ -351,7 +390,9 @@ class MartiAccessibilityService : AccessibilityService() {
                     ).toBundle()
                 } else null
                 pi.send(this, 0, null, null, null, null, opts)
-                Recorder.log(this, "ASISTAN", "Talep bildirimi açıldı, Martı öne getirildi")
+                Recorder.log(this, "ASISTAN",
+                    if (title.contains("açık tutmalısın", true)) "Martı 'açık tut' uyarısı verdi, Martı öne getirildi"
+                    else "Talep bildirimi açıldı, Martı öne getirildi")
             } catch (e: Exception) {
                 Recorder.log(this, "ASISTAN", "Talep bildirimi açılamadı: ${e.message}")
             }
@@ -657,6 +698,14 @@ class MartiAccessibilityService : AccessibilityService() {
         }
         if (texts.any { it.contains("neden iptal", true) }) cancelAt = now
 
+        // Yolcu sohbeti: mesajları oku / "mesajın var" uyarısında sohbeti aç
+        if (phase != Tracker.Phase.NONE) {
+            if (MartiScreen.isChat(texts)) onChatScreen(root, texts)
+            else if (Chat.hasNewMessageBanner(texts)) requestChatRead()
+            if (chatReadPending && !runner.busy) startChatRead()
+            if (pendingMsgs.isNotEmpty() && !runner.busy) pendingMsgs.removeFirstOrNull()?.let { (t, chip) -> sendChat(t, chip) }
+        }
+
         // 1) Bitti
         if (MartiScreen.isFinished(texts)) {
             if (now - lastFinishAt > 45_000) {
@@ -750,6 +799,7 @@ class MartiAccessibilityService : AccessibilityService() {
         statusNote = ""
         Nav.reset()
         lastRouteLeg = null; lastRouteAt = 0L
+        clearConversation()
         cancelAccept()
         h.removeCallbacks(idleReset)
         bubble?.setMode(Bubble.Mode.BUSY)
@@ -760,6 +810,8 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun onPickedUp(root: AccessibilityNodeInfo, pkg: String) {
         Tracker.onPickedUp(this)
         pickedUpAt = System.currentTimeMillis()
+        h.removeCallbacks(arriveReplyCheck)
+        passengerCallActive = false
         codeWanted = false
         voice?.cancel()
         cover?.closeCode()
@@ -828,6 +880,9 @@ class MartiAccessibilityService : AccessibilityService() {
         statusNote = ""
         cover?.closeCode()
         Nav.reset()
+        h.removeCallbacks(arriveReplyCheck)
+        callAttempts = 0; passengerCallActive = false; pickupOverride = false
+        pendingMsgs.clear()
         scheduleCover()
     }
 
@@ -838,6 +893,7 @@ class MartiAccessibilityService : AccessibilityService() {
         h.post {
             if (phase != Tracker.Phase.PICKUP || arrived || arriveStarted) return@post
             if (!Features.MARTI_AUTOMATION || !prefs.autoArrive) return@post
+            if (pickupOverride && Nav.pickup?.source != "yolcu") return@post   // WhatsApp konumu: Haritalar'ın kalan mesafesine bakılır
             val d = Nav.metersTo(Nav.pickup, loc) ?: return@post
             if (!pickupChecked && Nav.pickup?.source == "adres") {
                 pickupChecked = true
@@ -911,7 +967,7 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Kabulden sonra (ya da sıradaki iş başlayınca): yol tarifi → süreyi oku → yolcuyu ara. */
     private fun startAfterAccept(prevPassenger: String?) {
         if (!Features.MARTI_AUTOMATION) return
-        if (!prefs.autoRoute && !prefs.autoCall) return
+        if (!prefs.autoRoute && !prefs.autoCall && !prefs.messageFirst) return
         val steps = ArrayList<Step>()
         steps += Step("Yolculuk paneli",
             ready = {
@@ -944,7 +1000,8 @@ class MartiAccessibilityService : AccessibilityService() {
                 sayStatus(if (eta != null) "Haritalar: $eta dk" else "")
             })
         }
-        if (prefs.autoCall) steps += callSteps("kabul")
+        if (prefs.messageFirst) steps += messageSteps({ acceptMessage() }, "Yoldayım, geliyorum.")
+        else if (prefs.autoCall) steps += callSteps("kabul")
         else steps += sheetSteps(optional = true)
         runner.start(Flow(FLOW_NEXT, 2, steps, onFail = { s ->
             Recorder.log(this, "ASISTAN", "Kabul sonrası akış durdu: $s")
@@ -1070,10 +1127,18 @@ class MartiAccessibilityService : AccessibilityService() {
             readyMs = if (auto) 120_000 else 15_000, doneMs = 4000, tries = 3)
         steps += Step("Adresteyim tamam", act = {
             arrived = true
+            arrivedAt = System.currentTimeMillis()
             Recorder.log(this, "ASISTAN", "Adresteyim gönderildi")
             if (!(auto && prefs.callOnArrive)) speaker?.say("Adresteyim gönderildi.")
         })
-        if (auto && prefs.callOnArrive) steps += callSteps("adresteyim")
+        if (prefs.messageFirst) {
+            steps += messageSteps({ "Adrese geldim, sizi bekliyorum." }, "Adrese geldim.")
+            steps += Step("Cevap bekle", act = {
+                h.removeCallbacks(arriveReplyCheck)
+                if (prefs.callOnArrive) h.postDelayed(arriveReplyCheck, (prefs.arriveReplyWaitSec * 1000).toLong().coerceIn(15_000L, 300_000L))
+            })
+            steps += sheetSteps(optional = true)
+        } else if (auto && prefs.callOnArrive) steps += callSteps("adresteyim")
         // Martı'nın kod ekranını arkada aç (perde üstte kalır), sonra perdede kod kartını aç
         steps += Step("Kod ekranı (Martı)",
             ready = { val t = mt(); MartiScreen.isCodeScreen(t) || MartiScreen.hasCodeButton(t) },
@@ -1259,6 +1324,434 @@ class MartiAccessibilityService : AccessibilityService() {
         val n = arrivedNode() ?: return
         if (!n.isEnabled) { sayStatus("Adresteyim henüz açılmadı"); return }
         if (clickNode(n)) Recorder.log(this, "ASISTAN", "Adresteyim'e basıldı")
+    }
+
+    // ------------------------------------------------------------------ v0.6.5: yolcuyla mesajlaşma
+
+    private fun clearConversation() {
+        chatLog.clear(); seenMsgs.clear(); sentTexts.clear()
+        lastPassengerMsgAt = 0L; chatHintAt = 0L; chatReadPending = false
+        arrivedAt = 0L; callAttempts = 0; passengerCallActive = false
+        passengerPhones.clear(); waLocationPhone = null; pickupOverride = false
+        pendingMsgs.clear()
+        h.removeCallbacks(arriveReplyCheck)
+    }
+
+    private fun addChat(who: String, text: String) {
+        chatLog += "$who: ${text.replace("\n", " ").take(120)}"
+        while (chatLog.size > 8) chatLog.removeAt(0)
+        scheduleCover()
+    }
+
+    /** Kabulde yolcuya giden ilk mesaj (plaka/araç bilgisi yok). */
+    private fun acceptMessage(): String {
+        val eta = Nav.freshEta(navStartedAt + 2500) ?: legMin
+        return if (eta != null) "Merhaba, yoldayım. Yaklaşık $eta dk içinde oradayım." else "Merhaba, yoldayım, birazdan oradayım."
+    }
+
+    /** Martı sohbetini açar, [text]i yazıp gönderir; yazamazsa hazır cevap [chip]e basar. Sohbet açık kalır (cevaplar canlı okunur). */
+    private fun messageSteps(text: () -> String, chip: String?): List<Step> {
+        var msg = ""
+        var sent = false
+        return sheetSteps() + listOf(
+            Step("Sohbet aç", act = { chatOpenTry = 0; openChat() },
+                done = { MartiScreen.isChat(mt()) }, doneMs = 2500, tries = 3),
+            Step("Mesajı yaz", act = { msg = text(); chatTypeAttempt = 0; typeChat(msg, chatTypeAttempt++) },
+                done = { chatBoxHas(msg) }, doneMs = 2500, tries = 2, optional = true),
+            Step("Gönder", act = {
+                sent = if (chatBoxHas(msg)) pressChatSend() else false
+                if (sent) { sentTexts += msg; addChat("Sen", msg); Recorder.log(this, "SOHBET", "Gönderildi: $msg") }
+                else if (chip != null) {
+                    val r = martiRoot()
+                    if (r != null && clickByText(r, chip, exact = true)) {
+                        sent = true; sentTexts += chip; addChat("Sen", chip)
+                        Recorder.log(this, "SOHBET", "Yazılamadı, hazır cevap gönderildi: $chip")
+                    } else Recorder.log(this, "SOHBET", "Mesaj gönderilemedi")
+                }
+            }),
+        )
+    }
+
+    private fun openChat() {
+        val r = martiRoot() ?: return
+        val t = textsOf(r)
+        if (MartiScreen.isChat(t)) return
+        if (MartiScreen.isPlanner(t)) { clickByText(r, "Yolcuyla mesajlaş", exact = true); return }
+        val icons = sheetIcons(r)
+        if (icons.isEmpty()) { leaveSubScreens(); return }
+        icons.getOrNull(chatOpenTry++ % icons.size)?.let { clickNode(it) }
+    }
+
+    private fun chatEdit(): AccessibilityNodeInfo? {
+        val r = martiRoot() ?: return null
+        if (!MartiScreen.isChat(textsOf(r))) return null
+        return findNodeBy(r) { it.isEditable }
+    }
+
+    private fun chatBoxHas(text: String): Boolean {
+        if (text.isBlank()) return false
+        val cur = chatEdit()?.text?.toString() ?: return false
+        return cur.trim().startsWith(text.take(12).trim())
+    }
+
+    private fun typeChat(text: String, attempt: Int) {
+        val e = chatEdit() ?: return
+        ourClickAt = System.currentTimeMillis()
+        e.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        e.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        h.postDelayed({
+            val e2 = chatEdit() ?: return@postDelayed
+            ourClickAt = System.currentTimeMillis()
+            if (attempt % 2 == 0) {
+                val ok = e2.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                })
+                Recorder.log(this, "SOHBET", "Mesaj kutusuna yazıldı: ${if (ok) "tamam" else "olmadı"}")
+            } else {
+                copyToClipboard(text)
+                val ok = e2.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                Recorder.log(this, "SOHBET", "Mesaj panodan yapıştırıldı: ${if (ok) "tamam" else "olmadı"}")
+            }
+        }, 350)
+    }
+
+    /** Yazı kutusunun içindeki gönder düğmesi. */
+    private fun pressChatSend(): Boolean {
+        val e = chatEdit() ?: return false
+        for (i in 0 until e.childCount) {
+            val c = e.getChild(i) ?: continue
+            if (c.isClickable) return clickNode(c)
+        }
+        val er = Rect(); e.getBoundsInScreen(er)
+        val r = martiRoot() ?: return false
+        val btn = findNodeBy(r) { n ->
+            val b = Rect(); n.getBoundsInScreen(b)
+            n.isClickable && !n.isEditable && n.className?.toString()?.endsWith("Button") == true &&
+                b.left >= er.centerX() && b.top >= er.top - 10 && b.bottom <= er.bottom + 10
+        } ?: return false
+        return clickNode(btn)
+    }
+
+    /** Akış dışından mesaj gönder (meşgulse sıraya al). */
+    private fun sendChat(text: String, chip: String?) {
+        if (phase == Tracker.Phase.NONE) return
+        val f = Flow(FLOW_MSG, 1, messageSteps({ text }, chip), onFail = { st -> Recorder.log(this, "SOHBET", "Mesaj akışı durdu: $st") })
+        if (runner.busy || !runner.start(f)) {
+            if (pendingMsgs.none { it.first == text }) pendingMsgs.addLast(text to chip)
+        }
+    }
+
+    private fun requestChatRead() {
+        chatHintAt = System.currentTimeMillis()
+        chatReadPending = true
+        if (!runner.busy) startChatRead()
+    }
+
+    private fun startChatRead() {
+        val now = System.currentTimeMillis()
+        if (now - lastChatReadAt < 8000) return
+        chatReadPending = false
+        lastChatReadAt = now
+        if (MartiScreen.isChat(mt())) return
+        runner.start(Flow(FLOW_CHAT, 1, sheetSteps(optional = true) + listOf(
+            Step("Sohbet aç", act = { chatOpenTry = 0; openChat() }, done = { MartiScreen.isChat(mt()) }, doneMs = 2500, tries = 3, optional = true),
+        )))
+    }
+
+    /** Sohbet ekranı görüldü: yeni yolcu mesajlarını işle. */
+    private fun onChatScreen(root: AccessibilityNodeInfo, t: List<String>) {
+        var fresh = false
+        for (m in Chat.messages(t)) {
+            if (!seenMsgs.add(m.key)) continue
+            if (sentTexts.any { it.trim().equals(m.text.trim(), true) }) continue
+            fresh = true
+            onPassengerMessage(m.text, "martı")
+        }
+        val now = System.currentTimeMillis()
+        // Uyarı geldi ama mesaj yazı olarak okunamadı: ekran görüntüsünden dene
+        if (!fresh && now - chatHintAt < 30_000 && now - lastOcrAt > 20_000) {
+            lastOcrAt = now
+            h.postDelayed({ ocrChat() }, 1200)
+        }
+    }
+
+    private fun ocrChat() {
+        Ocr.readScreen(this) { txt ->
+            h.post {
+                if (txt == null) return@post
+                Recorder.log(this, "OCR", "Okunan: ${txt.replace("\n", " | ").take(300)}")
+                val phone = Chat.phoneIn(txt) ?: return@post
+                if (phone !in passengerPhones) {
+                    Recorder.log(this, "OCR", "Numara ekrandan okundu")
+                    onPassengerPhone(phone)
+                }
+            }
+        }
+    }
+
+    private fun onPassengerMessage(text: String, via: String) {
+        lastPassengerMsgAt = System.currentTimeMillis()
+        h.removeCallbacks(arriveReplyCheck)
+        addChat("Yolcu", text)
+        Recorder.log(this, "SOHBET", "Yolcu ($via): $text")
+        val phone = Chat.phoneIn(text)
+        if (phone != null) {
+            if (prefs.speakChat) speaker?.say("Yolcu numara gönderdi.")
+            onPassengerPhone(phone); return
+        }
+        if (prefs.speakChat) speaker?.say("Yolcu yazdı: $text")
+        if (phase == Tracker.Phase.PICKUP && Chat.asksWhere(text)) { replyWhere(); return }
+        if (Chat.isAck(text)) return
+        if (prefs.aiReplies && Gemini.ready(prefs)) aiReply(text)
+    }
+
+    private fun onPassengerPhone(phone: String) {
+        passengerPhones += phone
+        if (prefs.whatsappAuto && phase == Tracker.Phase.PICKUP) startWhatsApp(phone)
+    }
+
+    /** "Neredesiniz?" → GPS'ten semt + kalan süre. */
+    private fun replyWhere() {
+        val loc = Tracker.lastLocation
+        val eta = Nav.freshEta(navStartedAt + 2500)?.let { e ->
+            val passed = ((System.currentTimeMillis() - Nav.mapsAt) / 60_000).toInt(); (e - passed).coerceAtLeast(1)
+        } ?: legMin
+        fun send(place: String?) {
+            val msg = buildString {
+                append(if (place != null) "Şu an $place civarındayım" else "Yoldayım")
+                append(if (eta != null) ", yaklaşık $eta dk içinde oradayım." else ", birazdan oradayım.")
+            }
+            sendChat(msg, "Birazdan orada olacağım")
+        }
+        if (loc == null) { send(null); return }
+        Nav.placeName(this, loc.latitude, loc.longitude) { name -> h.post { send(name) } }
+    }
+
+    private fun aiReply(text: String) {
+        val stage = when {
+            phase == Tracker.Phase.DROPOFF -> "Yolcu araçta, varışa gidiliyor."
+            arrived -> "Sürücü alış adresine vardı, yolcuyu bekliyor."
+            else -> "Sürücü yolcuyu almaya gidiyor" + (legMin?.let { ", yaklaşık $it dk uzakta." } ?: ".")
+        }
+        val prompt = "Durum: $stage\nAlış adresi: ${MartiScreen.shortAddress(Nav.pickupAddr)}\nYolcunun mesajı: \"$text\""
+        Gemini.ask(this, prefs, Gemini.PASSENGER_SYSTEM, prompt, json = true) { out ->
+            h.post {
+                if (out == null) return@post
+                try {
+                    val o = org.json.JSONObject(out.substring(out.indexOf('{').coerceAtLeast(0), (out.lastIndexOf('}') + 1).coerceAtLeast(1)))
+                    val reply = o.optString("reply").trim()
+                    val place = o.optString("place").trim()
+                    val summary = o.optString("summary").trim()
+                    Recorder.log(this, "YZ", "Cevap: '$reply' · yer: '$place'")
+                    if (summary.isNotBlank() && prefs.speakChat) speaker?.say(summary)
+                    if (reply.isNotBlank()) sendChat(reply.take(160), null)
+                    if (place.isNotBlank() && phase == Tracker.Phase.PICKUP) routeToPassengerPlace(place)
+                } catch (e: Exception) {
+                    Recorder.log(this, "YZ", "Cevap çözülemedi: ${out.take(120)}")
+                }
+            }
+        }
+    }
+
+    /** Yolcunun yazdığı yer adını alış noktası çevresinde bulup rotayı oraya çevirir. */
+    private fun routeToPassengerPlace(place: String) {
+        Nav.findNear(this, place, Nav.pickup) { p ->
+            h.post {
+                if (p == null || phase != Tracker.Phase.PICKUP) {
+                    Recorder.log(this, "HARITA", "Yolcunun tarif ettiği yer bulunamadı: $place"); return@post
+                }
+                Nav.overridePickup(p)
+                pickupOverride = true; pickupTrusted = true
+                Recorder.log(this, "HARITA", "Yolcunun tarif ettiği yere rota: $place")
+                speaker?.say("Yolcunun tarif ettiği yere rota açılıyor.")
+                lastRouteLeg = null
+                Nav.startNavigation(this, p, place)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ v0.6.5: varışta arama (3 deneme)
+
+    private fun onArriveReplyTimeout() {
+        if (phase != Tracker.Phase.PICKUP || !arrived) return
+        if (lastPassengerMsgAt > arrivedAt) return
+        Recorder.log(this, "YOLCULUK", "Yolcu ${prefs.arriveReplyWaitSec.roundToInt()} sn içinde yazmadı, aranıyor")
+        startPassengerCall(1, "cevap yok")
+    }
+
+    private fun startPassengerCall(attempt: Int, why: String) {
+        callAttempts = attempt
+        passengerCallActive = true
+        Recorder.log(this, "ARAMA", "Yolcu aranıyor · $attempt. deneme ($why)")
+        runner.start(Flow(FLOW_CALL, 3, callSteps("yolcu $attempt"), onFail = { st ->
+            passengerCallActive = false
+            speaker?.say("Arama düğmesini bulamadım.")
+            Recorder.log(this, "ASISTAN", "Arama akışı durdu: $st")
+            sayStatus("")
+        }, onDone = { passengerCallActive = false; scheduleCover() }), force = true)
+        scheduleCover()
+    }
+
+    /** Perdede "Ulaşılamadı · tekrar dene": aramayı kapat, 10 sn sonra yeniden ara. */
+    private fun onUnreachable() {
+        lastUserTouchAt = System.currentTimeMillis()
+        Recorder.log(this, "ARAMA", "Ulaşılamadı ($callAttempts. deneme)")
+        if (inCall()) endCall()
+        val next = callAttempts + 1
+        sayStatus("10 sn sonra yeniden aranacak ($next. deneme)")
+        if (callAttempts >= 3) speaker?.say("Yolcuya ulaşılamadı.")
+        h.postDelayed({
+            if (phase == Tracker.Phase.PICKUP && !inCall()) startPassengerCall(next, "tekrar dene")
+        }, 10_000)
+    }
+
+    /** Martı'da işi iptal etmeye götürür: İptal Et → onay → sebep listesi (sebebi sen seçersin). */
+    private fun startCancel() {
+        lastUserTouchAt = System.currentTimeMillis()
+        fun confirmShown(t: List<String>) = t.any { it.contains("iptal etmek istediğine emin", true) || it.contains("Yolcun seni bekliyor", true) }
+        fun reasonsShown(t: List<String>) = t.any { it.contains("neden iptal etmek istiyorsun", true) }
+        runner.start(Flow(FLOW_CANCEL, 4, sheetSteps() + listOf(
+            Step("İptal Et", act = {
+                val r = martiRoot()
+                if (r != null && !confirmShown(textsOf(r))) clickByText(r, "İptal Et", exact = true)
+            }, done = { val t = mt(); confirmShown(t) || reasonsShown(t) }, doneMs = 3000, tries = 2),
+            Step("Onayla", act = {
+                val r = martiRoot()
+                if (r != null && confirmShown(textsOf(r))) clickByText(r, "İptal et", exact = true)
+            }, done = { reasonsShown(mt()) }, doneMs = 3500, tries = 2),
+            Step("Sebep", act = {
+                Recorder.log(this, "YOLCULUK", "İptal sebebi ekranı açıldı, seçim sürücüde")
+                speaker?.say("İptal sebebini seç.")
+                peek()
+            }),
+        ), onFail = { st ->
+            Recorder.log(this, "YOLCULUK", "İptal akışı durdu: $st")
+            speaker?.say("İptal ekranını açamadım, Martı'yı gösteriyorum.")
+            peek()
+        }), force = true)
+    }
+
+    /** WhatsApp konumuna giderken Adresteyim'i Haritalar'ın kalan mesafesine göre bas. */
+    private fun checkArriveByMaps() {
+        if (!pickupOverride || phase != Tracker.Phase.PICKUP || arrived || arriveStarted) return
+        if (!Features.MARTI_AUTOMATION || !prefs.autoArrive) return
+        if (Nav.pickup?.source == "yolcu") return   // konum biliniyor: GPS ile ölçülüyor
+        val km = Nav.mapsKm ?: return
+        if (System.currentTimeMillis() - Nav.mapsAt > 20_000) return
+        if (km * 1000 <= prefs.arriveMeters) {
+            Recorder.log(this, "YOLCULUK", "Haritalar'a göre yolcuya ${(km * 1000).roundToInt()} m kaldı, Adresteyim'e basılıyor")
+            startArrive(auto = true)
+        }
+    }
+
+    private fun pressSpeakerForce() {
+        if (speakerIsOn()) return
+        val n = speakerNode()
+        if (n != null && clickNode(n)) Recorder.log(this, "ARAMA", "Hoparlör açıldı (gelen arama)")
+        else try {
+            @Suppress("DEPRECATION")
+            (getSystemService(AUDIO_SERVICE) as AudioManager).isSpeakerphoneOn = true
+        } catch (_: Exception) {}
+    }
+
+    // ------------------------------------------------------------------ v0.6.5: WhatsApp'tan konum
+
+    private fun waPackage(): String? = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull {
+        try { packageManager.getPackageInfo(it, 0); true } catch (_: Exception) { false }
+    }
+
+    private fun openWhatsApp(phone: String, text: String?): Boolean {
+        val pkg = waPackage() ?: run { Recorder.log(this, "WHATSAPP", "WhatsApp yüklü değil"); return false }
+        val url = "https://api.whatsapp.com/send?phone=$phone" + (text?.let { "&text=" + Uri.encode(it) } ?: "")
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (e: Exception) {
+            Recorder.log(this, "WHATSAPP", "Açılamadı: ${e.message}"); false
+        }
+    }
+
+    private fun waTop(): Boolean = topPackage()?.startsWith("com.whatsapp") == true
+
+    private fun waSendNode(): AccessibilityNodeInfo? = rootWhere("com.whatsapp")?.let { r ->
+        findNodeBy(r) { n ->
+            val id = n.viewIdResourceName ?: ""
+            val d = n.contentDescription?.toString() ?: ""
+            id.endsWith(":id/send") || d.equals("Gönder", true) || d.equals("Send", true)
+        }
+    }
+
+    private fun startWhatsApp(phone: String) {
+        if (!waSent.add(phone)) return
+        Recorder.log(this, "WHATSAPP", "Yolcu numara gönderdi, WhatsApp'tan konum isteniyor")
+        val f = Flow(FLOW_WA, 3, listOf(
+            Step("WhatsApp aç", act = { openWhatsApp(phone, prefs.whatsappText) },
+                done = { waTop() && waSendNode() != null }, doneMs = 7000, tries = 2),
+            Step("Gönder", act = { waSendNode()?.let { clickNode(it) } },
+                done = { waSendNode() == null || rootWhere("com.whatsapp")?.let { r -> findNodeWhere(r) { it.contains(prefs.whatsappText.take(20), true) } } != null },
+                doneMs = 3000, tries = 2),
+            Step("Martı'ya dön", act = {
+                Recorder.log(this, "WHATSAPP", "Konum isteği gönderildi")
+                addChat("Sen (WhatsApp)", "Konum istendi")
+                speaker?.say("Yolcuya WhatsApp'tan yazdım, konum bekliyorum.")
+                bringMarti()
+            }, done = { martiTop() }, doneMs = 3000, tries = 2, optional = true),
+        ), onFail = { st ->
+            Recorder.log(this, "WHATSAPP", "Gönderilemedi: $st")
+            speaker?.say("WhatsApp mesajını gönderemedim.")
+            waSent.remove(phone)
+        })
+        if (!runner.start(f)) h.postDelayed({ waSent.remove(phone); if (phase == Tracker.Phase.PICKUP) startWhatsApp(phone) }, 5000)
+    }
+
+    private fun onWhatsAppNotification(title: String, text: String) {
+        if (phase == Tracker.Phase.NONE || passengerPhones.isEmpty()) return
+        val phone = passengerPhones.firstOrNull { p -> Chat.last10(title) == Chat.last10(p) && Chat.last10(p).length == 10 } ?: return
+        Recorder.log(this, "WHATSAPP", "Yolcudan: $text")
+        val isLocation = text.contains("Konum", true) || text.contains("📍") || text.contains("location", true)
+        if (isLocation) onWaLocation(phone)
+        else if (text.isNotBlank() && !text.contains("yeni mesaj", true)) onPassengerMessage(text, "whatsapp")
+    }
+
+    private fun onWaLocation(phone: String) {
+        if (phase != Tracker.Phase.PICKUP) return
+        waLocationPhone = phone
+        addChat("Yolcu (WhatsApp)", "Konum gönderdi")
+        speaker?.say("Yolcu konum attı. Rota açılıyor.")
+        fun locationBubble(): AccessibilityNodeInfo? = rootWhere("com.whatsapp")?.let { r ->
+            var last: AccessibilityNodeInfo? = null
+            var lastTop = -1
+            fun walk(n: AccessibilityNodeInfo?, d: Int) {
+                if (n == null || d > 40) return
+                val s = (n.contentDescription?.toString() ?: "") + " " + (n.text?.toString() ?: "")
+                if (s.contains("Konum", true) || s.contains("location", true)) {
+                    val b = Rect(); n.getBoundsInScreen(b)
+                    if (b.top > lastTop) { lastTop = b.top; last = n }
+                }
+                for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
+            }
+            walk(r, 0); last
+        }
+        val f = Flow(FLOW_WA, 4, listOf(
+            Step("WhatsApp sohbeti", act = { openWhatsApp(phone, null) }, done = { waTop() && waSendNode() != null || locationBubble() != null }, doneMs = 7000, tries = 2),
+            Step("Konuma dokun", act = {
+                val n = locationBubble()
+                if (n != null) {
+                    mapsDirectionsUntil = System.currentTimeMillis() + 20_000
+                    mapsStartUntil = System.currentTimeMillis() + 30_000
+                    clickNode(n)
+                }
+            }, done = { topPackage() == MAPS }, doneMs = 5000, tries = 2),
+            Step("Konum tamam", act = {
+                pickupOverride = true
+                lastRouteLeg = Tracker.Phase.PICKUP; lastRouteAt = System.currentTimeMillis()
+                Recorder.log(this, "WHATSAPP", "Yolcunun konumu Haritalar'da açıldı")
+            }),
+        ), onFail = { st ->
+            Recorder.log(this, "WHATSAPP", "Konum açılamadı: $st")
+            speaker?.say("Konumu açamadım, WhatsApp'ta duruyor.")
+        })
+        if (!runner.start(f, force = !runner.isRunning(FLOW_CODE))) h.postDelayed({ onWaLocation(phone) }, 5000)
     }
 
     // ------------------------------------------------------------------ selfie, araç fotoğrafı, Meşgul/Müsait
@@ -1460,6 +1953,10 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun startCallNow() {
         if (runner.isRunning(FLOW_CALL)) return
+        startPassengerCall(callAttempts + 1, "perde")
+    }
+
+    private fun startPlainCall() {
         runner.start(Flow(FLOW_CALL, 3, callSteps("perde"), onFail = { s ->
             speaker?.say("Arama düğmesini bulamadım.")
             Recorder.log(this, "ASISTAN", "Arama akışı durdu: $s")
@@ -1649,7 +2146,8 @@ class MartiAccessibilityService : AccessibilityService() {
         if (!selfieOn && c.selfieOpen) c.closeSelfie()
         if (want) {
             c.show()
-            if (codeWanted && phase == Tracker.Phase.PICKUP) {
+            val callUp = isCallScreen(top) && inCall()
+            if (codeWanted && phase == Tracker.Phase.PICKUP && !callUp) {
                 if (!c.codeOpen) c.openCode(if (prefs.voiceCode) "Kodu girin ya da söyleyin" else "Yolcunun kodunu girin") { code ->
                     if (code.isEmpty()) {
                         codeWanted = false; voice?.cancel(); scheduleCover()
@@ -1700,17 +2198,31 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun coverState(now: Long, top: String?): Cover.State {
         val today = todayLine(now)
-        val extra = if (queuedSet) "Sıradaki: " + listOfNotNull(
+        val queuedLine = if (queuedSet) "Sıradaki: " + listOfNotNull(
             queued?.offer?.fareTl?.let { "₺${it.roundToInt()}" }, queuedAddr.ifBlank { null }
         ).joinToString(" · ") else ""
+        val rejectedLines = callGuard?.rejected?.toList() ?: emptyList()
+        val extra = (listOf(queuedLine).filter { it.isNotBlank() } + rejectedLines).joinToString("\n")
+        val chat = if (phase != Tracker.Phase.NONE) chatLog.takeLast(3) else emptyList()
         val mapsBtn = Cover.Btn("Harita", Ico.Kind.PIN) { goMaps() }
 
         // Arama ekranı
         if (isCallScreen(top) && inCall()) {
+            val outgoing = passengerCallActive && phase == Tracker.Phase.PICKUP
             return Cover.State(
-                caption = "Görüşme",
+                caption = if (outgoing) "Yolcu aranıyor · $callAttempts. deneme" else "Görüşme",
                 big = passengerName ?: "Arama",
                 lines = listOf(if (speakerIsOn()) "Hoparlör açık" else "Hoparlör kapalı"),
+                note = if (outgoing) "Sesli mesaj ya da anons duyarsan: Ulaşılamadı" else "",
+                cardButtons = when {
+                    !outgoing -> emptyList()
+                    callAttempts < 3 -> listOf(Cover.Btn("Ulaşılamadı · tekrar dene", Ico.Kind.PHONE, Cover.YELLOW) { onUnreachable() })
+                    else -> listOf(
+                        Cover.Btn("Tekrar dene", Ico.Kind.PHONE, Cover.YELLOW) { onUnreachable() },
+                        Cover.Btn("İşi iptal et", Ico.Kind.CLOSE, Cover.RED) { endCall(); startCancel() },
+                    )
+                },
+                chat = chat,
                 shortcuts = listOf(
                     Cover.Btn("Hoparlör", Ico.Kind.SPEAKER) { pressSpeaker() },
                     Cover.Btn("Kapat", Ico.Kind.CLOSE, Cover.RED) { endCall() },
@@ -1755,6 +2267,9 @@ class MartiAccessibilityService : AccessibilityService() {
             statusNote.isNotBlank() -> statusNote
             running == FLOW_FINISH -> "Bitiriliyor…"
             running == FLOW_CODE -> "Kod giriliyor…"
+            running == FLOW_MSG -> "Yolcuya yazılıyor…"
+            running == FLOW_WA -> "WhatsApp…"
+            running == FLOW_CANCEL -> "İptal ekranı açılıyor…"
             running == FLOW_STATUS -> "Durum değiştiriliyor…"
             else -> ""
         }
@@ -1768,6 +2283,11 @@ class MartiAccessibilityService : AccessibilityService() {
                     pickupShort.ifBlank { null }?.let { "Alış: $it" },
                     dropShort.ifBlank { null }?.let { "Varış: $it" },
                 ),
+                cardButtons = if (callAttempts >= 3 && !inCall() && lastPassengerMsgAt < arrivedAt) listOf(
+                    Cover.Btn("Tekrar ara", Ico.Kind.PHONE, Cover.YELLOW) { startPassengerCall(callAttempts + 1, "perde") },
+                    Cover.Btn("İşi iptal et", Ico.Kind.CLOSE, Cover.RED) { startCancel() },
+                ) else emptyList(),
+                chat = chat,
                 note = flowNote.ifBlank {
                     when {
                         arrived -> "Adresteyim gönderildi · kodu bekliyorum"
@@ -1793,6 +2313,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 payColor = activeJobId()?.let { payLine(it, tripFare).second } ?: Cover.FG,
                 cardButtons = activeJobId()?.let { cashButtons(it, tripFare) } ?: emptyList(),
                 note = flowNote,
+                chat = chat,
                 shortcuts = listOf(
                     Cover.Btn("Yol tarifi", Ico.Kind.NAV) { routeTo(Tracker.Phase.DROPOFF) },
                     Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) { startFinish() },
@@ -1994,6 +2515,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        callGuard?.stop()
         bubble?.hide()
         cover?.hide()
         voice?.cancel()
@@ -2010,6 +2532,10 @@ class MartiAccessibilityService : AccessibilityService() {
         const val FLOW_CODE = "kod"
         const val FLOW_FINISH = "bitir"
         const val FLOW_CALL = "arama"
+        const val FLOW_MSG = "mesaj"
+        const val FLOW_CHAT = "sohbet oku"
+        const val FLOW_CANCEL = "iptal"
+        const val FLOW_WA = "whatsapp"
         const val FLOW_SELFIE = "selfie"
         const val FLOW_STATUS = "durum"
         @Volatile var instance: MartiAccessibilityService? = null

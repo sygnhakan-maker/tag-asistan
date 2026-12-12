@@ -285,6 +285,17 @@ class MainActivity : Activity() {
             shareFiles(files, t.title)
         })
 
+        col.addView(button("Yapay zekâ yorumu", card) {
+            if (!Gemini.ready(prefs)) { toast("Ayarlar > Yapay zekâ bölümüne Gemini anahtarını gir"); return@button }
+            toast("Yorumlanıyor…")
+            Gemini.ask(this, prefs, Gemini.REPORT_SYSTEM, Reports.text(t)) { out ->
+                runOnUiThread {
+                    AlertDialog.Builder(this).setTitle("Yapay zekâ yorumu · ${t.title}")
+                        .setMessage(out ?: "Cevap alınamadı.").setPositiveButton("Tamam", null).show()
+                }
+            }
+        })
+
         val r = cardBox(); col.addView(r)
         r.addView(cap("ÖNERİLER"))
         Reports.recommendations(this).forEach { r.addView(tv("• $it", 14f).apply { setPadding(0, dp(4), 0, 0) }) }
@@ -403,7 +414,7 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             toast("Yüklü uygulamalar → TAG Asistan → Aç")
         })
-        col.addView(button("2) İzinleri ver (konum, arama, mikrofon, bildirim)", card) { askPermissions() })
+        col.addView(button("2) İzinleri ver (konum, arama, rehber, SMS, mikrofon, bildirim)", card) { askPermissions() })
         col.addView(button("Üstte göster izni" + (if (Settings.canDrawOverlays(this)) " (verildi)" else ""), card) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
@@ -465,6 +476,71 @@ class MainActivity : Activity() {
                 if (prefs.linkSeen) "Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geliyor (kesin konum)"
                 else "Daha kesin konum için: Martı'da Yol Tarifi'ne bas, çıkan listede \"TAG Asistan (rota)\" ve \"Her zaman\" seç. Seçilmezse adres kullanılır.",
                 13f, false, dim))
+
+            col.addView(section("Yolcuyla iletişim"))
+            col.addView(sw("Önce mesaj: kabulde yolcuya yaz, varınca cevap gelmezse ara", prefs.messageFirst) { prefs.messageFirst = it })
+            col.addView(label("Varıştaki mesaja kaç saniye cevap gelmezse arasın"))
+            val waitE = num(prefs.arriveReplyWaitSec); col.addView(waitE)
+            col.addView(sw("Yolcu mesajlarını sesli oku", prefs.speakChat) { prefs.speakChat = it })
+            col.addView(sw("Yolcu sohbete numara yazarsa WhatsApp'tan konum iste", prefs.whatsappAuto) { prefs.whatsappAuto = it })
+            col.addView(label("WhatsApp mesajı"))
+            val waE = EditText(this).apply {
+                setText(prefs.whatsappText); setTextColor(fg); textSize = 14.5f
+                background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            col.addView(waE)
+
+            col.addView(section("Gelen aramalar (vardiya açıkken)"))
+            col.addView(tv("Martı'nın 0850 hattı ve yolcunun yazdığı numara 3 sn sonra hoparlörde cevaplanır. Rehberindeki biri ararsa reddedilir ve SMS gider; bilinmeyen numaralar SMS'siz reddedilir.", 13f, false, dim))
+            col.addView(sw("Gelen aramaları yönet", prefs.callGuard) { prefs.callGuard = it })
+            col.addView(label("Rehberdekilere giden SMS"))
+            val smsE = EditText(this).apply {
+                setText(prefs.busySms); setTextColor(fg); textSize = 14.5f
+                background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            col.addView(smsE)
+
+            col.addView(section("Yapay zekâ (Gemini)"))
+            col.addView(tv("aistudio.google.com → Get API key ile ücretsiz anahtar al ve buraya yapıştır. Yolcunun adı ve numarası gönderilmez.", 13f, false, dim))
+            col.addView(label("API anahtarı" + (if (prefs.geminiKey.isNotBlank()) " (kayıtlı)" else "")))
+            val keyE = EditText(this).apply {
+                hint = if (prefs.geminiKey.isNotBlank()) "••••••" + prefs.geminiKey.takeLast(4) else "AIza..."
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                setTextColor(fg); setHintTextColor(dim); textSize = 14.5f
+                background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            col.addView(keyE)
+            col.addView(label("Model"))
+            val modelE = EditText(this).apply {
+                setText(prefs.geminiModel); setTextColor(fg); textSize = 14.5f
+                background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            col.addView(modelE)
+            col.addView(sw("Kalıba uymayan yolcu mesajlarına yapay zekâ cevap versin", prefs.aiReplies) { prefs.aiReplies = it })
+            col.addView(button("İletişim ve yapay zekâ ayarlarını kaydet", green) {
+                waitE.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.arriveReplyWaitSec = it.coerceIn(15f, 300f) }
+                waE.text.toString().trim().takeIf { it.length > 5 }?.let { prefs.whatsappText = it }
+                smsE.text.toString().trim().takeIf { it.length > 5 }?.let { prefs.busySms = it }
+                keyE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiKey = it }
+                modelE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiModel = it }
+                toast("Kaydedildi")
+                showTab(3)
+            })
+            col.addView(button("Yapay zekâyı dene", card) {
+                if (!Gemini.ready(prefs)) { toast("Önce anahtarı kaydet"); return@button }
+                toast("Soruluyor…")
+                Gemini.ask(this, prefs, Gemini.PASSENGER_SYSTEM, "Durum: Sürücü yolcuya gidiyor, 4 dk uzakta.\nYolcunun mesajı: \"Migros'un önündeyim, kırmızı montlu\"", json = true) { out ->
+                    runOnUiThread {
+                        AlertDialog.Builder(this).setTitle("Gemini cevabı")
+                            .setMessage(out ?: "Cevap alınamadı. Anahtarı ve interneti kontrol et (Kayıtlar'da ayrıntı var).")
+                            .setPositiveButton("Tamam", null).show()
+                    }
+                }
+            })
 
             col.addView(section("Otomasyon (kişisel)"))
             col.addView(sw("Talep bildirimi gelince teklifi öne getir (ekran kapalıysa uyandırır)", prefs.openOfferNotification) { prefs.openOfferNotification = it })
@@ -619,6 +695,9 @@ class MainActivity : Activity() {
         val perms = mutableListOf(
             Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
             Manifest.permission.CALL_PHONE, Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG,
+            Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.READ_CONTACTS,
+            Manifest.permission.SEND_SMS,
         )
         if (Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.POST_NOTIFICATIONS
         requestPermissions(perms.toTypedArray(), 7)

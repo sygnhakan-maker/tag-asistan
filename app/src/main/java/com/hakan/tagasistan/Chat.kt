@@ -1,0 +1,65 @@
+package com.hakan.tagasistan
+
+/**
+ * Martı sohbet ekranını yazılardan çözer (Android'e bağlı değil).
+ * 13.12.2026 kaydı: mesaj balonu tek öğe, açıklaması "Geliyorum\n01:53" (metin + alt satırda saat).
+ * Hazır cevap düğmeleri (Neredesiniz?, Adrese geldim., Tamam, 👍 ...) saat taşımaz, mesaj sayılmaz.
+ */
+object Chat {
+    data class Msg(val text: String, val time: String) {
+        val key: String get() = "$time|$text"
+    }
+
+    private val msgRe = Regex("""^(.+)\n\s*(\d{1,2}:\d{2})\s*$""", RegexOption.DOT_MATCHES_ALL)
+
+    /** Ekrandaki mesaj balonları (sırayla). */
+    fun messages(t: List<String>): List<Msg> = t.mapNotNull { s ->
+        val m = msgRe.find(s.trim()) ?: return@mapNotNull null
+        val body = m.groupValues[1].trim()
+        if (body.isBlank() || body.contains("★") || body.length > 500) return@mapNotNull null
+        Msg(body, m.groupValues[2])
+    }
+
+    /** Yolcunun "mesajın var" uyarısı. */
+    fun hasNewMessageBanner(t: List<String>) = t.any { it.contains("Mesajın Var", true) || it.contains("yeni mesaj", true) }
+
+    private val phoneRe = Regex("""(?<!\d)(?:\+?\s*90[\s\-.]*|0[\s\-.]*)?\(?(5\d{2})\)?[\s\-.]*(\d{3})[\s\-.]*(\d{2})[\s\-.]*(\d{2})(?!\d)""")
+
+    /** Mesajdaki Türkiye cep numarası → "905321234567" (yoksa null). */
+    fun phoneIn(s: String): String? {
+        val m = phoneRe.find(s) ?: return null
+        return "90" + m.groupValues[1] + m.groupValues[2] + m.groupValues[3] + m.groupValues[4]
+    }
+
+    /** Herhangi bir numara biçimini karşılaştırmak için son 10 hane. */
+    fun last10(n: String?): String = (n ?: "").filter { it.isDigit() }.takeLast(10)
+
+    /** Martı'nın 0850 hattı mı? */
+    fun isMartiLine(n: String?): Boolean {
+        val d = (n ?: "").filter { it.isDigit() }
+        return d.startsWith("850") || d.startsWith("0850") || d.startsWith("90850")
+    }
+
+    private fun norm(s: String) = s.lowercase(java.util.Locale("tr", "TR"))
+
+    /** "Neredesiniz?", "nerdesin", "ne zaman gelirsiniz", "kaç dakika" */
+    fun asksWhere(s: String): Boolean {
+        val x = norm(s)
+        return x.contains("nerede") || x.contains("nerde") || x.contains("ne zaman") ||
+            x.contains("kaç dk") || x.contains("kaç dakika") || x.contains("geliyor musun") ||
+            x.contains("geliyormusun") || x.contains("yakın mı")
+    }
+
+    /** Yolcu bir yer tarif ediyor gibi mi ("Migros'un önündeyim", "durağın karşısındayım")? */
+    fun looksLikePlace(s: String): Boolean {
+        val x = norm(s)
+        return listOf("önünde", "önündeyim", "karşısında", "yanında", "arkasında", "köşesinde", "durağ", "sokak", "cadde",
+            "caddesi", "sk.", "cd.", "kapısı", "girişi", "çıkışı", "otopark", "metro", "avm", "benzinlik").any { x.contains(it) }
+    }
+
+    /** Kısa olumlu mesajlar: cevap gerektirmez. */
+    fun isAck(s: String): Boolean {
+        val x = norm(s).trim().trimEnd('.', '!')
+        return x in setOf("tamam", "ok", "okey", "peki", "teşekkürler", "teşekkür ederim", "sağolun", "sağ olun", "👍", "geliyorum", "bekliyorum", "hazırım", "aşağıdayım", "indim")
+    }
+}

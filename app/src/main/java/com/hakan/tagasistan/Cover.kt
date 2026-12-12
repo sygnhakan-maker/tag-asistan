@@ -57,6 +57,8 @@ class Cover(
         /** Ödeme durumu satırı (Enpara'dan geldi / nakit alındı / bekleniyor). */
         val pay: String = "",
         val payColor: Int = FG,
+        /** Yolcuyla son yazışmalar ("Yolcu: ...", "Sen: ..."). */
+        val chat: List<String> = emptyList(),
     )
 
     companion object {
@@ -172,6 +174,17 @@ class Cover(
         addView(todayTv); addView(extraTv)
     }
 
+    // Yazışma kartı
+    private val chatTv = tv(14f, FG).apply { setLineSpacing(dpf(4f), 1f) }
+    private val chatCard = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        background = glass(16)
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        visibility = View.GONE
+        addView(overline("Yolcuyla yazışma"), mlp(bottom = 6))
+        addView(chatTv)
+    }
+
     // Ana iş kartı
     private val dot = View(ctx).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.ACCENT) } }
     private val captionTv = overline()
@@ -248,6 +261,7 @@ class Cover(
         addView(header)
         addView(View(ctx), LinearLayout.LayoutParams(1, 0, 1f))
         addView(smallCard, mlp(bottom = 10))
+        addView(chatCard, mlp(bottom = 10))
         addView(mainCard, mlp())
         addView(codeCard, mlp())
         addView(shortcutRow, mlp())
@@ -457,6 +471,7 @@ class Cover(
         s.caption, s.big, s.bigColor.toString(), s.lines.joinToString("¦"), s.note, s.today, s.extra,
         s.pay, s.payColor.toString(),
         s.cardButtons.joinToString(",") { it.label + it.color }, s.shortcuts.joinToString(",") { it.label + it.color },
+        s.chat.joinToString("¦"),
     ).joinToString("|")
 
     fun render(s: State) {
@@ -474,6 +489,8 @@ class Cover(
         extraTv.text = s.extra
         extraTv.visibility = if (s.extra.isBlank()) View.GONE else View.VISIBLE
         smallCard.visibility = if (s.today.isBlank() && s.extra.isBlank()) View.GONE else View.VISIBLE
+        chatTv.text = s.chat.joinToString("\n")
+        chatCard.visibility = if (s.chat.isEmpty()) View.GONE else View.VISIBLE
 
         captionTv.text = s.caption
         (dot.background as GradientDrawable).setColor(if (s.bigColor != FG) s.bigColor else Ui.ACCENT)
@@ -539,6 +556,7 @@ class Cover(
         if (keyBox.childCount == 0) buildKeypad()
         mainCard.visibility = View.GONE
         smallCard.visibility = View.GONE
+        chatCard.visibility = View.GONE
         shortcutRow.visibility = View.GONE
         codeCard.visibility = View.VISIBLE
     }

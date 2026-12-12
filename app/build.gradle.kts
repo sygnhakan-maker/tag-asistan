@@ -11,8 +11,8 @@ android {
         applicationId = "com.hakan.tagasistan"
         minSdk = 26
         targetSdk = 34
-        versionCode = 16
-        versionName = "0.6.4"
+        versionCode = 17
+        versionName = "0.6.5"
     }
 
     signingConfigs {
@@ -39,4 +39,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    // Ekrandan yazı tanıma (telefonda, internetsiz) — Martı mesajı yazı olarak okunamazsa yedek
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }
