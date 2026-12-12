@@ -383,6 +383,13 @@ class MainActivity : Activity() {
 
         col.addView(section("Kâr eşikleri (net TL/km)"))
         col.addView(tv("Net = ücret/km − yakıt/km − paket/km (paket çıkana kadar)", 13f, false, dim))
+        val cost = prefs.fuelTlPerKm + prefs.packageTlPerKm
+        val gross = cardBox(); col.addView(gross)
+        gross.addView(tv("ŞU AN BİR TEKLİFİN OLMASI GEREKEN", 12f, true, dim))
+        gross.addView(tv("Makul: en az ${(prefs.minNetPerKm + cost).roundToInt()} TL/km\nKârlı: en az ${(prefs.goodNetPerKm + cost).roundToInt()} TL/km", 18f, true))
+        gross.addView(tv("Yakıt ₺${f2(prefs.fuelTlPerKm)}/km" +
+            (if (prefs.packageTlPerKm > 0f) " + paket ₺${f2(prefs.packageTlPerKm)}/km" else "") +
+            " dahil. Tüketim, yakıt fiyatı ya da paket değişince kendiliğinden güncellenir.", 12f, false, dim))
         col.addView(label("Makul iş: en az")); val minE = num(prefs.minNetPerKm); col.addView(minE)
         col.addView(label("Kârlı iş: en az")); val goodE = num(prefs.goodNetPerKm); col.addView(goodE)
         col.addView(label("Yolcu en fazla kaç km uzakta")); val pickE = num(prefs.maxPickupKm); col.addView(pickE)
@@ -393,6 +400,7 @@ class MainActivity : Activity() {
             prefs.goodNetPerKm = v(goodE, prefs.goodNetPerKm)
             prefs.maxPickupKm = v(pickE, prefs.maxPickupKm)
             toast("Kaydedildi")
+            showTab(3)
         })
 
         col.addView(section("Kayıt tutucu"))
