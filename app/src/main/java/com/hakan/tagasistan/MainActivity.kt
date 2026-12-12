@@ -415,6 +415,7 @@ class MainActivity : Activity() {
             })
             col.addView(sw("Adresteyim'den sonra yolcuyu hoparlörden ara", prefs.callOnArrive) { prefs.callOnArrive = it })
             col.addView(sw("Kodu sesle al (mikrofon)", prefs.voiceCode) { prefs.voiceCode = it })
+            col.addView(sw("Selfie'yi perdeden çıkmadan çek (kamera penceresi + otomatik çekim)", prefs.autoSelfie) { prefs.autoSelfie = it })
             col.addView(tv(
                 if (prefs.linkSeen) "Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geliyor ✓ (kesin konum)"
                 else "Daha kesin konum için: Martı'da Yol Tarifi'ne bas, çıkan listede \"TAG Asistan (rota)\" ve \"Her zaman\" seç. Seçilmezse adres kullanılır.",

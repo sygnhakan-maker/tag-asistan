@@ -112,6 +112,9 @@ object Recorder {
             if (n.isScrollable) append("kaydır ")
             if (n.isFocused) append("odak ")
             if (!n.isEnabled) append("pasif ")
+            if (n.isSelected) append("seçili ")
+            if (n.isCheckable) append(if (n.isChecked) "açık " else "kapalı ")
+            if (android.os.Build.VERSION.SDK_INT >= 30) n.stateDescription?.let { append("durum=").append(it).append(' ') }
         }
         sb.append("  ".repeat(depth))
             .append(n.className?.toString()?.substringAfterLast('.') ?: "?")

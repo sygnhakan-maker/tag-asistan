@@ -119,6 +119,12 @@ class Prefs(private val context: Context) {
     var callOnArrive: Boolean get() = b("callOnArrive", true); set(v) = putB("callOnArrive", v)
     /** Kodu sesle al (mikrofon). */
     var voiceCode: Boolean get() = b("voiceCode", true); set(v) = putB("voiceCode", v)
+    /** Selfie doğrulamasını perdeden çık(ma)dan yap: kamera penceresi + otomatik çekim. */
+    var autoSelfie: Boolean get() = b("autoSelfie", true); set(v) = putB("autoSelfie", v)
+    /** Martı'nın araç fotoğrafı istediği son zaman (2 günde bir hatırlatma için). */
+    var lastCarPhotoAt: Long
+        get() = sp.getLong("lastCarPhotoAt", 0L)
+        set(v) = sp.edit().putLong("lastCarPhotoAt", v).apply()
     /** Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geldi mi (varsayılan seçilmiş mi). */
     var linkSeen: Boolean get() = b("linkSeen", false); set(v) = putB("linkSeen", v)
     /** Martı'dan başlayan yolcu aramalarını telefon hoparlörüne al (Android Auto yerine). */

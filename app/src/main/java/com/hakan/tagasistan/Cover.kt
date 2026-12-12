@@ -203,6 +203,65 @@ class Cover(
         addView(bottomRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
 
+    // Selfie: ortası şeffaf pencere, altta kamera görünür (yüzünü görürsün), üst ve alt koyu bant
+    private val selfieTitle = tv(18f, FG, bold = true).apply { gravity = Gravity.CENTER }
+    private val selfieInfo = tv(15f, YELLOW).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
+    private val selfieBtns = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+    private var selfieActions: List<Btn> = emptyList()
+    private val selfieLayer = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        visibility = View.GONE
+        val top = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(235, 0, 0, 0))
+            setPadding(dp(16), dp(48), dp(16), dp(14))
+            addView(selfieTitle); addView(selfieInfo)
+        }
+        val bottom = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(235, 0, 0, 0))
+            setPadding(dp(16), dp(14), dp(16), dp(30))
+            addView(selfieBtns, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(68)))
+        }
+        addView(top, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(View(ctx), LinearLayout.LayoutParams(1, 0, 1f))
+        addView(bottom, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+    var selfieOpen = false
+        private set
+
+    /** Kamera penceresini açar: ortası şeffaf, kendi yüzünü görürsün. */
+    fun openSelfie(title: String, info: String, buttons: List<Btn>) {
+        selfieActions = buttons
+        selfieTitle.text = title
+        selfieInfo.text = info
+        if (!selfieOpen) {
+            selfieOpen = true
+            selfieBtns.removeAllViews()
+            buttons.forEachIndexed { i, b ->
+                val v = tv(18f, Color.WHITE, bold = true).apply {
+                    text = b.label; gravity = Gravity.CENTER
+                    background = rounded(if (b.color != 0) b.color else GRAY, 18)
+                    setOnClickListener { selfieActions.getOrNull(i)?.action?.invoke() }
+                }
+                selfieBtns.addView(v, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+            }
+            root.setBackgroundColor(Color.TRANSPARENT)
+            bgImage.visibility = View.GONE; scrim.visibility = View.GONE; content.visibility = View.GONE
+            selfieLayer.visibility = View.VISIBLE
+        }
+    }
+
+    fun setSelfieInfo(info: String) { selfieInfo.text = info }
+
+    fun closeSelfie() {
+        if (!selfieOpen) return
+        selfieOpen = false
+        selfieLayer.visibility = View.GONE
+        root.setBackgroundColor(Color.BLACK)
+        bgImage.visibility = View.VISIBLE; scrim.visibility = View.VISIBLE; content.visibility = View.VISIBLE
+    }
+
     private fun mlp(bottom: Int = 0) = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
     ).apply { setMargins(0, 0, 0, dp(bottom)) }
@@ -213,6 +272,7 @@ class Cover(
         addView(bgImage, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(scrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(content, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(selfieLayer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         isClickable = true   // altına dokunuş geçmesin
         var dx0 = 0f; var dy0 = 0f
         setOnTouchListener { _, e ->
@@ -220,7 +280,7 @@ class Cover(
                 MotionEvent.ACTION_DOWN -> { dx0 = e.rawX; dy0 = e.rawY; true }
                 MotionEvent.ACTION_UP -> {
                     val dx = e.rawX - dx0; val dy = e.rawY - dy0
-                    if (!codeOpen && (dy < -dp(140) || abs(dx) > dp(160))) onSwipe()
+                    if (!codeOpen && !selfieOpen && (dy < -dp(140) || abs(dx) > dp(160))) onSwipe()
                     true
                 }
                 else -> true
@@ -235,7 +295,7 @@ class Cover(
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-        PixelFormat.OPAQUE
+        PixelFormat.TRANSLUCENT
     ).apply { gravity = Gravity.TOP or Gravity.START }
 
     private val clockTick = object : Runnable {
@@ -327,6 +387,7 @@ class Cover(
 
     fun render(s: State) {
         updateClock()
+        if (selfieOpen) return
         if (codeOpen) { cardActions = s.cardButtons; shortcutActions = s.shortcuts; return }
         cardActions = s.cardButtons
         shortcutActions = s.shortcuts

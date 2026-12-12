@@ -110,6 +110,33 @@ object MartiScreen {
                 it.contains("Değerlendirilmemiş", true)
         } || (t.any { it.equals("Müsait", true) } && t.any { it.equals("Meşgul", true) })
 
+    /** Ana ekran: Meşgul / Müsait düğmeleri görünüyor. */
+    fun isHome(t: List<String>) = t.any { it.equals("Müsait", true) } && t.any { it.equals("Meşgul", true) }
+
+    /** Selfie isteği: uyarı ya da "Selfie çek / Kendin olduğunu doğrula" ekranı. */
+    fun isSelfieRequest(t: List<String>) = t.any {
+        it.contains("Selfie doğrulaması", true) || it.contains("Selfie çek", true) || it.contains("Kendin olduğunu doğrula", true)
+    }
+
+    fun isSelfieIntroShoot(t: List<String>) = isSelfieRequest(t) && t.any { it.equals("Fotoğraf Çek", true) }
+    fun isSelfieReady(t: List<String>) = t.any { it.equals("Yolculuğa Hazırım", true) }
+
+    /** Telefonun kamerası açık (Samsung kamera). */
+    fun isCamera(t: List<String>) = t.any { it.contains("kameraya geç", true) } ||
+        (t.any { it.equals("Fotoğraf çek", true) } && t.any { it.contains("Flaş", true) || it.contains("Hızlı kontroller", true) })
+
+    fun isFrontCamera(t: List<String>) = t.any { it.contains("Arka kameraya geç", true) }
+
+    /** Fotoğrafı onayla (kırpma) ekranı. */
+    fun isPhotoConfirm(t: List<String>) = t.any { it.equals("Kullan", true) } && !isCamera(t)
+
+    /** Araç fotoğrafı isteği (2 günde bir; ekranı henüz kayıtta yok, anahtar kelimelerle tanınır). */
+    fun isCarPhotoRequest(t: List<String>) = t.any { s ->
+        val l = s.lowercase(TR)
+        (l.contains("araç") || l.contains("aracın") || l.contains("aracını") || l.contains("plaka")) &&
+            l.contains("fotoğraf")
+    }
+
     /** "İ. Ç.(4.63 ★)\n₺600" → "İÇ" */
     fun passengerKey(t: List<String>): String? =
         t.firstOrNull { it.contains("★") && it.contains("(") }
