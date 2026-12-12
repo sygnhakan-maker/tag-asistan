@@ -20,8 +20,8 @@ import java.util.zip.ZipOutputStream
  * Kayıt tutucu. Telefonda şunları saklar:
  *  - olaylar.txt: ekran değişimleri, okunan yazılar, dokunuşlar, bildirimler,
  *    asistanın kararları ve yaptığı her şey
- *  - agac/*.txt: ekrandaki öğelerin listesi (yazı, kimlik, konum, tıklanabilir mi)
- *  - goruntu/*.jpg: önemli anlarda ekran görüntüsü (banka uygulamaları hariç)
+ *  - agac klasörü: ekrandaki öğelerin listesi (yazı, kimlik, konum, tıklanabilir mi)
+ *  - goruntu klasörü: önemli anlarda ekran görüntüsü (banka uygulamaları hariç)
  * Hiçbir şey internete gönderilmez; sadece "Kayıtları paylaş" ile dışarı çıkar.
  */
 object Recorder {
