@@ -37,9 +37,10 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit, private va
     private val view = TextView(ctx).apply {
         gravity = Gravity.CENTER
         setTextColor(Color.WHITE)
-        typeface = Typeface.DEFAULT_BOLD
-        textSize = 11f
-        text = "✦\nAsistan"
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textSize = 11.5f
+        letterSpacing = 0.04f
+        text = "Asistan"
         background = bg
         elevation = 8 * density
         setShadowLayer(3f, 0f, 1f, Color.BLACK)
@@ -106,7 +107,7 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit, private va
     /** Halka rengini değiştirir. [hint] gösterilmez (gizlilik); geriye dönük uyumluluk için duruyor. */
     @Suppress("UNUSED_PARAMETER")
     fun setMode(mode: Mode, hint: String = "") {
-        bg.setColor(Color.rgb(28, 28, 32))
+        bg.setColor(Color.rgb(16, 22, 32))
         val w = if (mode == Mode.IDLE) 2f else 5f
         bg.setStroke((w * density).toInt(), mode.color)
     }

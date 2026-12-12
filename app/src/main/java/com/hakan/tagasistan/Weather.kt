@@ -112,21 +112,22 @@ object Weather {
         return Now(temp, label, icon, r.line, r.next, nowMs)
     }
 
+    /** Etiket ve simge anahtarı (Ui.weatherKind ile çizilir). */
     fun describe(code: Int, day: Boolean): Pair<String, String> = when (code) {
-        0 -> "Açık" to (if (day) "☀" else "☾")
-        1, 2 -> "Parçalı bulutlu" to (if (day) "⛅" else "☁")
-        3 -> "Kapalı" to "☁"
-        45, 48 -> "Sisli" to "≋"
-        51, 53, 55, 56, 57 -> "Çisenti" to "☂"
-        61 -> "Hafif yağmur" to "☂"
-        63 -> "Yağmurlu" to "☂"
-        65 -> "Şiddetli yağmur" to "☔"
-        66, 67 -> "Dondurucu yağmur" to "☔"
-        71, 73, 75, 77 -> "Karlı" to "❄"
-        80 -> "Hafif sağanak" to "☂"
-        81, 82 -> "Sağanak" to "☔"
-        85, 86 -> "Kar sağanağı" to "❄"
-        95, 96, 99 -> "Gök gürültülü" to "⚡"
-        else -> "—" to "☁"
+        0 -> "Açık" to (if (day) "sun" else "moon")
+        1, 2 -> "Parçalı bulutlu" to (if (day) "partly" else "cloud")
+        3 -> "Kapalı" to "cloud"
+        45, 48 -> "Sisli" to "fog"
+        51, 53, 55, 56, 57 -> "Çisenti" to "rain"
+        61 -> "Hafif yağmur" to "rain"
+        63 -> "Yağmurlu" to "rain"
+        65 -> "Şiddetli yağmur" to "rain"
+        66, 67 -> "Dondurucu yağmur" to "rain"
+        71, 73, 75, 77 -> "Karlı" to "snow"
+        80 -> "Hafif sağanak" to "rain"
+        81, 82 -> "Sağanak" to "rain"
+        85, 86 -> "Kar sağanağı" to "snow"
+        95, 96, 99 -> "Gök gürültülü" to "storm"
+        else -> "—" to "cloud"
     }
 }

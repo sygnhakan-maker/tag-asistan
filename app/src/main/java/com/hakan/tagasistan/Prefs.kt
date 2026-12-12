@@ -85,7 +85,7 @@ class Prefs(private val context: Context) {
         return if (pkgAmortized) {
             val hrs = (pkgDoneAt - pkgStart) / 3_600_000.0
             val dur = if (hrs < 24) "${fmt1(hrs.toFloat())} saatte" else "${fmt1((hrs / 24).toFloat())} günde"
-            "$head · ✅ $dur, ${pkgKm.toInt()} km'de, $pkgJobs işte çıktı"
+            "$head · tamamlandı: $dur, ${pkgKm.toInt()} km'de, $pkgJobs işte çıktı"
         } else {
             val pct = (pkgNet / pkgAmount * 100).coerceIn(0f, 100f).toInt()
             "$head · ₺${pkgNet.toInt()} / ₺${pkgAmount.toInt()} (%$pct) · ${pkgKm.toInt()} km · $pkgJobs iş"

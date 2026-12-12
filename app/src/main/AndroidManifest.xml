@@ -26,12 +26,13 @@
 
     <application
         android:label="Asistan"
-        android:icon="@android:drawable/ic_menu_compass"
+        android:icon="@drawable/ic_launcher"
         android:theme="@android:style/Theme.Material.Light.DarkActionBar"
         android:allowBackup="false">
 
         <activity
             android:name=".MainActivity"
+            android:theme="@android:style/Theme.Material.NoActionBar"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

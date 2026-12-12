@@ -89,6 +89,9 @@ class MartiAccessibilityService : AccessibilityService() {
     private var codeWanted = false
     private var statusNote = ""
     private var pickedUpAt = 0L
+    private var codeAttempt = 0
+    private var lastRouteLeg: Tracker.Phase? = null
+    private var lastRouteAt = 0L
     private var lastDismissAt = 0L
 
     // --- Meşgul / Müsait ve fotoğraf istekleri
@@ -313,7 +316,13 @@ class MartiAccessibilityService : AccessibilityService() {
         if (watched) Recorder.log(this, "BİLDİRİM $pkg", "başlık=$title | metin=$text | uzun=$big | alt=$sub")
         if (Recorder.isBank(pkg)) {
             val raw = listOf(title, text, big, sub).filter { it.isNotBlank() }.distinct().joinToString(" · ")
-            Expenses.fromBankNotification(this, pkg, raw)?.let { speaker?.say(it) }
+            Expenses.fromBankNotification(this, pkg, raw)?.let { msg ->
+                if (msg.contains("geldi")) {
+                    // Para geldi: önce yazar kasa sesi, ardından tutar
+                    Sounds.cashRegister(this)
+                    h.postDelayed({ speaker?.say(msg) }, 1400)
+                } else speaker?.say(msg)
+            }
             scheduleCover()
             return
         }
@@ -740,6 +749,7 @@ class MartiAccessibilityService : AccessibilityService() {
         pickupChecked = false; pickupTrusted = true
         statusNote = ""
         Nav.reset()
+        lastRouteLeg = null; lastRouteAt = 0L
         cancelAccept()
         h.removeCallbacks(idleReset)
         bubble?.setMode(Bubble.Mode.BUSY)
@@ -924,7 +934,7 @@ class MartiAccessibilityService : AccessibilityService() {
             readyMs = 30_000)
         if (prefs.autoRoute) {
             steps += Step("Yol tarifi (alış)",
-                act = { routeTo(Tracker.Phase.PICKUP) },
+                act = { routeTo(Tracker.Phase.PICKUP, auto = true) },
                 done = { Nav.freshEta(navStartedAt + 2500) != null },
                 doneMs = 14_000, tries = 1, optional = true)
             steps += Step("Süreyi söyle", act = {
@@ -948,7 +958,7 @@ class MartiAccessibilityService : AccessibilityService() {
         runner.start(Flow(FLOW_DROP, 3, listOf(
             Step("Varış paneli", ready = { val t = mt(); MartiScreen.isTripSheet(t) && MartiScreen.hasFinishButton(t) },
                 act = { readLegs(mt()) }, readyMs = 10_000, optional = true),
-            Step("Yol tarifi (varış)", act = { routeTo(Tracker.Phase.DROPOFF) },
+            Step("Yol tarifi (varış)", act = { routeTo(Tracker.Phase.DROPOFF, auto = true) },
                 done = { Nav.freshEta(navStartedAt + 2500) != null }, doneMs = 14_000, tries = 1, optional = true),
             Step("Söyle", act = {
                 val eta = Nav.freshEta(navStartedAt + 2500) ?: legMin
@@ -961,13 +971,34 @@ class MartiAccessibilityService : AccessibilityService() {
      * Haritalar'da o bacağa navigasyon. Martı'nın bağlantısı daha önce yakalandıysa (TAG Asistan varsayılan)
      * Martı'nın Yol Tarifi'ne basılır; bağlantı gelmezse ya da düğme yoksa adres/konumla doğrudan açılır.
      */
-    private fun routeTo(leg: Tracker.Phase) {
+    private fun routeTo(requested: Tracker.Phase, auto: Boolean = false) {
         val now = System.currentTimeMillis()
+        // Martı ekranı ne diyorsa o: panelde Bitir varsa yolcu araçtadır → varış rotası
+        val t0 = mt()
+        val sheetSaysDrop = MartiScreen.isTripSheet(t0) && MartiScreen.hasFinishButton(t0)
+        val leg = when {
+            sheetSaysDrop || phase == Tracker.Phase.DROPOFF -> Tracker.Phase.DROPOFF
+            else -> requested
+        }
+        if (leg != requested) Recorder.log(this, "HARITA", "Martı varış aşamasında, alış rotası yerine varış rotası açılıyor")
+        // Aynı rota kısa süre içinde ikinci kez açılmasın (otomatikte 30 sn, elle 5 sn)
+        if (leg == lastRouteLeg && now - lastRouteAt < (if (auto) 30_000L else 5_000L)) {
+            Recorder.log(this, "HARITA", "Rota az önce açıldı, tekrar açılmadı")
+            return
+        }
+        lastRouteLeg = leg
+        lastRouteAt = now
         navStartedAt = now
         mapsStartUntil = now + 20_000
         val target = if (leg == Tracker.Phase.DROPOFF) Nav.drop else Nav.pickup
         val addr = if (leg == Tracker.Phase.DROPOFF) Nav.dropAddr else Nav.pickupAddr
         if (target?.source == "martı") {
+            Nav.startNavigation(this, target, addr); return
+        }
+        // Martı'nın bağlantısı bize hiç gelmiyorsa (TAG Asistan varsayılan değil) ve konum hazırsa
+        // Martı'nın düğmesine basıp Haritalar'ı iki kez açmak yerine doğrudan navigasyonu başlat
+        if (!prefs.linkSeen && target != null) {
+            Recorder.log(this, "HARITA", "Navigasyon doğrudan açılıyor (${if (leg == Tracker.Phase.DROPOFF) "varış" else "alış"})")
             Nav.startNavigation(this, target, addr); return
         }
         val root = martiRoot()
@@ -976,8 +1007,8 @@ class MartiAccessibilityService : AccessibilityService() {
             Nav.expectLinkUntil = now + 3500
             Recorder.log(this, "ASISTAN", "Yol Tarifi'ne basıldı")
             h.postDelayed({
+                if (lastRouteAt != now) return@postDelayed   // bu arada başka rota açıldı
                 if (Nav.lastLinkAt < now) {
-                    // Bağlantı bize gelmedi: Haritalar eski rotayı gösteriyor olabilir, yenisini biz açalım
                     Recorder.log(this, "HARITA", "Martı bağlantısı gelmedi, navigasyon adresle başlatılıyor")
                     val t2 = if (leg == Tracker.Phase.DROPOFF) Nav.drop else Nav.pickup
                     Nav.startNavigation(this, t2, addr)
@@ -1043,6 +1074,18 @@ class MartiAccessibilityService : AccessibilityService() {
             if (!(auto && prefs.callOnArrive)) speaker?.say("Adresteyim gönderildi.")
         })
         if (auto && prefs.callOnArrive) steps += callSteps("adresteyim")
+        // Martı'nın kod ekranını arkada aç (perde üstte kalır), sonra perdede kod kartını aç
+        steps += Step("Kod ekranı (Martı)",
+            ready = { val t = mt(); MartiScreen.isCodeScreen(t) || MartiScreen.hasCodeButton(t) },
+            act = {
+                val r = martiRoot()
+                if (r != null && !MartiScreen.isCodeScreen(textsOf(r))) {
+                    ourClickAt = System.currentTimeMillis()
+                    clickByText(r, "Kodu Gir", exact = true)
+                }
+            },
+            done = { MartiScreen.isCodeScreen(mt()) },
+            readyMs = 6000, doneMs = 3000, tries = 2, optional = true)
         steps += Step("Kodu iste", act = { askCode() })
         runner.start(Flow(FLOW_ARRIVE, 3, steps, onFail = { s ->
             arriveStarted = false
@@ -1052,40 +1095,44 @@ class MartiAccessibilityService : AccessibilityService() {
         }), force = !auto)
     }
 
-    /** Kod kartını açar ve sesle kod ister. */
+    /** Perdede kod kartını açar (sessiz). Perde gizliyse geri getirir. */
     private fun askCode() {
         if (phase != Tracker.Phase.PICKUP) return
         codeWanted = true
+        peekUntil = 0L
+        coverSuppressUntil = 0L
+        martiNeedsUser = false
         sayStatus("")
+        if (!martiTop() && !inCall()) bringMarti()
         refreshCover()
+        h.postDelayed({ refreshCover() }, 700)
+        Recorder.log(this, "KOD", if (cover?.codeOpen == true) "Kod kartı açıldı" else "Kod kartı istendi (perde gelince açılacak)")
         listenForCode()
     }
 
+    /** Sesle kod: sesli uyarı yapmadan dinler (ayar açıksa). */
     private fun listenForCode() {
-        val v = voice ?: return
-        if (!prefs.voiceCode || !v.available()) {
-            cover?.setCodeStatus("Kodu yaz")
-            speaker?.say("Kodu yaz.")
+        val v = voice
+        if (v == null || !prefs.voiceCode || !v.available()) {
+            cover?.setCodeStatus("Yolcunun kodunu girin")
             return
         }
-        cover?.setCodeStatus("Kodu söyle ya da yaz")
-        speaker?.say("Kodu söyle.") {
-            if (!codeWanted) return@say
-            v.listen({ code ->
-                cover?.showCode(code)
-                speaker?.say("Kod ${code.toCharArray().joinToString(" ")}. Deniyorum.")
-                submitCode(code)
-            }, {
-                cover?.setCodeStatus("Anlayamadım, tuşla gir ya da tekrar söyle")
-            })
-        }
+        cover?.setCodeStatus("Kodu girin ya da söyleyin")
+        v.listen({ code ->
+            if (!codeWanted) return@listen
+            cover?.showCode(code)
+            submitCode(code)
+        }, {
+            cover?.setCodeStatus("Anlaşılmadı, tuşlarla girin")
+        })
     }
 
     /** Perdeden ya da sesle gelen kod. */
     private fun submitCode(code: String) {
         if (code.length != 4) return
         voice?.cancel()
-        cover?.setCodeStatus("Deneniyor…")
+        cover?.setCodeStatus("Martı'ya giriliyor…")
+        codeAttempt = 0
         Recorder.log(this, "KOD", "Kod deneniyor")
         val steps = sheetSteps() + listOf(
             Step("Adresteyim (gerekirse)",
@@ -1100,9 +1147,12 @@ class MartiAccessibilityService : AccessibilityService() {
                     if (r != null && !MartiScreen.isCodeScreen(textsOf(r))) clickByText(r, "Kodu Gir", exact = true)
                 },
                 done = { MartiScreen.isCodeScreen(mt()) }, doneMs = 3000, tries = 2),
+            // 1. deneme: kutuya dokun + rakam rakam, 2.: panodan yapıştır, 3.: yine rakam rakam
             Step("Kodu yaz",
-                act = { writeCode(code) },
-                done = { startButton()?.isEnabled == true }, doneMs = 3000, tries = 2),
+                ready = { MartiScreen.isCodeScreen(mt()) },
+                act = { writeCode(code, codeAttempt++) },
+                done = { startButton()?.isEnabled == true },
+                readyMs = 4000, doneMs = 3500, tries = 3),
             Step("Yolculuğu Başlat",
                 act = { startButton()?.let { clickNode(it) } },
                 done = { val t = mt(); !MartiScreen.isCodeScreen(t) || MartiScreen.isWrongCode(t) },
@@ -1110,9 +1160,10 @@ class MartiAccessibilityService : AccessibilityService() {
             Step("Sonuç", act = {
                 val t = mt()
                 if (MartiScreen.isCodeScreen(t)) {
-                    Recorder.log(this, "KOD", "Martı kodu kabul etmedi")
-                    speaker?.say("Kod yanlış. Tekrar söyle.")
+                    Recorder.log(this, "KOD", if (MartiScreen.isWrongCode(t)) "Martı kodu kabul etmedi (yanlış kod)" else "Yolculuğu Başlat sonuç vermedi")
+                    speaker?.say("Kod kabul edilmedi.")
                     cover?.showCode("")
+                    cover?.setCodeStatus("Kod kabul edilmedi, tekrar girin")
                     h.postDelayed({ listenForCode() }, 1500)
                 } else {
                     Recorder.log(this, "KOD", "Kod kabul edildi, yolculuk başladı")
@@ -1122,25 +1173,72 @@ class MartiAccessibilityService : AccessibilityService() {
             }),
         )
         runner.start(Flow(FLOW_CODE, 4, steps, onFail = { s ->
-            Recorder.log(this, "KOD", "Kod girilemedi: $s")
-            speaker?.say("Kodu giremedim. Martı'yı gösteriyorum, kendin gir.")
-            cover?.setCodeStatus("Giremedim: $s")
+            Recorder.log(this, "KOD", "Kod girilemedi: $s · kutudaki: '${codeBoxText() ?: "-"}'")
+            copyToClipboard(code)
+            speaker?.say("Kodu yazamadım. Martı'yı açıyorum.")
+            cover?.setCodeStatus("Girilemedi · kod panoda: $code")
+            codeWanted = false
+            cover?.closeCode()
             peek()
         }), force = true)
     }
 
-    /** Kodu sadece "Yolculuk Doğrulaması" ekranındaki kutuya yazar (sohbet kutusuna asla). */
-    private fun writeCode(code: String) {
-        val r = martiRoot() ?: return
-        if (!MartiScreen.isCodeScreen(textsOf(r))) return
-        val edit = findNodeBy(r) { it.isEditable } ?: return
+    private fun codeBox(): AccessibilityNodeInfo? {
+        val r = martiRoot() ?: return null
+        if (!MartiScreen.isCodeScreen(textsOf(r))) return null
+        return findNodeBy(r) { it.isEditable }
+    }
+
+    private fun codeBoxText(): String? = codeBox()?.text?.toString()
+
+    private fun setBoxText(text: String): Boolean {
+        val e = codeBox() ?: return false
         val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, code)
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
         ourClickAt = System.currentTimeMillis()
+        return e.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    private fun copyToClipboard(text: String) {
+        try {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("kod", text))
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Kodu sadece "Yolculuk Doğrulaması" ekranındaki kutuya yazar (sohbet kutusuna asla).
+     * Martı'nın kutusu tek seferde verilen metni almıyor: önce kutuya dokunulur (klavye/odak),
+     * sonra rakamlar tek tek eklenir. İkinci denemede panodan yapıştırılır.
+     */
+    private fun writeCode(code: String, attempt: Int) {
+        val edit = codeBox() ?: return
+        ourClickAt = System.currentTimeMillis()
+        edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        val ok = edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        Recorder.log(this, "KOD", "Kod kutusuna yazıldı: ${if (ok) "tamam" else "olmadı"}")
+        if (attempt % 2 == 1) {
+            copyToClipboard(code)
+            h.postDelayed({
+                setBoxText("")
+                ourClickAt = System.currentTimeMillis()
+                val ok = codeBox()?.performAction(AccessibilityNodeInfo.ACTION_PASTE) == true
+                Recorder.log(this, "KOD", "Panodan yapıştırıldı: ${if (ok) "tamam" else "olmadı"}")
+            }, 350)
+            return
+        }
+        Recorder.log(this, "KOD", "Kod rakam rakam yazılıyor (deneme ${attempt + 1})")
+        h.postDelayed({ setBoxText("") }, 300)
+        code.indices.forEach { i ->
+            h.postDelayed({
+                if (!setBoxText(code.substring(0, i + 1))) Recorder.log(this, "KOD", "${i + 1}. rakam yazılamadı")
+                if (i == code.length - 1) {
+                    h.postDelayed({
+                        Recorder.log(this, "KOD", "Kutuda: '${codeBoxText() ?: "-"}' · Başlat ${if (startButton()?.isEnabled == true) "aktif" else "pasif"}")
+                    }, 400)
+                }
+            }, 550L + i * 260L)
+        }
     }
 
     private fun startButton(): AccessibilityNodeInfo? {
@@ -1214,8 +1312,8 @@ class MartiAccessibilityService : AccessibilityService() {
             Step("Hazırlan",
                 act = {
                     cover?.openSelfie("Selfie", "Telefona bak, yüzün ortada olsun", listOf(
-                        Cover.Btn("Şimdi çek", "", Cover.GREEN) { selfieShootReady = true },
-                        Cover.Btn("Kendim çekerim", "", Cover.GRAY) { selfieGiveUp("sen istedin") },
+                        Cover.Btn("Şimdi çek", null, Cover.GREEN) { selfieShootReady = true },
+                        Cover.Btn("Kendim çekerim", null, Cover.GRAY) { selfieGiveUp("sen istedin") },
                     ))
                     refreshCover()
                     h.postDelayed({
@@ -1552,7 +1650,7 @@ class MartiAccessibilityService : AccessibilityService() {
         if (want) {
             c.show()
             if (codeWanted && phase == Tracker.Phase.PICKUP) {
-                if (!c.codeOpen) c.openCode("Kodu söyle ya da yaz") { code ->
+                if (!c.codeOpen) c.openCode(if (prefs.voiceCode) "Kodu girin ya da söyleyin" else "Yolcunun kodunu girin") { code ->
                     if (code.isEmpty()) {
                         codeWanted = false; voice?.cancel(); scheduleCover()
                     } else submitCode(code)
@@ -1605,7 +1703,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val extra = if (queuedSet) "Sıradaki: " + listOfNotNull(
             queued?.offer?.fareTl?.let { "₺${it.roundToInt()}" }, queuedAddr.ifBlank { null }
         ).joinToString(" · ") else ""
-        val mapsBtn = Cover.Btn("Harita", "⌖") { goMaps() }
+        val mapsBtn = Cover.Btn("Harita", Ico.Kind.PIN) { goMaps() }
 
         // Arama ekranı
         if (isCallScreen(top) && inCall()) {
@@ -1614,8 +1712,8 @@ class MartiAccessibilityService : AccessibilityService() {
                 big = passengerName ?: "Arama",
                 lines = listOf(if (speakerIsOn()) "Hoparlör açık" else "Hoparlör kapalı"),
                 shortcuts = listOf(
-                    Cover.Btn("Hoparlör", "🔊") { pressSpeaker() },
-                    Cover.Btn("Kapat", "✕", Cover.RED) { endCall() },
+                    Cover.Btn("Hoparlör", Ico.Kind.SPEAKER) { pressSpeaker() },
+                    Cover.Btn("Kapat", Ico.Kind.CLOSE, Cover.RED) { endCall() },
                 ),
                 today = today, extra = extra,
             )
@@ -1644,8 +1742,8 @@ class MartiAccessibilityService : AccessibilityService() {
                 ),
                 note = note,
                 cardButtons = listOf(
-                    Cover.Btn("Kabul", "", Cover.GREEN) { userAccept() },
-                    Cover.Btn("Geç", "", Cover.GRAY) { userSkip() },
+                    Cover.Btn("Kabul", Ico.Kind.CHECK, Cover.GREEN) { userAccept() },
+                    Cover.Btn("Geç", Ico.Kind.CLOSE, Cover.GRAY) { userSkip() },
                 ),
                 today = today, extra = extra,
             )
@@ -1679,9 +1777,9 @@ class MartiAccessibilityService : AccessibilityService() {
                     }
                 },
                 shortcuts = listOf(
-                    Cover.Btn("Ara", "☎") { startCallNow() },
-                    Cover.Btn("Yol tarifi", "➤") { routeTo(Tracker.Phase.PICKUP) },
-                    Cover.Btn("Kod", "#", Cover.GREEN) { onCodeButton() },
+                    Cover.Btn("Ara", Ico.Kind.PHONE) { startCallNow() },
+                    Cover.Btn("Yol tarifi", Ico.Kind.NAV) { routeTo(Tracker.Phase.PICKUP) },
+                    Cover.Btn("Kod", Ico.Kind.KEYPAD, Cover.GREEN) { onCodeButton() },
                     mapsBtn,
                 ),
                 today = today, extra = extra,
@@ -1696,9 +1794,9 @@ class MartiAccessibilityService : AccessibilityService() {
                 cardButtons = activeJobId()?.let { cashButtons(it, tripFare) } ?: emptyList(),
                 note = flowNote,
                 shortcuts = listOf(
-                    Cover.Btn("Yol tarifi", "➤") { routeTo(Tracker.Phase.DROPOFF) },
-                    Cover.Btn("Bitir", "✓", Cover.GREEN) { startFinish() },
-                    Cover.Btn("Ara", "☎") { startCallNow() },
+                    Cover.Btn("Yol tarifi", Ico.Kind.NAV) { routeTo(Tracker.Phase.DROPOFF) },
+                    Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) { startFinish() },
+                    Cover.Btn("Ara", Ico.Kind.PHONE) { startCallNow() },
                     mapsBtn,
                 ),
                 today = today, extra = extra,
@@ -1718,9 +1816,9 @@ class MartiAccessibilityService : AccessibilityService() {
                 shortcuts = listOf(
                     // Tek düğme: şu anki durumu gösterir, basınca diğerine geçer
                     when (available) {
-                        true -> Cover.Btn("Müsait", "●", Cover.GREEN) { startSetAvailable(false) }
-                        false -> Cover.Btn("Meşgul", "■", Cover.RED) { startSetAvailable(true) }
-                        null -> Cover.Btn("Müsait ol", "●") { startSetAvailable(true) }
+                        true -> Cover.Btn("Müsait", Ico.Kind.DOT, Cover.GREEN) { startSetAvailable(false) }
+                        false -> Cover.Btn("Meşgul", Ico.Kind.STOP, Cover.RED) { startSetAvailable(true) }
+                        null -> Cover.Btn("Müsait ol", Ico.Kind.DOT) { startSetAvailable(true) }
                     },
                     mapsBtn,
                 ),
@@ -1737,18 +1835,18 @@ class MartiAccessibilityService : AccessibilityService() {
         return lastEndedJob
     }
 
-    /** Ödeme satırı ve rengi: ✓ Enpara'dan geldi / ✓ Nakit alındı / Ödeme bekleniyor. */
+    /** Ödeme satırı ve rengi: Enpara'dan geldi / nakit alındı / ödeme bekleniyor. */
     private fun payLine(job: Long, fare: Double?): Pair<String, Int> = when (Payments.status(this, job)) {
-        Payments.Status.BANK -> "✓ Ödendi · Enpara'dan ₺${Payments.bankAmount(this, job)?.roundToInt() ?: "?"} geldi" to Cover.GREEN
-        Payments.Status.CASH -> "✓ Ödendi · nakit alındı" to Cover.GREEN
+        Payments.Status.BANK -> "Ödendi · Enpara'dan ₺${Payments.bankAmount(this, job)?.roundToInt() ?: "?"} geldi" to Cover.GREEN
+        Payments.Status.CASH -> "Ödendi · nakit alındı" to Cover.GREEN
         Payments.Status.NONE -> "Ödeme bekleniyor" + (fare?.let { " · ₺${it.roundToInt()}" } ?: "") to Cover.YELLOW
     }
 
-    /** Ödeme gelmediyse "Nakit ödedi", nakit işaretliyse geri almak için "Nakit ✓". Havaleyle geldiyse düğme yok. */
+    /** Ödeme gelmediyse "Nakit ödedi", nakit işaretliyse geri almak için "geri al". Havaleyle geldiyse düğme yok. */
     private fun cashButtons(job: Long, fare: Double?): List<Cover.Btn> = when (Payments.status(this, job)) {
         Payments.Status.BANK -> emptyList()
-        Payments.Status.CASH -> listOf(Cover.Btn("Nakit ✓ (geri al)", "", Cover.GRAY) { markCash(job, fare, false) })
-        Payments.Status.NONE -> listOf(Cover.Btn("💵 Nakit ödedi", "", Cover.GREEN) { markCash(job, fare, true) })
+        Payments.Status.CASH -> listOf(Cover.Btn("Nakit alındı · geri al", null, Cover.GRAY) { markCash(job, fare, false) })
+        Payments.Status.NONE -> listOf(Cover.Btn("Nakit ödendi", Ico.Kind.CASH, Cover.GREEN) { markCash(job, fare, true) })
     }
 
     private fun markCash(job: Long, fare: Double?, on: Boolean) {

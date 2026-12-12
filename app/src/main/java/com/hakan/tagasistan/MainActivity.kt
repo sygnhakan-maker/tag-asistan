@@ -40,19 +40,21 @@ class MainActivity : Activity() {
     private val tr = Locale("tr", "TR")
     private val REQ_BG = 31
 
-    // renkler
-    private val bgDark = Color.rgb(16, 16, 19)
-    private val card = Color.rgb(32, 32, 37)
-    private val fg = Color.rgb(238, 238, 240)
-    private val dim = Color.rgb(150, 150, 158)
-    private val green = Color.rgb(70, 200, 110)
-    private val red = Color.rgb(235, 85, 85)
-    private val blue = Color.rgb(70, 140, 240)
+    // renkler (kurumsal tema: Ui.kt)
+    private val bgDark = Ui.BG
+    private val card = Ui.SURFACE2
+    private val fg = Ui.FG
+    private val dim = Ui.MUTED
+    private val green = Ui.SUCCESS
+    private val red = Ui.DANGER
+    private val blue = Ui.ACCENT
 
     private lateinit var content: FrameLayout
     private lateinit var statusTv: TextView
     private lateinit var updateBtn: Button
     private val tabButtons = mutableListOf<TextView>()
+    private val tabIcons = mutableListOf<Ico>()
+    private val tabBars = mutableListOf<View>()
     private var tab = 0
     private var reportKind = 0
 
@@ -75,14 +77,33 @@ class MainActivity : Activity() {
         speaker = Speaker(this) { prefs.speechRate }
         Tracker.restore(this)
         window.statusBarColor = bgDark
-        window.navigationBarColor = card
+        window.navigationBarColor = Ui.SURFACE
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bgDark) }
         val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(6))
+            orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(18), dp(18), dp(8))
         }
-        header.addView(tv("✦ Asistan ${BuildConfigInfo.version(this)}", 22f, true))
-        statusTv = tv("", 13f); header.addView(statusTv)
+        // Marka satırı: logo + ad + sürüm
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val logo = android.widget.ImageView(this).apply {
+            background = Ui.shape(this@MainActivity, Ui.ACCENT, 10f)
+            setImageDrawable(Ico(Ico.Kind.ROUTE, Color.WHITE, 2.1f))
+            val pd = dp(8); setPadding(pd, pd, pd, pd)
+        }
+        brand.addView(logo, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) })
+        val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        names.addView(tv("TAG Asistan", 19f, true).apply { typeface = Ui.MEDIUM })
+        names.addView(tv("Sürücü asistanı · ${BuildConfigInfo.version(this)}", 12.5f, false, dim))
+        brand.addView(names, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(brand)
+        statusTv = tv("", 12.5f).apply {
+            typeface = Ui.MEDIUM
+            background = Ui.shape(this@MainActivity, Ui.SURFACE, 20f, Ui.BORDER)
+            setPadding(dp(12), dp(7), dp(14), dp(7))
+            compoundDrawablePadding = dp(8)
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(statusTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
         updateBtn = button("Güncelleme var", blue) { doUpdate() }.apply { visibility = View.GONE }
         header.addView(updateBtn)
         root.addView(header)
@@ -90,17 +111,33 @@ class MainActivity : Activity() {
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
+        root.addView(View(this).apply { setBackgroundColor(Ui.BORDER) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)))
         val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(card)
-            setPadding(0, dp(4), 0, dp(4))
+            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Ui.SURFACE)
+            setPadding(0, 0, 0, dp(6))
         }
-        listOf("🚗\nVardiya", "📊\nRaporlar", "⛽\nGiderler", "⚙\nAyarlar").forEachIndexed { i, s ->
-            val t = TextView(this).apply {
-                text = s; gravity = Gravity.CENTER; textSize = 13f; setPadding(0, dp(6), 0, dp(6))
+        listOf(
+            "Vardiya" to Ico.Kind.WHEEL, "Raporlar" to Ico.Kind.CHART,
+            "Giderler" to Ico.Kind.FUEL, "Ayarlar" to Ico.Kind.SLIDERS,
+        ).forEachIndexed { i, (name, kind) ->
+            val ico = Ui.icon(this, kind, dim, 22f)
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                background = Ui.pressable(this@MainActivity, Ui.SURFACE, 0f)
                 setOnClickListener { showTab(i) }
             }
-            tabButtons += t
-            bar.addView(t, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val ind = View(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+            cell.addView(ind, LinearLayout.LayoutParams(dp(28), dp(2)))
+            val t = TextView(this).apply {
+                text = name; gravity = Gravity.CENTER; textSize = 11.5f; typeface = Ui.MEDIUM
+                setCompoundDrawablesRelative(null, ico, null, null)
+                compoundDrawablePadding = dp(4)
+                setPadding(0, dp(8), 0, dp(2))
+            }
+            cell.addView(t)
+            tabButtons += t; tabIcons += ico; tabBars += ind
+            bar.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
         root.addView(bar)
         setContentView(root)
@@ -122,8 +159,10 @@ class MainActivity : Activity() {
     private fun showTab(i: Int) {
         tab = i
         tabButtons.forEachIndexed { j, t ->
-            t.setTextColor(if (j == i) fg else dim)
-            t.setTypeface(null, if (j == i) Typeface.BOLD else Typeface.NORMAL)
+            val on = j == i
+            t.setTextColor(if (on) fg else dim)
+            tabIcons[j].setColor(if (on) Ui.ACCENT else dim)
+            tabBars[j].setBackgroundColor(if (on) Ui.ACCENT else Color.TRANSPARENT)
         }
         shiftBtn = null; liveNet = null; liveLine = null; dayNet = null; dayLine = null; lastOfferTv = null; pkgShort = null
         val col = column()
@@ -141,37 +180,42 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------ 1) Vardiya
 
     private fun buildShiftTab(col: LinearLayout) {
-        shiftBtn = button("", green) { toggleShift() }.apply { textSize = 20f; setPadding(0, dp(18), 0, dp(18)) }
+        shiftBtn = button("", green) { toggleShift() }.apply {
+            textSize = 17f; setPadding(dp(80), dp(18), dp(80), dp(18))
+        }
         col.addView(shiftBtn)
 
         val c1 = cardBox(); col.addView(c1)
-        c1.addView(tv("BU VARDİYA", 12f, true, dim))
+        c1.addView(cap("BU VARDİYA"))
         liveNet = tv("", 38f, true); c1.addView(liveNet)
         liveLine = tv("", 14f, false, dim); c1.addView(liveLine)
 
         val c2 = cardBox(); col.addView(c2)
-        c2.addView(tv("BUGÜN", 12f, true, dim))
+        c2.addView(cap("BUGÜN"))
         dayNet = tv("", 26f, true); c2.addView(dayNet)
         dayLine = tv("", 14f, false, dim); c2.addView(dayLine)
 
         val c3 = cardBox(); col.addView(c3)
-        c3.addView(tv("SON TEKLİF", 12f, true, dim))
+        c3.addView(cap("SON TEKLİF"))
         lastOfferTv = tv("", 16f, true); c3.addView(lastOfferTv)
 
         val c4 = cardBox(); col.addView(c4)
-        c4.addView(tv("MARTI PAKETİ", 12f, true, dim))
+        c4.addView(cap("MARTI PAKETİ"))
         pkgShort = tv("", 14f); c4.addView(pkgShort)
     }
 
     private fun refreshLive() {
         val on = isServiceEnabled()
-        statusTv.text = (if (on) "● Asistan açık" else "● Asistan kapalı — Ayarlar → Kurulum") +
+        statusTv.text = (if (on) "Asistan etkin" else "Asistan kapalı · Ayarlar > Kurulum") +
             (if (KeepAwakeService.running) (if (KeepAwakeService.gpsOn) " · GPS açık" else " · GPS yok") else "")
-        statusTv.setTextColor(if (on) green else red)
+        statusTv.setTextColor(fg)
+        statusTv.setCompoundDrawablesRelative(Ui.icon(this, Ico.Kind.DOT, if (on) green else red, 12f), null, null, null)
 
         shiftBtn?.let {
             val active = KeepAwakeService.running
-            it.text = if (active) "■  VARDİYAYI BİTİR" else "▶  VARDİYAYI BAŞLAT"
+            it.text = if (active) "Vardiyayı bitir" else "Vardiyayı başlat"
+            it.setCompoundDrawablesRelative(Ui.icon(this, if (active) Ico.Kind.STOP else Ico.Kind.PLAY, Color.WHITE, 20f), null, null, null)
+            it.compoundDrawablePadding = dp(10)
             tint(it, if (active) red else green)
         }
         liveNet?.let { tvNet ->
@@ -242,11 +286,11 @@ class MainActivity : Activity() {
         })
 
         val r = cardBox(); col.addView(r)
-        r.addView(tv("ÖNERİLER", 12f, true, dim))
+        r.addView(cap("ÖNERİLER"))
         Reports.recommendations(this).forEach { r.addView(tv("• $it", 14f).apply { setPadding(0, dp(4), 0, 0) }) }
 
         val j = cardBox(); col.addView(j)
-        j.addView(tv("SON İŞLER", 12f, true, dim))
+        j.addView(cap("SON İŞLER"))
         val jobs = Store.readAll(this, Store.JOBS).takeLast(15).reversed()
         if (jobs.isEmpty()) j.addView(tv("Henüz kayıtlı iş yok", 14f, false, dim))
         val f = SimpleDateFormat("dd.MM HH:mm", tr)
@@ -279,7 +323,7 @@ class MainActivity : Activity() {
 
     private fun buildExpensesTab(col: LinearLayout) {
         val c = cardBox(); col.addView(c)
-        c.addView(tv("YAKIT", 12f, true, dim))
+        c.addView(cap("YAKIT"))
         c.addView(tv("₺${f2(prefs.fuelPrice)}/L · ${f1(prefs.consumption)} L/100 km → ₺${f2(prefs.fuelTlPerKm)}/km", 16f, true))
         c.addView(label("Tüketim (L/100 km, göstergeden)"))
         val cons = num(prefs.consumption); c.addView(cons)
@@ -287,7 +331,7 @@ class MainActivity : Activity() {
         val lit = num(null); c.addView(lit)
         c.addView(label("Yakıt alımı: ödenen TL"))
         val amt = num(null); c.addView(amt)
-        c.addView(button("⛽  Kaydet", green) {
+        c.addView(button("Yakıtı kaydet", green) {
             fun v(e: EditText) = e.text.toString().replace(',', '.').toFloatOrNull()
             v(cons)?.let { prefs.consumption = it }
             val l = v(lit); val a = v(amt)
@@ -302,7 +346,7 @@ class MainActivity : Activity() {
 
         // --- Harcamalar
         val e = cardBox(); col.addView(e)
-        e.addView(tv("HARCAMALAR (BUGÜN)", 12f, true, dim))
+        e.addView(cap("HARCAMALAR (BUGÜN)"))
         val todayExp = Expenses.list(this, Reports.dayStart())
         val others = todayExp.filter { it.optString("category") != "Yakıt" }.sumOf { it.optDouble("amount", 0.0) }
         e.addView(tv("Yakıt hariç: ${money(others)}", 18f, true))
@@ -331,7 +375,7 @@ class MainActivity : Activity() {
         }
 
         val p = cardBox(); col.addView(p)
-        p.addView(tv("MARTI PAKETİ", 12f, true, dim))
+        p.addView(cap("MARTI PAKETİ"))
         p.addView(tv(prefs.pkgSummary(), 16f, true, if (prefs.pkgAmortized) green else fg))
         if (prefs.packageTlPerKm > 0f) {
             p.addView(tv("Paket payı: ₺${f2(prefs.packageTlPerKm)}/km (haftalık ~${prefs.expectedKmPerWeek.roundToInt()} km üzerinden)", 13f, false, dim))
@@ -360,7 +404,7 @@ class MainActivity : Activity() {
             toast("Yüklü uygulamalar → TAG Asistan → Aç")
         })
         col.addView(button("2) İzinleri ver (konum, arama, mikrofon, bildirim)", card) { askPermissions() })
-        col.addView(button("Üstte göster izni" + (if (Settings.canDrawOverlays(this)) " ✓" else ""), card) {
+        col.addView(button("Üstte göster izni" + (if (Settings.canDrawOverlays(this)) " (verildi)" else ""), card) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
         col.addView(button("Pil: kısıtlamasız yap", card) {
@@ -418,7 +462,7 @@ class MainActivity : Activity() {
             col.addView(sw("Kodu sesle al (mikrofon)", prefs.voiceCode) { prefs.voiceCode = it })
             col.addView(sw("Selfie'yi perdeden çıkmadan çek (kamera penceresi + otomatik çekim)", prefs.autoSelfie) { prefs.autoSelfie = it })
             col.addView(tv(
-                if (prefs.linkSeen) "Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geliyor ✓ (kesin konum)"
+                if (prefs.linkSeen) "Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geliyor (kesin konum)"
                 else "Daha kesin konum için: Martı'da Yol Tarifi'ne bas, çıkan listede \"TAG Asistan (rota)\" ve \"Her zaman\" seç. Seçilmezse adres kullanılır.",
                 13f, false, dim))
 
@@ -438,7 +482,7 @@ class MainActivity : Activity() {
         col.addView(tv("Net = ücret/km − yakıt/km − paket/km (paket çıkana kadar)", 13f, false, dim))
         val cost = prefs.fuelTlPerKm + prefs.packageTlPerKm
         val gross = cardBox(); col.addView(gross)
-        gross.addView(tv("ŞU AN BİR TEKLİFİN OLMASI GEREKEN", 12f, true, dim))
+        gross.addView(cap("ŞU AN BİR TEKLİFİN OLMASI GEREKEN"))
         gross.addView(tv("Makul: en az ${(prefs.minNetPerKm + cost).roundToInt()} TL/km\nKârlı: en az ${(prefs.goodNetPerKm + cost).roundToInt()} TL/km", 18f, true))
         gross.addView(tv("Yakıt ₺${f2(prefs.fuelTlPerKm)}/km" +
             (if (prefs.packageTlPerKm > 0f) " + paket ₺${f2(prefs.packageTlPerKm)}/km" else "") +
@@ -482,7 +526,7 @@ class MainActivity : Activity() {
             val info = Updater.check(this)
             runOnUiThread {
                 if (info != null) {
-                    updateBtn.text = "⬇  Güncelleme var: v${info.name} — dokun"
+                    updateBtn.text = "Güncelleme var: v${info.name} · indir"
                     updateBtn.visibility = View.VISIBLE
                 } else if (loud) toast("En son sürümü kullanıyorsun")
             }
@@ -598,7 +642,7 @@ class MainActivity : Activity() {
     private fun f2(v: Float) = String.format(tr, "%.2f", v)
 
     private fun column() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(6), dp(14), dp(30))
+        orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(4), dp(16), dp(36))
     }
 
     private fun tv(s: String, size: Float, bold: Boolean = false, color: Int = fg) = TextView(this).apply {
@@ -606,25 +650,40 @@ class MainActivity : Activity() {
         if (bold) setTypeface(typeface, Typeface.BOLD)
     }
 
-    private fun section(s: String) = tv(s, 17f, true).apply { setPadding(0, dp(20), 0, dp(6)) }
-    private fun label(s: String) = tv(s, 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) }
+    private fun cap(s: String) = tv(s, 11f, true, dim).apply {
+        typeface = Ui.MEDIUM; letterSpacing = 0.12f; isAllCaps = true; setPadding(0, 0, 0, dp(6))
+    }
+
+    private fun section(s: String) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, dp(26), 0, dp(4))
+        addView(tv(s, 12f, true, Ui.ACCENT).apply { typeface = Ui.MEDIUM; letterSpacing = 0.1f; isAllCaps = true })
+        addView(View(this@MainActivity).apply { setBackgroundColor(Ui.BORDER) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply { topMargin = dp(8) })
+    }
+    private fun label(s: String) = tv(s, 13f, false, dim).apply { setPadding(0, dp(12), 0, dp(4)) }
 
     private fun cardBox() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(14), dp(16), dp(14))
-        background = GradientDrawable().apply { setColor(card); cornerRadius = dp(16).toFloat() }
+        setPadding(dp(16), dp(14), dp(16), dp(16))
+        background = Ui.shape(this@MainActivity, Ui.SURFACE, 12f, Ui.BORDER)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(12) }
     }
 
     private fun tint(b: Button, color: Int) {
-        b.background = GradientDrawable().apply { setColor(color); cornerRadius = dp(14).toFloat() }
+        b.background = if (color == card) Ui.pressable(this, Ui.SURFACE2, 10f, Ui.BORDER)
+        else Ui.pressable(this, color, 10f)
+        b.setTextColor(if (color == card) fg else Color.WHITE)
     }
 
     private fun button(s: String, color: Int, onClick: () -> Unit) = Button(this).apply {
-        text = s; isAllCaps = false; textSize = 15f; setTextColor(Color.WHITE)
-        setTypeface(typeface, Typeface.BOLD)
+        text = s; isAllCaps = false; textSize = 15f
+        typeface = Ui.MEDIUM
+        stateListAnimator = null
+        minHeight = dp(50)
+        setPadding(dp(16), dp(12), dp(16), dp(12))
         tint(this, color)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -632,15 +691,25 @@ class MainActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
+    private fun styleSwitch(sw: Switch) {
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        sw.thumbTintList = android.content.res.ColorStateList(states, intArrayOf(Color.WHITE, Ui.MUTED))
+        sw.trackTintList = android.content.res.ColorStateList(states, intArrayOf(Ui.ACCENT, Ui.BORDER))
+        sw.textSize = 14.5f; sw.setTextColor(fg)
+        sw.setPadding(0, dp(12), 0, dp(12))
+        sw.switchPadding = dp(16)
+    }
+
     private fun sw(s: String, value: Boolean, onChange: (Boolean) -> Unit) = Switch(this).apply {
-        text = s; textSize = 15f; isChecked = value; setTextColor(fg)
-        setPadding(0, dp(10), 0, dp(10))
+        text = s; isChecked = value
+        styleSwitch(this)
         setOnCheckedChangeListener { _, c -> onChange(c) }
     }
 
     private fun swConfirm(s: String, value: Boolean, warning: String, onChange: (Boolean) -> Unit): Switch {
         val sw = Switch(this).apply {
-            text = s; textSize = 15f; isChecked = value; setTextColor(fg); setPadding(0, dp(10), 0, dp(10))
+            text = s; isChecked = value
+            styleSwitch(this)
         }
         sw.setOnCheckedChangeListener { btn, c ->
             if (!c) { onChange(false); return@setOnCheckedChangeListener }
@@ -656,5 +725,8 @@ class MainActivity : Activity() {
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         if (value != null) setText(value.toString().replace('.', ','))
         setTextColor(fg); setHintTextColor(dim)
+        textSize = 15.5f
+        background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
     }
 }
