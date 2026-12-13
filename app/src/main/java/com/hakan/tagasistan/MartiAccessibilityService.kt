@@ -160,7 +160,8 @@ class MartiAccessibilityService : AccessibilityService() {
         voice = VoiceCode(this) { s -> cover?.setCodeStatus(s) }
         callGuard = CallGuard(this, prefs, { passengerPhones.toSet() },
             onAnswered = { pressSpeakerForce() },
-            onEvent = { line -> h.post { statusNote = line; scheduleCover(); h.postDelayed({ if (statusNote == line) sayStatus("") }, 20_000) } })
+            onEvent = { line -> h.post { statusNote = line; scheduleCover(); h.postDelayed({ if (statusNote == line) sayStatus("") }, 20_000) } },
+            jobActive = { Tracker.phase != Tracker.Phase.NONE })
         callGuard?.start()
         applyPrefs()
         Recorder.log(this, "ASISTAN", "Servis başladı · ${BuildConfigInfo.version(this)}")
@@ -241,7 +242,8 @@ class MartiAccessibilityService : AccessibilityService() {
         val texts = ArrayList<String>()
         collect(root, texts, 0)
         if (texts.isEmpty()) return
-        Recorder.texts(this, pkg, texts)
+        // Banka uygulamasının ekran yazıları (bakiye, IBAN...) kayda girmez.
+        if (!isBank) Recorder.texts(this, pkg, texts)
 
         when {
             isMaps -> {
@@ -262,9 +264,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 callSeenAt = now
                 if (now < dialPendingUntil) OfferParser.findDialNumber(texts)?.let { placeCall(it) }
             }
-            isBank -> {
-                if (stateChanged) Recorder.tree(this, root, pkg, "banka")
-            }
+            isBank -> { /* banka ekranı kaydedilmez; ödemeler bildirimden okunur */ }
             isMarti -> {
                 lastMartiAt = now
                 if (prefs.martiPackage != pkg) prefs.martiPackage = pkg

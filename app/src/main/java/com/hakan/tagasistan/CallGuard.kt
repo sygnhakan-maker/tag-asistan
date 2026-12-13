@@ -30,6 +30,8 @@ class CallGuard(
     private val passengerNumbers: () -> Set<String>,
     private val onAnswered: () -> Unit,
     private val onEvent: (String) -> Unit,
+    /** Şu an bir iş var mı? 0850 hattı sadece iş sırasında otomatik açılır. */
+    private val jobActive: () -> Boolean = { true },
 ) {
     enum class Kind { MARTI, PASSENGER, CONTACT, UNKNOWN }
 
@@ -37,6 +39,8 @@ class CallGuard(
     private var lastNumber = ""
     private var lastAt = 0L
     private var registered = false
+    /** Numara (son 10 hane) → son meşgul SMS'i zamanı. Aynı kişiye 10 dk'da bir, saatte en çok 6 SMS. */
+    private val smsSentAt = HashMap<String, Long>()
     /** Son reddedilen aramalar (perdede gösterilir). */
     val rejected = ArrayDeque<String>()
     /** Gelen ve asistanın cevapladığı arama sürüyor mu? */
@@ -97,12 +101,18 @@ class CallGuard(
         val masked = "*** " + number.filter { it.isDigit() }.takeLast(2)
         Recorder.log(ctx, "ARAMA", "Gelen arama: $masked · ${kind.name}")
         when (kind) {
-            Kind.MARTI, Kind.PASSENGER -> h.postDelayed({ answer(kind) }, 3000)
+            Kind.MARTI -> {
+                // 0850 ile başlayan her numara Martı değildir (banka, çağrı merkezi...).
+                // Sadece iş sürerken otomatik aç; iş yokken dokunma, telefon çalsın.
+                if (jobActive()) h.postDelayed({ answer(kind) }, 3000)
+                else remember("0850 hattı ($masked) arıyor · iş yok, sana bırakıldı")
+            }
+            Kind.PASSENGER -> h.postDelayed({ answer(kind) }, 3000)
             Kind.CONTACT -> {
                 val name = contactName(number) ?: "Rehberden biri"
                 reject()
-                sendSms(number)
-                remember("$name · reddedildi, SMS gitti")
+                val sent = sendSms(number)
+                remember(if (sent) "$name · reddedildi, SMS gitti" else "$name · reddedildi")
             }
             Kind.UNKNOWN -> {
                 reject()
@@ -142,15 +152,24 @@ class CallGuard(
         }
     }
 
-    private fun sendSms(number: String) {
-        if (!has(Manifest.permission.SEND_SMS)) { Recorder.log(ctx, "ARAMA", "SMS izni yok"); return }
-        try {
+    private fun sendSms(number: String): Boolean {
+        if (!has(Manifest.permission.SEND_SMS)) { Recorder.log(ctx, "ARAMA", "SMS izni yok"); return false }
+        val now = System.currentTimeMillis()
+        val key = Chat.last10(number)
+        smsSentAt.entries.removeAll { now - it.value > 3_600_000L }
+        if (now - (smsSentAt[key] ?: 0L) < 600_000L || smsSentAt.size >= 6) {
+            Recorder.log(ctx, "ARAMA", "Meşgul SMS'i atlandı: kısa sürede tekrar / saatlik sınır"); return false
+        }
+        return try {
             val sms: SmsManager = if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java)
             else @Suppress("DEPRECATION") SmsManager.getDefault()
             sms.sendTextMessage(number, null, prefs.busySms, null, null)
+            smsSentAt[key] = now
             Recorder.log(ctx, "ARAMA", "Meşgul SMS'i gönderildi")
+            true
         } catch (e: Exception) {
             Recorder.log(ctx, "ARAMA", "SMS gönderilemedi: ${e.message}")
+            false
         }
     }
 

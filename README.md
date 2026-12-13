@@ -21,8 +21,10 @@ Martı TAG Sürücü için kişisel yardımcı Android uygulaması.
 ## Ne yapmaz
 
 - Kişisel otomasyonlar (otomatik kabul, Adresteyim, kod, arama) ayarlardan açılır; kapalıyken hiçbir butona basmaz.
-- Okuduğu hiçbir şeyi internete göndermez. Kayıt sadece telefonda durur; sen paylaşırsan gider.
-  Tek istisna hava durumu: yaklaşık konum Open-Meteo'ya gönderilir (hesap/anahtar yok).
+- Kayıt sadece telefonda durur; sen paylaşırsan gider. Banka uygulamasının ekranı kaydedilmez.
+- İnternete gidenler (ilgili özellik açıksa): hava durumu için yaklaşık konum (Open-Meteo),
+  yapay zekâ cevabı için yolcu mesajı (Gemini), sesli kod için ses (Google ses tanıma),
+  adres çözmek için konum (Google). WhatsApp/SMS özellikleri numaranı yolcuya gösterir.
 
 ## Kurulum
 
