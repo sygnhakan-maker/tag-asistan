@@ -42,5 +42,10 @@ object Car {
         return if (carMode) true else byProvider
     }
 
+    /** Araç ekranında panel açıldı/kapandı: Android Auto oturumu varsa kesin bağlıdır. */
+    fun onSession(active: Boolean) {
+        if (active) { connected = true; checkedAt = System.currentTimeMillis() }
+    }
+
     fun label() = when (connected) { true -> "bağlı"; false -> "bağlı değil"; null -> "okunamadı" }
 }

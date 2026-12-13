@@ -470,8 +470,8 @@ class MainActivity : Activity() {
             "adresteyim varış kod sesle mikrofon selfie araç fotoğraf kamera", automation = true) {
             "Adresteyim ${onOff(prefs.autoArrive)} · sesle kod ${onOff(prefs.voiceCode)}" },
         SetPage(P.ROUTE, "Teklif ve yolculuk", "Rota ve navigasyon", Ico.Kind.NAV,
-            "rota yol tarifi harita navigasyon köprü fsm ücretli başla", automation = true) {
-            "Yol tarifi ${onOff(prefs.autoRoute)} · kendi rota planım ${onOff(prefs.ownRoute)}" },
+            "rota yol tarifi harita navigasyon başla", automation = true) {
+            "Yol tarifi ${onOff(prefs.autoRoute)} · Başla ${onOff(prefs.autoStartNav)} · Martı'nın rotası" },
 
         SetPage(P.CALLS, "Yolcu ve iletişim", "Aramalar ve mesajlar", Ico.Kind.PHONE,
             "yolcu mesaj arama çağrı gelen martı hattı 0850 sms rehber reddet whatsapp ses hoparlör bluetooth kulaklık android auto", automation = true) {
@@ -841,13 +841,13 @@ class MainActivity : Activity() {
         col.addView(section("Otomatik adımlar"))
         col.addView(sw("Kabulden sonra Yol Tarifi'ne bas", prefs.autoRoute) { prefs.autoRoute = it })
         col.addView(sw("Haritalar'da Başla'ya bas", prefs.autoStartNav) { prefs.autoStartNav = it })
-        col.addView(section("Rota tercihi"))
-        col.addView(sw("Kendi rota planım: ücretli yollardan kaçın, yaka değişirken 15 Temmuz/FSM", prefs.ownRoute) { prefs.ownRoute = it })
-        col.addView(chooser("Köprü", listOf("Kısa olanı seç", "Hep FSM", "Hep 15 Temmuz"), { prefs.bridgeChoice }) { prefs.bridgeChoice = it })
+        col.addView(section("Nasıl çalışır"))
+        col.addView(tv("Asistan kendi rota planı yapmaz: Martı'daki Yol Tarifi'ne basar, Haritalar'ın açtığı rotayı başlatır. Rotayı Haritalar seçer.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(section("Önerilen: kesin konum"))
         col.addView(tv(
-            if (prefs.linkSeen) "Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geliyor (kesin konum)"
-            else "Daha kesin konum için: Martı'da Yol Tarifi'ne bas, çıkan listede \"TAG Asistan (rota)\" ve \"Her zaman\" seç. Seçilmezse adres kullanılır.",
-            13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
+            if (prefs.linkSeen) "Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geliyor: navigasyon Martı'nın konumuna doğrudan başlar (Android Auto'da da) ve otomatik Adresteyim tam konuma göre çalışır."
+            else "Martı'da Yol Tarifi'ne bir kez kendin bas; çıkan listede \"TAG Asistan (rota)\" ve \"Her zaman\" seç. Böylece navigasyon Martı'nın kesin konumuna doğrudan başlar (Android Auto'da araç ekranında Başlat'a basmak gerekmez) ve otomatik Adresteyim tam konuma göre çalışır. Seçilmezse Martı Haritalar'ı kendisi açar, asistan Başla'ya basar.",
+            13.5f).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
     }
 
     private fun pageRecords(col: LinearLayout) {

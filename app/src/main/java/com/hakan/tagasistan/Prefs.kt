@@ -141,7 +141,12 @@ class Prefs(private val context: Context) {
     var arriveMode: Int get() = if (safeMode) 3 else sp.getInt("arriveMode", if (safeDefaults) 3 else 0); set(v) = sp.edit().putInt("arriveMode", v).apply()
     // --- Rota planı ---
     /** Kendi rota planı: ücretli yollardan kaçın, yaka değişiyorsa 15 Temmuz/FSM üzerinden iki aşamalı. */
-    var ownRoute: Boolean get() = b("ownRoute", true); set(v) = putB("ownRoute", v)
+    /**
+     * Kendi rota planı (ücretli yoldan kaçın, köprü seçimi, adrese yedek rota) v0.9.8'de kaldırıldı:
+     * Yalnız Martı'nın Yol Tarifi kullanılır. Eski kodlar bu bayrağa baktığı için hep false döner.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    var ownRoute: Boolean get() = false; set(v) {}
     /** Köprü: 0 kısa olan, 1 hep FSM, 2 hep 15 Temmuz. */
     var bridgeChoice: Int get() = sp.getInt("bridgeChoice", 0); set(v) = sp.edit().putInt("bridgeChoice", v).apply()
     // --- Yapay zekâ ---

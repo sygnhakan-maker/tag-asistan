@@ -626,6 +626,9 @@ class MartiAccessibilityService : AccessibilityService() {
         if (!auto && prefs.autoAccept) Recorder.log(this, "ASISTAN", "Otomatik kabul yapılmadı: $why")
 
         if (prefs.speakOffers) speaker?.say(v.speech(queuedNow) + if (auto) " Kabul ediyorum." else "")
+        // Araç ekranına kısa kart: zarar işler için uyarı çıkarılmaz (sessizce güncellenir)
+        CarNotify.post(this, CarNotify.ID_JOB, (if (queuedNow) "Sıradaki teklif · " else "Teklif · ") + v.summary() +
+            if (auto) " · kabul ediliyor" else "", important = v.level != Verdict.Level.BAD)
         if (auto) scheduleAccept(mode, key)
 
         // Navigasyondayken gelen sıradaki teklif: karar verilince Haritalar'a dön
@@ -922,6 +925,7 @@ class MartiAccessibilityService : AccessibilityService() {
             startJob(v, "Kabul edildi")
             Recorder.tree(this, root, pkg, "yolculuk_basladi")
             speaker?.say("İş kabul edildi.")
+            CarNotify.post(this, CarNotify.ID_JOB, "İş kabul edildi" + (v?.let { " · " + it.summary() } ?: ""), important = true)
             startAfterAccept(null)
         }
 
@@ -1091,6 +1095,8 @@ class MartiAccessibilityService : AccessibilityService() {
     // ------------------------------------------------------------------ konum: yolcuya yaklaşınca
 
     /** Vardiya hizmetinden her GPS konumunda çağrılır. */
+    private var stoppedNearAt = 0L
+
     fun onLocation(loc: Location) {
         h.post {
             checkBridgePassed(loc)
@@ -1099,7 +1105,23 @@ class MartiAccessibilityService : AccessibilityService() {
             if (pickupOverride && Nav.pickup?.source != "yolcu") return@post   // WhatsApp konumu: Haritalar'ın kalan mesafesine bakılır
             // Adres yazısından tahmin edilen nokta sokağın ortası olabilir (13.12 20:04: 410 m kala Adresteyim'e
             // basıldı). Bu durumda Haritalar'ın kalan mesafesine bakılır (checkArriveByMaps).
-            if (Nav.pickup?.source == "adres") { checkNearPassenger(loc); return@post }
+            if (Nav.pickup?.source == "adres") {
+                checkNearPassenger(loc)
+                // Android Auto'da Haritalar'ın kalan mesafesi okunamıyor (14.12 kaydı: Adresteyim hiç
+                // kendiliğinden basılmadı). Adresten bulunan nokta güvenilirse: yarıçap içinde araç
+                // 8 sn durunca basılır (sokağın ortasındaki tahmin yüzünden yolda geçerken basılmaz).
+                val d0 = Nav.metersTo(Nav.pickup, loc)
+                val stopped = loc.hasSpeed() && loc.speed < 1.5f
+                if (d0 != null && pickupTrusted && d0 <= prefs.arriveMeters && stopped) {
+                    if (stoppedNearAt == 0L) stoppedNearAt = System.currentTimeMillis()
+                    else if (System.currentTimeMillis() - stoppedNearAt >= 8000) {
+                        Recorder.log(this, "YOLCULUK", "Yolcuya ${d0.roundToInt()} m (adres) ve araç durdu, Adresteyim'e basılıyor")
+                        stoppedNearAt = 0L
+                        startArrive(auto = true)
+                    }
+                } else stoppedNearAt = 0L
+                return@post
+            }
             val d = Nav.metersTo(Nav.pickup, loc) ?: return@post
             if (!pickupChecked && Nav.pickup?.source == "adres") {
                 pickupChecked = true
@@ -1227,16 +1249,8 @@ class MartiAccessibilityService : AccessibilityService() {
                 sayStatus("Yol tarifi açılıyor")
             },
             readyMs = 30_000)
-        if (prefs.autoRoute) {
-            steps += routeSteps(dropLegHint = false)
-            steps += Step("Süreyi söyle", act = {
-                // Süre Martı'nın yazdığıdır: Haritalar'ın süresi yanlış rotada yolcuya da yanlış gidiyordu (13.12 20:23)
-                val eta = legMin ?: Nav.freshEta(navStartedAt + 2500)
-                val name = passengerName?.let { "$it, " } ?: ""
-                if (eta != null) speaker?.say("${name}yolcu $eta dakika uzakta.")
-                sayStatus(if (eta != null) "Yolcu $eta dk uzakta" else "")
-            })
-        }
+        // Mesaj rotadan önce gider: yolcu kabulden hemen sonra haber alır (14.12 kaydı: rota 30 sn sürdü,
+        // mesaj ancak ondan sonra gidiyordu, sürücü "mesaj atmıyor" sandı)
         val mode = prefs.acceptMode
         if (mode == 1 || mode == 2 || mode == 4) steps += messageSteps({ acceptMessage() }, "Yoldayım, geliyorum.")
         // Önce yaz, cevap gelmezse ara (yaklaşınca seçeneğindeki düzenin aynısı)
@@ -1247,6 +1261,16 @@ class MartiAccessibilityService : AccessibilityService() {
             h.postDelayed(acceptReplyCheck, replyWaitMs())
             Recorder.log(this, "YOLCULUK", "Kabul mesajına ${replyWaitMs() / 1000} sn cevap beklenecek, gelmezse aranacak")
         })
+        if (prefs.autoRoute) {
+            steps += routeSteps(dropLegHint = false)
+            steps += Step("Süreyi söyle", act = {
+                // Süre Martı'nın yazdığıdır: Haritalar'ın süresi yanlış rotada yolcuya da yanlış gidiyordu (13.12 20:23)
+                val eta = legMin ?: Nav.freshEta(navStartedAt + 2500)
+                val name = passengerName?.let { "$it, " } ?: ""
+                if (eta != null) speaker?.say("${name}yolcu $eta dakika uzakta.")
+                sayStatus(if (eta != null) "Yolcu $eta dk uzakta" else "")
+            })
+        }
         if (mode == 0 || mode == 1) {
             // Önceki iş az önce bittiyse yolcu hâlâ araçta olabilir: yeni yolcu, araç hareket edene kadar
             // (en geç bitişten 90 sn sonra) aranmaz.
@@ -1420,8 +1444,7 @@ class MartiAccessibilityService : AccessibilityService() {
             when (rr.plan) { PLAN_BRIDGE -> "önce köprü"; PLAN_AVOID -> "ücretsiz rotaya çevrilecek"; else -> "olduğu gibi başlat" })
         val mk = rr.martiKm
         if (rr.plan != PLAN_BRIDGE && mk != null && km != null && km > mk * 1.6 + 3.0) {
-            routeLog("Haritalar ${fmtKm(km)} km gösteriyor, Martı ${fmtKm(mk)} km: rota şüpheli (uyarı verildi)")
-            speaker?.say("Dikkat, rota Martı'nın mesafesiyle uyuşmuyor. Adresi kontrol et.")
+            routeLog("Haritalar ${fmtKm(km)} km gösteriyor, Martı ${fmtKm(mk)} km (yalnız kayıt)")
         }
     }
 
@@ -1638,13 +1661,8 @@ class MartiAccessibilityService : AccessibilityService() {
             st("Haritalar rotayı açsın",
                 ready = {
                     if (!rr.fallback && !rr.aborted && statusNote != "Haritalar rotayı hazırlıyor") sayStatus("Haritalar rotayı hazırlıyor")
-                    // Android Auto bağlıyken önizleme araç ekranında açılır, telefonda görünmez ve oradaki
-                    // Başlat'a basılamaz: beklemeden navigasyon doğrudan başlatılır (sürücü Başlat'a basmak zorunda kalmaz)
-                    if (!rr.fallback && !rr.aborted && Car.connected == true && rr.pressedAt > 0 &&
-                        System.currentTimeMillis() - rr.pressedAt > CAR_WAIT_MS && !routeShown()) {
-                        rr.fallback = true; rr.car = true
-                        routeLog("Android Auto bağlı, telefonda önizleme yok: navigasyon doğrudan başlatılacak")
-                    }
+                    // v0.9.8: adrese göre yedek rota yok (14.12 kaydı: "Yol tarifi" yazısı adres sanıldı,
+                    // karşı yakaya rota açıldı). Yalnız Martı'nın açtığı rota kullanılır.
                     rr.fallback || routeShown()
                 },
                 act = {
@@ -1659,11 +1677,17 @@ class MartiAccessibilityService : AccessibilityService() {
                 act = { if (rr.fallback && rr.pressedAt > 0 && topPackage() != MAPS) launch(MAPS, "Haritalar") },
                 done = { !rr.fallback || rr.pressedAt == 0L || held("r.look", topPackage() == MAPS && mapsTexts().isNotEmpty(), 1200) },
                 doneMs = 5000, tries = 1, fatal = false),
-            st("Adrese doğrudan rota", act = {
+            st("Rota açıldı mı", act = {
                 if (rr.fallback && routeShown()) {
                     rr.fallback = false
-                    routeLog("Rota bu arada Haritalar'da açılmış, yedeğe gerek kalmadı")
-                } else if (rr.fallback) directFallback(rr)
+                    routeLog("Rota bu arada Haritalar'da açılmış")
+                } else if (rr.fallback) {
+                    rr.aborted = true
+                    val car = Car.connected == true
+                    routeLog("Martı'nın yol tarifi Haritalar'da görünmedi" + if (car) " (Android Auto: önizleme araç ekranında olabilir)" else "")
+                    speaker?.say(if (car) "Araç ekranında Başlat'a bas." else "Yol tarifi açılmadı. Martı'dan sen aç.")
+                    sayStatus(if (car) "Araç ekranında Başlat'a bas" else "Yol tarifi alınamadı: Martı'dan sen aç")
+                }
             }),
             st("Rota önizlemesi",
                 ready = {
@@ -1673,14 +1697,6 @@ class MartiAccessibilityService : AccessibilityService() {
                 },
                 act = { if (!rr.direct) decideRoute(rr) }, readyMs = 20_000,
                 onMiss = { speaker?.say("Haritalar rotayı göstermedi. Kontrol et.") }),
-            st("Ücretsiz rota",
-                act = { if (rr.plan == PLAN_AVOID) pressAvoidTolls() },
-                done = {
-                    val t = mapsTexts()
-                    rr.plan != PLAN_AVOID || held("r.free", topPackage() == MAPS && mapsPreviewReady(t) && !mapsToll(t), 1200)
-                },
-                doneMs = 7000, tries = 2, fatal = false, onMiss = { avoidFallback(rr) }),
-            st("Önce köprü", act = { if (rr.plan == PLAN_BRIDGE) startBridgeLeg(rr) }),
             st("Başla",
                 ready = {
                     rr.direct || rr.leaveToDriver || !prefs.autoStartNav ||
@@ -1781,12 +1797,10 @@ class MartiAccessibilityService : AccessibilityService() {
             if (mk > c.km * 1.6 + 3.0) {
                 // Rota yeniden AÇILMAZ: adres yazısıyla arama başka bir yere götürebiliyor
                 // (13.12 16:57: "Sahrayı Cedit, İnönü Cd. 12B" yerine Ataşehir Yeni Sahra'daki İnönü Cd. 12B açıldı).
-                Recorder.log(this, "HARITA", "Haritalar ${fmtKm(mk)} km gösteriyor, Martı ${fmtKm(c.km)} km: rota şüpheli (uyarı verildi)")
-                speaker?.say("Dikkat, rota Martı'nın mesafesiyle uyuşmuyor. Adresi kontrol et.")
-                sayStatus("Rota şüpheli: Haritalar ${fmtKm(mk)} km, Martı ${fmtKm(c.km)} km")
+                Recorder.log(this, "HARITA", "Haritalar ${fmtKm(mk)} km gösteriyor, Martı ${fmtKm(c.km)} km (yalnız kayıt)")
             }
         }
-        if (now < tollWatchUntil && texts.any {
+        if (prefs.ownRoute && now < tollWatchUntil && texts.any {
                 it.contains("Kalan ücretli geçiş", true) || (it.startsWith("Seçili rota", true) && it.contains("ücretli geçiş var", true))
             }) {
             tollWatchUntil = 0L
@@ -1838,7 +1852,12 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Yolcuyu arama adımları: ana panel → sohbet → Yolcuyu ara → hoparlör → arama bitince Martı. */
     private fun callSteps(why: String): List<Step> {
         var pressedAt = 0L
-        return sheetSteps(chatOk = true) + listOf(
+        // Adresteyim'den sonra Martı'nın kod ekranı arkada açık kalıyor; orada "Yolcuyu ara" yok
+        // (14.12 00:11 ve 00:30 kayıtları: arama hiç yapılamadı). Önce kod ekranı kapatılır.
+        val leaveCode = Step("Kod ekranını kapat",
+            act = { if (martiTop() && MartiScreen.isCodeScreen(mt())) performGlobalAction(GLOBAL_ACTION_BACK) },
+            done = { !MartiScreen.isCodeScreen(mt()) }, doneMs = 2500, tries = 3, optional = true)
+        return sheetSteps(chatOk = true) + leaveCode + sheetSteps(chatOk = true) + listOf(
             Step("Yolcuyu ara",
                 act = {
                     pressedAt = System.currentTimeMillis()
@@ -2279,6 +2298,7 @@ class MartiAccessibilityService : AccessibilityService() {
             onPassengerPhone(phone); return
         }
         if (prefs.speakChat) speaker?.say("Yolcu yazdı: $text")
+        CarNotify.post(this, CarNotify.ID_CHAT, "Yolcu: $text", important = true)
         if (!prefs.aiReplies) return
         if (phase == Tracker.Phase.PICKUP && Chat.asksWhere(text)) { replyWhere(); return }
         if (Chat.isAck(text)) return
@@ -2346,6 +2366,8 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Yolcunun yazdığı yer adını alış noktası çevresinde bulup rotayı oraya çevirir. */
     private fun routeToPassengerPlace(place: String) {
+        // v0.9.8: kendi rota planı kapatıldı; yolcunun tarif ettiği yere asistan rota açmaz, yalnız kayda yazar
+        if (!prefs.ownRoute) { Recorder.log(this, "HARITA", "Yolcu bir yer tarif etti (rota açılmadı): $place"); return }
         Nav.findNear(this, place, Nav.pickup) { p ->
             h.post {
                 if (p == null || phase != Tracker.Phase.PICKUP) {

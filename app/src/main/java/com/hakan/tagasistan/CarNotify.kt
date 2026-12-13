@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.car.app.notification.CarAppExtender
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -80,6 +81,14 @@ object CarNotify {
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(!important)
                 .setPriority(if (important) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
+                // Android Auto, araç uygulamalarının bildirimlerini yalnız CarAppExtender ile uzatılmışsa araç ekranına koyar.
+                .extend(CarAppExtender.Builder()
+                    .setImportance(if (important) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_LOW)
+                    .setContentTitle("TAG Asistan")
+                    .setContentText(text)
+                    .setSmallIcon(android.R.drawable.ic_menu_compass)
+                    .setContentIntent(open)
+                    .build())
                 .build()
             NotificationManagerCompat.from(app).notify(id, n)
         } catch (e: SecurityException) {
