@@ -2222,8 +2222,7 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun bringMarti() {
-        val p = prefs.martiPackage.ifBlank { return }
-        launch(p, "Martı")
+        launch(prefs.martiPackage, "Martı")
     }
 
     /** Navigasyon sürerken gelen teklif bitince Haritalar'a geri döner. */
@@ -2238,7 +2237,10 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun launch(p: String, name: String) {
-        val i = packageManager.getLaunchIntentForPackage(p) ?: return
+        val i = packageManager.getLaunchIntentForPackage(p) ?: run {
+            Recorder.log(this, "ASISTAN", "$name açılamadı: $p yüklü değil ya da bulunamadı")
+            return
+        }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         try {
             startActivity(i)

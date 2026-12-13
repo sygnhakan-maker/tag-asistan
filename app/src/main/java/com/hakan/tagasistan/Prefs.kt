@@ -6,6 +6,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Martı TAG Sürücü uygulamasının bilinen paket adı (manifestteki <queries> ile aynı). */
+const val MARTI_DEFAULT_PACKAGE = "com.martitech.driverapp"
+
 /** Uygulama ayarları ve günlük sayaç. Hepsi telefonda saklanır. */
 class Prefs(private val context: Context) {
     private val sp: SharedPreferences =
@@ -218,8 +221,12 @@ class Prefs(private val context: Context) {
         get() = sp.getString("lastOffer", "") ?: ""
         set(v) = sp.edit().putString("lastOffer", v).apply()
 
+    /**
+     * Martı'nın paket adı. Martı ekranı ilk görüldüğünde kaydedilir; yeni kurulumda henüz
+     * görülmemişken de Martı açılabilsin diye bilinen ad varsayılır.
+     */
     var martiPackage: String
-        get() = sp.getString("martiPackage", "") ?: ""
+        get() = sp.getString("martiPackage", "").orEmpty().ifBlank { MARTI_DEFAULT_PACKAGE }
         set(v) = sp.edit().putString("martiPackage", v).apply()
 
     fun matchesPackage(pkg: String?): Boolean {
