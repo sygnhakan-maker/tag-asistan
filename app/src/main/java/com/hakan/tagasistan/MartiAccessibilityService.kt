@@ -154,6 +154,13 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Navigasyon doğrudan başlatıldı (google.navigation): Haritalar'da kalan eski rotanın Başla'sına basılmaz. */
     private var mapsStartDirect = false
     private var staleStartLogged = false
+    /** Eski rota kapatılınca başlatılacak navigasyon. */
+    private class PendingNav(val target: Nav.Point?, val addr: String, val avoidTolls: Boolean) {
+        var lastClickAt = 0L; var navTries = 0; var previewTries = 0
+    }
+    private var pendingNav: PendingNav? = null
+    /** Haritalar son görüldüğünde navigasyon ya da rota önizlemesi açıktı (bilinmiyorsa açık sayılır). */
+    private var mapsNavOpen = true
     private var lastMapsNavAt = 0L
     private var navStartedAt = 0L
     private var backToMapsPending = false
@@ -266,13 +273,20 @@ class MartiAccessibilityService : AccessibilityService() {
                     lastMapsNavAt = now
                     Nav.readMaps(texts)
                 }
-                checkRouteSanity(texts, now)
-                if (now < mapsDirectionsUntil && topPackage() == MAPS && clickByText(root, "Yol tarifi", exact = true)) {
-                    mapsDirectionsUntil = 0L
-                    Recorder.log(this, "HARITA", "Yolcunun konumu için Yol tarifi'ne basıldı")
+                val navOn = texts.any { it.equals("Navigasyonu kapat", true) }
+                val previewOn = texts.any { it.equals("Başla", true) } && texts.any { it.equals("Kapat", true) }
+                if (navOn || previewOn) mapsNavOpen = true
+                else if (texts.any { it.equals("Yol tarifi", true) || it.equals("Keşfet", true) }) mapsNavOpen = false
+                if (pendingNav != null) cleanMaps(root, texts)   // eski rota kapatılırken başka hiçbir şeye basılmaz
+                else {
+                    checkRouteSanity(texts, now)
+                    if (now < mapsDirectionsUntil && topPackage() == MAPS && clickByText(root, "Yol tarifi", exact = true)) {
+                        mapsDirectionsUntil = 0L
+                        Recorder.log(this, "HARITA", "Yolcunun konumu için Yol tarifi'ne basıldı")
+                    }
+                    if (now < mapsStartUntil && topPackage() == MAPS) tryStartNav(root)
+                    checkArriveByMaps()
                 }
-                if (now < mapsStartUntil && topPackage() == MAPS) tryStartNav(root)
-                checkArriveByMaps()
             }
             isDialer -> {
                 if (stateChanged) { shot(pkg, "arama"); Recorder.tree(this, root, pkg, "arama") }
@@ -1124,13 +1138,13 @@ class MartiAccessibilityService : AccessibilityService() {
             navigate(target, addr); return
         }
         if (target?.source == "martı") {
-            Nav.startNavigation(this, target, addr); return
+            startNav(target, addr); return
         }
         // Martı'nın bağlantısı bize hiç gelmiyorsa (TAG Asistan varsayılan değil) ve konum hazırsa
         // Martı'nın düğmesine basıp Haritalar'ı iki kez açmak yerine doğrudan navigasyonu başlat
         if (!prefs.linkSeen && target != null) {
             Recorder.log(this, "HARITA", "Navigasyon doğrudan açılıyor (${if (leg == Tracker.Phase.DROPOFF) "varış" else "alış"})")
-            Nav.startNavigation(this, target, addr); return
+            startNav(target, addr); return
         }
         val root = martiRoot()
         val btn = root?.let { findNode(it, "Yol Tarifi", exact = true) }
@@ -1144,12 +1158,12 @@ class MartiAccessibilityService : AccessibilityService() {
                     Recorder.log(this, "HARITA", "Martı bağlantısı gelmedi, navigasyon adresle başlatılıyor")
                     val t2 = if (leg == Tracker.Phase.DROPOFF) Nav.drop else Nav.pickup
                     mapsStartDirect = true
-                    Nav.startNavigation(this, t2, addr)
+                    startNav(t2, addr)
                 }
             }, 3500)
         } else {
             Recorder.log(this, "ASISTAN", "Yol Tarifi butonu yok, navigasyon doğrudan açılıyor")
-            Nav.startNavigation(this, target, addr)
+            startNav(target, addr)
         }
     }
 
@@ -1158,14 +1172,14 @@ class MartiAccessibilityService : AccessibilityService() {
      * karşı çıkışına git; köprü geçilince [onLocation] varışa ikinci navigasyonu açar.
      */
     private fun navigate(target: Nav.Point?, addr: String): Boolean {
-        if (!prefs.ownRoute) return Nav.startNavigation(this, target, addr)
+        if (!prefs.ownRoute) return startNav(target, addr)
         bridgeLeg = null
         val cur = Tracker.lastLocation
         val destAsia = target?.let { RoutePlan.isAsia(it.lat, it.lng) } ?: RoutePlan.isAsiaByAddress(addr)
         tollWatchUntil = System.currentTimeMillis() + 90_000
-        if (cur == null || destAsia == null) return Nav.startNavigation(this, target, addr, avoidTolls = true)
+        if (cur == null || destAsia == null) return startNav(target, addr, avoidTolls = true)
         val curAsia = RoutePlan.isAsia(cur.latitude, cur.longitude)
-        if (curAsia == destAsia) return Nav.startNavigation(this, target, addr, avoidTolls = true)
+        if (curAsia == destAsia) return startNav(target, addr, avoidTolls = true)
         tollWatchUntil = 0L   // köprü bacağı: köprü ücreti olağan
         navCheck = null
         val ref = RoutePlan.FSM
@@ -1176,7 +1190,7 @@ class MartiAccessibilityService : AccessibilityService() {
         bridgeLeg = BridgeLeg(target, addr, destAsia, b.name)
         Recorder.log(this, "HARITA", "Yaka değişiyor: önce ${b.name}, köprüden sonra ücretli yollardan kaçınarak varışa")
         speaker?.say("Önce ${b.name.removeSuffix(" Köprüsü")} köprüsüne rota açıldı.")
-        return Nav.startNavigation(this, Nav.Point(eLat, eLng, "köprü"), b.name)
+        return startNav(Nav.Point(eLat, eLng, "köprü"), b.name)
     }
 
     /**
@@ -1225,7 +1239,7 @@ class MartiAccessibilityService : AccessibilityService() {
         mapsStartDirect = true; staleStartLogged = false
         navStartedAt = System.currentTimeMillis()
         tollWatchUntil = navStartedAt + 90_000
-        Nav.startNavigation(this, bl.target, bl.addr, avoidTolls = true)
+        startNav(bl.target, bl.addr, avoidTolls = true)
     }
 
     /** MapsLinkActivity: Martı'nın bağlantısındaki konuma kendi rota planımızla git. */
@@ -2223,12 +2237,70 @@ class MartiAccessibilityService : AccessibilityService() {
 
     // ------------------------------------------------------------------ Martı'daki tek işlemler
 
+    /**
+     * Yeni navigasyon. Haritalar'da eski navigasyon ya da rota önizlemesi açıksa önce o kapatılır:
+     * açık rotanın üstüne gelen yeni hedefi Haritalar durak olarak ekliyor ya da eski hedefe dönüyor.
+     */
+    private fun startNav(target: Nav.Point?, addr: String, avoidTolls: Boolean = false): Boolean {
+        if (target == null && addr.isBlank()) return false
+        val p = PendingNav(target, addr, avoidTolls)
+        if (!Features.MARTI_AUTOMATION || !mapsNavOpen) return fireNav(p)
+        pendingNav = p
+        mapsStartUntil = 0L
+        Recorder.log(this, "HARITA", "Önce Haritalar'daki eski rota kapatılıyor")
+        if (topPackage() == MAPS) rootOf(MAPS)?.let { cleanMaps(it, textsOf(it)) } else launch(MAPS, "Haritalar")
+        h.postDelayed({
+            if (pendingNav === p) {
+                Recorder.log(this, "HARITA", "Eski rota kapatılamadı, yeni rota yine de başlatılıyor")
+                fireNav(p)
+            }
+        }, 5000)
+        return true
+    }
+
+    private fun fireNav(p: PendingNav): Boolean {
+        pendingNav = null
+        val now = System.currentTimeMillis()
+        navStartedAt = now
+        mapsStartUntil = now + 20_000
+        staleStartLogged = false
+        return Nav.startNavigation(this, p.target, p.addr, p.avoidTolls)
+    }
+
+    /** Haritalar ekranındayken: eski navigasyonu, sonra kalan rota önizlemesini kapat; temizse yenisini başlat. */
+    private fun cleanMaps(root: AccessibilityNodeInfo, texts: List<String>) {
+        val p = pendingNav ?: return
+        val now = System.currentTimeMillis()
+        if (now - p.lastClickAt < 700) return
+        val navOn = texts.any { it.equals("Navigasyonu kapat", true) }
+        val previewOn = texts.any { it.equals("Başla", true) } && texts.any { it.equals("Kapat", true) }
+        val label = when {
+            navOn && p.navTries < 3 -> { p.navTries++; "Navigasyonu kapat" }
+            !navOn && previewOn && p.previewTries < 2 -> { p.previewTries++; "Kapat" }
+            else -> null
+        }
+        if (label == null) {
+            if (navOn) Recorder.log(this, "HARITA", "Eski navigasyon kapanmadı, yeni rota yine de başlatılıyor")
+            mapsNavOpen = false
+            fireNav(p)
+            return
+        }
+        p.lastClickAt = now
+        val ok = clickByText(root, label, exact = true)
+        Recorder.log(this, "HARITA", (if (label == "Kapat") "Eski rota önizlemesi" else "Eski navigasyon") +
+            (if (ok) " kapatıldı" else " kapatılamadı (düğmeye basılamadı)"))
+        // Ekran değişmezse olay gelmeyebilir: biraz sonra yeniden bak
+        h.postDelayed({
+            if (pendingNav === p) rootOf(MAPS)?.let { cleanMaps(it, textsOf(it)) }
+        }, 900)
+    }
+
     private fun tryStartNav(root: AccessibilityNodeInfo) {
         if (!Features.MARTI_AUTOMATION || !prefs.autoStartNav) return
         // Doğrudan başlatılan navigasyon kendiliğinden başlar. O sırada Haritalar'da eski rota sürüyorsa
         // ya da yeni rota henüz gelmediyse görünen "Başla" eski hedefin önizlemesine aittir: basılırsa
         // navigasyon eski adrese yeniden başlar (13.12 19:11 kaydı: varış yerine alış adresine gidildi).
-        if (mapsStartDirect && (System.currentTimeMillis() < navStartedAt + 6000 ||
+        if (mapsStartDirect && (System.currentTimeMillis() < navStartedAt + 3000 ||
                 textsOf(root).any { it.equals("Navigasyonu kapat", true) })) {
             if (!staleStartLogged && findNode(root, "Başla", exact = true) != null) {
                 staleStartLogged = true

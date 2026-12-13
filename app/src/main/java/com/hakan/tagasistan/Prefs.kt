@@ -167,7 +167,7 @@ class Prefs(private val context: Context) {
     var openOfferNotification: Boolean get() = b("openOfferNotif", true); set(v) = putB("openOfferNotif", v)
     var autoAccept: Boolean get() = !safeMode && b("autoAccept", false); set(v) = putB("autoAccept", v)
     var autoRoute: Boolean get() = !safeMode && b("autoRoute", false); set(v) = putB("autoRoute", v)
-    var autoStartNav: Boolean get() = !safeMode && b("autoStartNav", false); set(v) = putB("autoStartNav", v)
+    var autoStartNav: Boolean get() = !safeMode && b("autoStartNav", true); set(v) = putB("autoStartNav", v)
     var bringMartiBack: Boolean get() = b("bringMartiBack", false); set(v) = putB("bringMartiBack", v)
     var autoCall: Boolean get() = b("autoCall", false); set(v) = putB("autoCall", v)
     /** Yolculuk sürerken gelen "sıradaki" işleri de otomatik kabul et. Varsayılan kapalı. */
