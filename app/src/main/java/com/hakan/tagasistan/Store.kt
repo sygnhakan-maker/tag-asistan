@@ -49,6 +49,9 @@ object Store {
 
     fun delete(ctx: Context, name: String) { file(ctx, name).delete() }
 
+    /** Veri klasörü (yedekleme için). */
+    fun dataDir(ctx: Context): File = dir(ctx)
+
     fun allFiles(ctx: Context): List<File> = dir(ctx).listFiles()?.toList() ?: emptyList()
 
     const val JOBS = "isler.jsonl"

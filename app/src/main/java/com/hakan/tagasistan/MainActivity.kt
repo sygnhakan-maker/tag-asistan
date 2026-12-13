@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private val h = Handler(Looper.getMainLooper())
     private val tr = Locale("tr", "TR")
     private val REQ_BG = 31
+    private val REQ_RESTORE = 32
 
     // renkler (kurumsal tema: Ui.kt)
     private val bgDark = Ui.BG
@@ -749,6 +750,10 @@ class MainActivity : Activity() {
     private fun pageAbout(col: LinearLayout) {
         col.addView(tv("TAG Asistan ${BuildConfigInfo.version(this)}", 15f).apply { setPadding(0, dp(10), 0, 0) })
         col.addView(button("Güncellemeleri kontrol et", card) { checkUpdate(true) })
+        col.addView(section("Yedek"))
+        col.addView(tv("Ayarlar ve bütün geçmiş (işler, vardiyalar, harcamalar) tek dosyaya yedeklenir: ${PublicFiles.WHERE}/${Backup.FOLDER}. Uygulamayı silip yeniden kurarsan \"Yedekten geri yükle\" ile geri gelir. Dosyada anahtarların da var; kimseyle paylaşma.", 13f, false, dim))
+        col.addView(button("Yedekle", blue) { backupNow() })
+        col.addView(button("Yedekten geri yükle", card) { pickBackup() })
         col.addView(section("Son görülen uygulamalar"))
         col.addView(tv(prefs.lastPackages.ifBlank { "-" }, 12f, false, dim))
     }
@@ -833,6 +838,57 @@ class MainActivity : Activity() {
         if (Updater.installPending(this)) updateBtn.text = "Kurulum açılıyor…"
     }
 
+    // ------------------------------------------------------------ yedek
+
+    private fun backupNow() {
+        toast("Yedekleniyor…")
+        Thread {
+            val f = Backup.export(this)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (f == null) { toast("Yedek alınamadı"); return@runOnUiThread }
+                AlertDialog.Builder(this).setTitle("Yedek alındı")
+                    .setMessage("${PublicFiles.WHERE}/${Backup.FOLDER}/${f.name}\n\nUygulamayı silsen de bu dosya telefonda kalır.")
+                    .setPositiveButton("Tamam", null)
+                    .setNeutralButton("Ayrıca paylaş") { _, _ -> shareFiles(listOf(f), "Yedeği gönder") }.show()
+            }
+        }.start()
+    }
+
+    private fun pickBackup() {
+        if (KeepAwakeService.running || Tracker.phase != Tracker.Phase.NONE) {
+            toast("Önce vardiyayı bitir, sonra geri yükle"); return
+        }
+        AlertDialog.Builder(this).setTitle("Yedekten geri yükle")
+            .setMessage("Şimdiki ayarların ve geçmişin yerine yedektekiler gelir. Açılan ekranda ${PublicFiles.WHERE}/${Backup.FOLDER} klasöründeki TagAsistan_yedek_… dosyasını seç.")
+            .setPositiveButton("Dosya seç") { _, _ ->
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
+                    }, REQ_RESTORE)
+                } catch (e: Exception) { toast("Dosya seçici açılamadı") }
+            }
+            .setNegativeButton("Vazgeç", null).show()
+    }
+
+    private fun restoreFrom(uri: Uri) {
+        toast("Geri yükleniyor…")
+        Thread {
+            val err = Backup.restore(this, uri)
+            runOnUiThread {
+                if (err != null) { toast("Geri yüklenemedi: $err"); return@runOnUiThread }
+                if (isFinishing) { android.os.Process.killProcess(android.os.Process.myPid()); return@runOnUiThread }
+                // Bellekteki eski ayarlar kalmasın diye uygulama kapatılır; yeniden açınca yedek geçerli olur
+                AlertDialog.Builder(this).setTitle("Geri yüklendi").setCancelable(false)
+                    .setMessage("Uygulama şimdi kapanacak. Yeniden aç; ayarların ve geçmişin gelmiş olacak.")
+                    .setPositiveButton("Tamam") { _, _ ->
+                        finishAffinity()
+                        android.os.Process.killProcess(android.os.Process.myPid())
+                    }.show()
+            }
+        }.start()
+    }
+
     // ------------------------------------------------------------ ortak
 
     private fun shareZip() {
@@ -858,6 +914,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_RESTORE && resultCode == RESULT_OK) { data?.data?.let { restoreFrom(it) }; return }
         if (requestCode != REQ_BG || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         Thread {
