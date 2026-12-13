@@ -1,13 +1,22 @@
 package com.hakan.tagasistan
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.audiofx.LoudnessEnhancer
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 
-/** Türkçe sesli okuma: en kaliteli yerel Türkçe sesi seçer, hızlı konuşur. */
+/**
+ * Türkçe sesli okuma: en kaliteli yerel Türkçe sesi seçer, hızlı konuşur.
+ * Konuşurken müzik kısılır (ses odağı), asistanın sesi yükseltilir (ses güçlendirici +
+ * medya sesi düşükse konuşma süresince %80'e çıkarılır), bitince her şey eski haline döner.
+ */
 class Speaker(context: Context, private val rate: () -> Float = { 1.4f }) : TextToSpeech.OnInitListener {
     private val tts = TextToSpeech(context.applicationContext, this)
     private val main = Handler(Looper.getMainLooper())
@@ -17,6 +26,59 @@ class Speaker(context: Context, private val rate: () -> Float = { 1.4f }) : Text
     var voiceInfo: String = "hazırlanıyor"
         private set
 
+    private val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val attrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+    private val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        .setAudioAttributes(attrs)
+        .setOnAudioFocusChangeListener { }
+        .build()
+    private val sessionId: Int = try { am.generateAudioSessionId() } catch (_: Exception) { 0 }
+    private var enhancer: LoudnessEnhancer? = null
+    private var speaking = 0          // süren konuşmanın sırası (0 = konuşma yok)
+    private var seq = 0
+    private var savedVolume = -1      // konuşma için yükseltmeden önceki medya sesi
+    private var raisedTo = -1
+
+    /** Konuşma başlarken: müziği kıs, sesi güçlendir. */
+    private fun beginLoud() {
+        try { am.requestAudioFocus(focusReq) } catch (_: Exception) {}
+        try {
+            if (sessionId > 0 && enhancer == null) {
+                enhancer = LoudnessEnhancer(sessionId).apply { setTargetGain(700); enabled = true }
+            }
+        } catch (_: Exception) { enhancer = null }
+        try {
+            if (savedVolume < 0 && !am.isVolumeFixed) {
+                val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val want = (max * 0.8f).toInt()
+                if (cur in 1 until want) {   // 0 = sessize alınmış: dokunma
+                    savedVolume = cur; raisedTo = want
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0)
+                }
+            }
+        } catch (_: Exception) { savedVolume = -1 }
+    }
+
+    /** Konuşma bitince (yenisi başlamadıysa): müziği ve medya sesini eski haline getir. */
+    private fun endLoud(mySeq: Int) {
+        main.postDelayed({
+            if (speaking != mySeq) return@postDelayed
+            speaking = 0
+            try {
+                // Bu arada sesi sen değiştirdiysen dokunma
+                if (savedVolume >= 0 && am.getStreamVolume(AudioManager.STREAM_MUSIC) == raisedTo) {
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, savedVolume, 0)
+                }
+            } catch (_: Exception) {}
+            savedVolume = -1; raisedTo = -1
+            try { am.abandonAudioFocusRequest(focusReq) } catch (_: Exception) {}
+        }, 350)
+    }
+
     override fun onInit(status: Int) {
         if (status != TextToSpeech.SUCCESS) {
             voiceInfo = "metin okuma motoru açılamadı"
@@ -24,6 +86,7 @@ class Speaker(context: Context, private val rate: () -> Float = { 1.4f }) : Text
         }
         val tr = Locale("tr", "TR")
         tts.language = tr
+        try { tts.setAudioAttributes(attrs) } catch (_: Exception) {}
         try {
             val best = tts.voices
                 ?.filter { it.locale.language == "tr" && !it.isNetworkConnectionRequired }
@@ -46,6 +109,7 @@ class Speaker(context: Context, private val rate: () -> Float = { 1.4f }) : Text
     }
 
     private fun fire(id: String?) {
+        id?.substringAfter("tag-", "")?.substringBefore('-')?.toIntOrNull()?.let { n -> main.post { endLoud(n) } }
         val cb = synchronized(callbacks) { id?.let { callbacks.remove(it) } } ?: return
         main.post(cb)
     }
@@ -58,10 +122,24 @@ class Speaker(context: Context, private val rate: () -> Float = { 1.4f }) : Text
             return
         }
         tts.setSpeechRate(rate())
-        val id = "tag-${System.nanoTime()}"
+        val n = ++seq
+        val id = "tag-$n-${System.nanoTime()}"
         if (onDone != null) synchronized(callbacks) { callbacks[id] = onDone }
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+        val params = Bundle()
+        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f)
+        if (sessionId > 0) params.putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, sessionId)
+        main.post {
+            speaking = n
+            beginLoud()
+            if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, id) != TextToSpeech.SUCCESS) endLoud(n)
+        }
+        // Güvenlik: motor bitişi bildirmezse de ses eski haline dönsün
+        main.postDelayed({ endLoud(n) }, 30_000)
     }
 
-    fun shutdown() = tts.shutdown()
+    fun shutdown() {
+        try { enhancer?.release() } catch (_: Exception) {}
+        try { am.abandonAudioFocusRequest(focusReq) } catch (_: Exception) {}
+        tts.shutdown()
+    }
 }
