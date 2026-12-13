@@ -86,7 +86,18 @@ object OfferParser {
     private val fareOnly = Regex("""^\s*(?:₺\s*([\d.]+)(?:,(\d{1,2}))?|([\d.]+)(?:,(\d{1,2}))?\s*(?:₺|TL))\s*$""")
 
     // "12 dk (10.7 km) uzaklıkta", "3 dk (850 m) uzaklıkta"
-    private val leg = Regex("""(\d+)\s*dk\s*\(\s*(\d+(?:[.,]\d+)?)\s*(km|m)\s*\)""", RegexOption.IGNORE_CASE)
+    // Uzun yolda "1 sa 5 dk (62 km)" ya da "1 sa (60 km)" de gelebilir.
+    private val leg = Regex("""((?:\d+\s*sa(?:at)?\s*)?(?:\d+\s*dk)?)\s*\(\s*(\d+(?:[.,]\d+)?)\s*(km|m)\s*\)""", RegexOption.IGNORE_CASE)
+    private val hoursRe = Regex("""(\d+)\s*sa""", RegexOption.IGNORE_CASE)
+    private val minsRe = Regex("""(\d+)\s*dk""", RegexOption.IGNORE_CASE)
+
+    /** "1 sa 5 dk" → 65, "12 dk" → 12, süre yoksa null. */
+    fun minutesOf(s: String): Int? {
+        val hrs = hoursRe.find(s)?.groupValues?.get(1)?.toIntOrNull()
+        val min = minsRe.find(s)?.groupValues?.get(1)?.toIntOrNull()
+        if (hrs == null && min == null) return null
+        return (hrs ?: 0) * 60 + (min ?: 0)
+    }
 
     // "(₺50 Uzak eşleşme bonusu dahil)"
     private val bonus = Regex("""₺\s*([\d.]+)\s*[^|]*bonus""", RegexOption.IGNORE_CASE)
@@ -120,10 +131,11 @@ object OfferParser {
             }
         }?.takeIf { it in 20.0..10000.0 } ?: return null
 
-        val legs = texts.flatMap { t -> leg.findAll(t).toList() }.map { m ->
+        val legs = texts.flatMap { t -> leg.findAll(t).toList() }.mapNotNull { m ->
+            val mins = minutesOf(m.groupValues[1]) ?: return@mapNotNull null
             val v = m.groupValues[2].replace(',', '.').toDouble()
             val km = if (m.groupValues[3].equals("m", ignoreCase = true)) v / 1000.0 else v
-            m.groupValues[1].toInt() to km
+            mins to km
         }
         if (legs.isEmpty()) return null
 
@@ -140,12 +152,15 @@ object OfferParser {
 
     /** Arama ekranındaki numara: "+90 850 307 8247" → "+908503078247" */
     fun findDialNumber(texts: List<String>): String? {
+        // Ekranda birden çok numara olabilir (son aramalar, rehber). Martı'nın 0850 hattını öne al.
+        val found = ArrayList<String>()
         for (t in texts) {
             val digits = t.replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
             val m = Regex("""(\+90|0)(\d{10})""").find(digits) ?: continue
-            return "+90" + m.groupValues[2]
+            found += m.groupValues[2]
         }
-        return null
+        val pick = found.firstOrNull { it.startsWith("850") } ?: found.firstOrNull() ?: return null
+        return "+90$pick"
     }
 
     fun evaluate(offer: Offer, p: Prefs): Verdict {

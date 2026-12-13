@@ -180,8 +180,18 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------ 1) Vardiya
 
     private fun buildShiftTab(col: LinearLayout) {
-        shiftBtn = button("", green) { toggleShift() }.apply {
-            textSize = 17f; setPadding(dp(80), dp(18), dp(80), dp(18))
+        shiftBtn = button("", green) {
+            // Vardiyayı yanlışlıkla bitirmemek için onay iste.
+            if (KeepAwakeService.running) {
+                AlertDialog.Builder(this)
+                    .setTitle("Vardiya bitsin mi?")
+                    .setMessage("Vardiya kapanır, rapor yazılır.")
+                    .setPositiveButton("Bitir") { _, _ -> toggleShift() }
+                    .setNegativeButton("Vazgeç", null)
+                    .show()
+            } else toggleShift()
+        }.apply {
+            textSize = 17f; setPadding(dp(24), dp(18), dp(24), dp(18))
         }
         col.addView(shiftBtn)
 

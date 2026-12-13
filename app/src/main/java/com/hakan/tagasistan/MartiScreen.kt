@@ -12,14 +12,14 @@ object MartiScreen {
         val short: String get() = shortAddress(address)
     }
 
-    private val legRe = Regex("""(\d+)\s*dk\s*\(([\d.,]+)\s*(km|m)\)\s*uzaklıkta""", RegexOption.IGNORE_CASE)
+    private val legRe = Regex("""((?:\d+\s*sa(?:at)?\s*)?(?:\d+\s*dk)?)\s*\(([\d.,]+)\s*(km|m)\)\s*uzaklıkta""", RegexOption.IGNORE_CASE)
 
     fun legs(t: List<String>): List<Leg> {
         val out = ArrayList<Leg>()
         t.forEachIndexed { i, s ->
             if (!s.contains("uzaklıkta", true)) return@forEachIndexed
             val m = legRe.find(s)
-            val min = m?.groupValues?.get(1)?.toIntOrNull()
+            val min = m?.groupValues?.get(1)?.let { OfferParser.minutesOf(it) }
             val km = m?.let {
                 val v = it.groupValues[2].replace(',', '.').toDoubleOrNull()
                 if (v != null && it.groupValues[3].equals("m", true)) v / 1000.0 else v

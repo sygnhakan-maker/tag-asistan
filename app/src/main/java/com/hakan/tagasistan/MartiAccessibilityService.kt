@@ -72,6 +72,12 @@ class MartiAccessibilityService : AccessibilityService() {
     private var cancelAt = 0L
     private var requestGoneAt = 0L
     private var lastFinishAt = 0L
+    /** "Yolculuk sona erdi" ekranı için iş zaten kapatıldı mı? Başka bir Martı ekranı görülünce sıfırlanır. */
+    private var finishHandled = false
+    /** Teklif ekrandan ne zaman kayboldu (0 = hâlâ ekranda ya da hiç görülmedi). */
+    private var offerGoneAt = 0L
+    /** İş sürerken boş ekran ilk ne zaman görüldü (0 = görülmedi). Tek anlık görüntüyle iş kapatılmaz. */
+    private var idleSeenAt = 0L
     private var tripPassenger: String? = null
     private var passengerName: String? = null
     private var payMethod: String? = null
@@ -431,7 +437,10 @@ class MartiAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         offerVisible = true
         martiNeedsUser = false
-        if (key == lastOfferKey && now - lastOfferAt < 90_000) return
+        // Aynı teklif 5 sn'den uzun kaybolup geri geldiyse yeni teklif say (yeniden sunulmuş).
+        val reoffered = offerGoneAt > 0L && now - offerGoneAt > 5000
+        offerGoneAt = 0L
+        if (key == lastOfferKey && now - lastOfferAt < 90_000 && !reoffered) return
         lastOfferKey = key
         lastOfferAt = now
         skippedKey = null
@@ -626,6 +635,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun checkTrip(root: AccessibilityNodeInfo, texts: List<String>, pkg: String) {
         val now = System.currentTimeMillis()
+        if (offerVisible) offerGoneAt = now
         offerVisible = false
         martiNeedsUser = needsUser(texts)
 
@@ -711,16 +721,21 @@ class MartiAccessibilityService : AccessibilityService() {
 
         // 1) Bitti
         if (MartiScreen.isFinished(texts)) {
-            if (now - lastFinishAt > 45_000) {
+            idleSeenAt = 0L
+            // İş yokken aynı bitiş ekranı açık kaldıysa tekrar tekrar iş yazma.
+            if (now - lastFinishAt > 45_000 && !(phase == Tracker.Phase.NONE && finishHandled)) {
                 lastFinishAt = now
+                finishHandled = true
                 Recorder.tree(this, root, pkg, "yolculuk_bitti")
                 finishJob(finalFareOf(texts) ?: tripFare, "Bitti")
             }
             return
         }
 
+        finishHandled = false
         val trip = isTripScreen(texts)
         val passenger = if (trip) MartiScreen.passengerKey(texts) else null
+        if (trip || phase == Tracker.Phase.NONE || !MartiScreen.isIdle(texts)) idleSeenAt = 0L
 
         // 2) Yolcu değişti: önceki iş bitti ya da iptal edildi, sıradaki başladı
         if (trip && phase != Tracker.Phase.NONE && passenger != null &&
@@ -733,10 +748,11 @@ class MartiAccessibilityService : AccessibilityService() {
 
         // 3) Boşta: iş varsa kapanmış demektir. Yolcu hiç alınmadıysa bu bir iptaldir.
         if (!trip && phase != Tracker.Phase.NONE && MartiScreen.isIdle(texts)) {
-            if (phase == Tracker.Phase.PICKUP || now - cancelAt < 120_000 || now - requestGoneAt < 120_000) {
-                cancelJob(if (now - requestGoneAt < 120_000) "talep düştü" else "boş ekrana dönüldü")
-            } else finishJob(tripFare, "Bitti (bitiş ekranı görülmedi)")
-            queued = null; queuedSet = false; queuedAddr = ""
+            // Boş ekran bir an görünüp kaybolabilir: 4 sn sonra hâlâ iş ekranı gelmediyse kapat.
+            if (idleSeenAt == 0L) {
+                idleSeenAt = now
+                h.postDelayed({ confirmIdle() }, 4000)
+            }
             return
         }
 
@@ -860,7 +876,20 @@ class MartiAccessibilityService : AccessibilityService() {
         return true
     }
 
+    /** Boş ekran 4 sn boyunca iş ekranına dönmediyse işi kapatır (iptal ya da bitiş). */
+    private fun confirmIdle() {
+        if (idleSeenAt == 0L || phase == Tracker.Phase.NONE) { idleSeenAt = 0L; return }
+        idleSeenAt = 0L
+        val now = System.currentTimeMillis()
+        if (phase == Tracker.Phase.PICKUP || now - cancelAt < 120_000 || now - requestGoneAt < 120_000) {
+            cancelJob(if (now - requestGoneAt < 120_000) "talep düştü" else "boş ekrana dönüldü")
+        } else finishJob(tripFare, "Bitti (bitiş ekranı görülmedi)")
+        queued = null; queuedSet = false; queuedAddr = ""
+        scheduleCover()
+    }
+
     private fun cancelJob(why: String) {
+        lastFinishAt = System.currentTimeMillis()
         Tracker.onJobEnded(this, true)
         Recorder.log(this, "YOLCULUK", "İptal edildi · $why")
         speaker?.say("İş iptal oldu.")

@@ -75,7 +75,7 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit, private va
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (abs(dx) > 12 || abs(dy) > 12) moved = true
+                    if (abs(dx) > 12 * density || abs(dy) > 12 * density) moved = true
                     if (moved) {
                         lp.x = startX + dx.toInt(); lp.y = startY + dy.toInt()
                         if (shown) wm.updateViewLayout(view, lp)
