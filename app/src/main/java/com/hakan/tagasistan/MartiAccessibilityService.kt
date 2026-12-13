@@ -132,6 +132,7 @@ class MartiAccessibilityService : AccessibilityService() {
     // --- Meşgul / Müsait ve fotoğraf istekleri
     /** true = Müsait, false = Meşgul, null = bilinmiyor (Martı bunu ekranda yazmıyor, olaylardan çıkarılır). */
     private var available: Boolean? = null
+    private var statusSetAt = 0L   // durumu en son biz değiştirdik (ekran okuması bunu hemen ezmesin)
     private var selfieStartedAt = 0L
     private var selfieFailedAt = 0L
     private var selfieShootReady = false
@@ -676,6 +677,18 @@ class MartiAccessibilityService : AccessibilityService() {
 
         if (texts.any { it.contains("meşgule çekildi", true) }) available = false
         if (photoRunning()) return   // selfie / araç fotoğrafı akışı ekranı kendisi yürütüyor
+        // Durum Martı'nın ana ekranından okunur: Müsait'ken "Yolcu aranıyor" paneli vardır, Meşgul'de yoktur.
+        // Böylece Martı'dan elle değiştirilen durum perdeye de yansır.
+        if (MartiScreen.isHome(texts) && phase == Tracker.Phase.NONE && !runner.isRunning(FLOW_STATUS)) {
+            val searching = texts.any { it.contains("Yolcu aranıyor", true) || it.contains("Yol arkadaşı aranıyor", true) }
+            if (searching && available != true) {
+                available = true
+                Recorder.log(this, "ASISTAN", "Durum Martı ekranından okundu: Müsait")
+            } else if (!searching && available == true && now - statusSetAt > 3000) {
+                available = false
+                Recorder.log(this, "ASISTAN", "Durum Martı ekranından okundu: Meşgul")
+            }
+        }
         if (MartiScreen.isCarPhotoRequest(texts) || (MartiScreen.isCamera(texts) && !MartiScreen.isFrontCamera(texts))) {
             onCarPhoto(root, pkg)
             return
@@ -2038,7 +2051,11 @@ class MartiAccessibilityService : AccessibilityService() {
                                 s.length < 30 && !s.contains("gerekli", true) &&
                                     (s.contains("Selfie", true) || s.contains("Doğrula", true) || s.equals("Devam", true) || s.equals("Tamam", true))
                             }?.let { clickNode(it) } == true)
-                        Recorder.log(this, tag, "Kamera açılıyor: ${if (ok) "basıldı" else "düğme yok"}")
+                        // Ana ekranda yalnızca "Selfie doğrulaması gerekli" uyarısı varsa düğme yoktur:
+                        // Müsait'e basınca Martı selfie ekranını açar (13.12 19:43 kaydı).
+                        val viaStatus = !ok && !car && MartiScreen.isHome(t) && clickByText(r, "Müsait", exact = true)
+                        Recorder.log(this, tag, "Kamera açılıyor: " +
+                            (if (ok) "basıldı" else if (viaStatus) "Müsait'e basıldı (selfie ekranı için)" else "düğme yok"))
                     }
                 },
                 done = { MartiScreen.isCamera(camTexts()) },
@@ -2081,18 +2098,26 @@ class MartiAccessibilityService : AccessibilityService() {
                 },
                 done = { val t = camTexts(); MartiScreen.isPhotoConfirm(t) || MartiScreen.isPhotoContinue(t) || !MartiScreen.isCamera(t) },
                 doneMs = 6000, tries = 2),
-            // "Kullan" önce gri gelir (resim yükleniyor), etkinleşince basılır
+            // Kamera çekimden sonra kendi onayını sorabilir ("Tamam" / "Yeniden dene"): Tamam'a basılır
+            Step("Kamera onayı",
+                ready = { martiTop() || textsOf(rootOf(topPackage())).any { it.equals("Tamam", true) || it.equals("OK", true) } },
+                act = {
+                    if (!martiTop()) rootOf(topPackage())?.let { r ->
+                        Recorder.log(this, tag, "Kamera ekranı: " + textsOf(r).take(12).joinToString(" | "))
+                        val n = findNode(r, "Tamam", exact = true) ?: findNode(r, "OK", exact = true)
+                        if (n != null && clickNode(n)) Recorder.log(this, tag, "Kamerada Tamam'a basıldı")
+                    }
+                },
+                done = { martiTop() }, readyMs = 6000, doneMs = 3000, tries = 2, optional = true),
+            // "Kullan" önce gri gelir (resim yükleniyor), etkinleşince basılır.
+            // Pasifken düğmenin kendisi tıklanamaz görünür: üst öğelere bakılmaz, düğmenin kendi durumu sayılır.
             Step("Kullan",
                 ready = {
                     cover?.closeSelfie()
                     val r = martiRoot()
                     val t = textsOf(r)
                     MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) ||
-                        (MartiScreen.isPhotoConfirm(t) && r?.let { findNode(it, "Kullan", exact = true) }?.let { n ->
-                            var c: AccessibilityNodeInfo? = n; var d = 0
-                            while (c != null && !c.isClickable && d < 4) { c = c.parent; d++ }
-                            (c ?: n).isEnabled
-                        } == true)
+                        (MartiScreen.isPhotoConfirm(t) && r?.let { findNode(it, "Kullan", exact = true) }?.isEnabled == true)
                 },
                 act = {
                     martiRoot()?.let { r ->
@@ -2100,13 +2125,16 @@ class MartiAccessibilityService : AccessibilityService() {
                             Recorder.log(this, tag, "Kullan'a basıldı")
                     }
                 },
-                done = { val t = mt(); MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) || (!MartiScreen.isPhotoConfirm(t) && !isSelfieish(t)) },
-                readyMs = 20_000, doneMs = 8000, tries = 2),
+                // Boş ya da ara ekran "bitti" sayılmaz (13.12 19:44 kaydı: akış hiçbir düğmeye basmadan geçti)
+                done = { val t = mt(); MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t) },
+                readyMs = 30_000, doneMs = 5000, tries = 4),
             // Selfie'den sonra "Devam Et", araç fotoğrafından sonra "Yolculuğa Hazırım" gelir
             Step("Devam Et",
-                ready = { val t = mt(); MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) || !isSelfieish(t) },
+                ready = { val t = mt(); MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t) },
                 act = { clickPhotoContinue() },
-                done = { !MartiScreen.isPhotoContinue(mt()) }, readyMs = 10_000, doneMs = 4000, tries = 3, optional = true),
+                // Düğme yükleme sürerken pasif olabilir: kısa aralıklarla yeniden denenir
+                done = { val t = mt(); t.isNotEmpty() && !MartiScreen.isPhotoContinue(t) },
+                readyMs = 10_000, doneMs = 1500, tries = 8, optional = true),
             Step("Müsait",
                 ready = { val t = mt(); MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t) },
                 readyMs = 8000, optional = true,
@@ -2115,7 +2143,7 @@ class MartiAccessibilityService : AccessibilityService() {
                     if (!car && MartiScreen.isCarPhotoRequest(t)) {
                         Recorder.log(this, tag, "Selfie tamam, sırada araç fotoğrafı")
                     } else {
-                        martiRoot()?.let { r -> if (clickByText(r, "Müsait", exact = true)) available = true }
+                        martiRoot()?.let { r -> if (clickByText(r, "Müsait", exact = true)) { available = true; statusSetAt = System.currentTimeMillis() } }
                         Recorder.log(this, tag, if (car) "Araç fotoğrafı tamam" else "Selfie tamam")
                         speaker?.say((if (car) "Araç fotoğrafı tamam." else "Selfie tamam.") + if (available == true) " Müsaitsin." else "")
                     }
@@ -2192,6 +2220,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 done = { true }),
             Step("Tamam", ready = { true }, act = {
                 available = target
+                statusSetAt = System.currentTimeMillis()
                 availableRetryUntil = 0L
                 Recorder.log(this, "ASISTAN", "Durum: $label")
                 speaker?.say(if (target) "Müsaitsin." else "Meşgule geçildi.")
