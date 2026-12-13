@@ -646,7 +646,9 @@ class MainActivity : Activity() {
             onText(e) { t -> t.filter { it.isDigit() }.takeIf { it.length >= 10 }?.let { prefs.martiLine = it } } })
         col.addView(label("Rehberdekilere giden SMS"))
         col.addView(textField(prefs.busySms).also { e -> onText(e) { t -> t.trim().takeIf { it.length > 5 }?.let { prefs.busySms = it } } })
-        col.addView(sw("Yolcu aramalarını telefon hoparlöründen yap (Android Auto yerine)", prefs.callOnSpeaker) { prefs.callOnSpeaker = it })
+        col.addView(chooser("Arama sesi (giden ve cevaplanan aramalar)",
+            listOf("Telefon hoparlörü", "Bluetooth (kulaklık / araç)", "Dokunma (Android Auto / telefonun seçtiği)"),
+            { prefs.callRoute }) { prefs.callRoute = it })
     }
 
     private fun pageCover(col: LinearLayout) {

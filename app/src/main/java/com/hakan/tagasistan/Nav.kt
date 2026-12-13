@@ -30,6 +30,8 @@ object Nav {
     @Volatile var mapsEtaMin: Int? = null; private set
     @Volatile var mapsKm: Double? = null; private set
     @Volatile var mapsAt = 0L; private set
+    /** Yeni navigasyon açılmadan hemen önce ekranda duran (eski rotaya ait) mesafe. */
+    @Volatile var staleKm: Double? = null; private set
 
     /** Martı'nın bağlantısını bekliyoruz (Yol Tarifi'ne bastık). */
     @Volatile var expectLinkUntil = 0L
@@ -203,6 +205,7 @@ object Nav {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             ctx.startActivity(i)
+            staleKm = mapsKm
             mapsEtaMin = null; mapsKm = null; mapsAt = 0L
             Recorder.log(ctx, "HARITA", "Navigasyon başlatıldı → " +
                 (if (target != null) "konum (${target.source})" else "adres: $q") +

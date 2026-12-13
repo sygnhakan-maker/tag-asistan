@@ -171,7 +171,7 @@ class MartiAccessibilityService : AccessibilityService() {
         cover = Cover(this, onPeek = { peek() }, onSwipe = { goMaps() })
         voice = VoiceCode(this) { s -> cover?.setCodeStatus(s) }
         callGuard = CallGuard(this, prefs, { passengerPhones.toSet() },
-            onAnswered = { pressSpeakerForce() },
+            onAnswered = { applyCallRoute("gelen arama") },
             onEvent = { line -> h.post { statusNote = line; scheduleCover(); h.postDelayed({ if (statusNote == line) sayStatus("") }, 20_000) } })
         callGuard?.start()
         applyPrefs()
@@ -1184,6 +1184,9 @@ class MartiAccessibilityService : AccessibilityService() {
         val c = navCheck
         val mk = Nav.mapsKm
         if (c != null && now > navStartedAt + 45_000) navCheck = null
+        // Haritalar yeni rotayı çizene kadar eski rotanın mesafesi ekranda kalır: onu sayma
+        // (13.12 16:57 kaydı: biten işin 13 km'si okunup rota gereksiz yere yeniden açıldı)
+        else if (c != null && mk != null && mk == Nav.staleKm && now < navStartedAt + 10_000) { }
         else if (c != null && mk != null && Nav.mapsAt > navStartedAt + 2500) {
             navCheck = null
             if (mk > c.km * 1.6 + 3.0) {
@@ -1247,8 +1250,8 @@ class MartiAccessibilityService : AccessibilityService() {
             Step("Arama başladı", ready = { inCall() }, readyMs = 20_000, optional = true),
             Step("Hoparlör",
                 ready = { rootWhere("incallui") != null || !inCall() },
-                act = { if (inCall()) pressSpeaker() },
-                done = { !inCall() || speakerIsOn() },
+                act = { if (inCall()) applyCallRoute("giden arama") },
+                done = { !inCall() || callRouteOk() },
                 readyMs = 6000, doneMs = 2500, tries = 3, optional = true),
             Step("Arama bitti", ready = { !inCall() && System.currentTimeMillis() - callSeenAt > 3000 },
                 readyMs = 10 * 60_000L, optional = true,
@@ -1809,16 +1812,6 @@ class MartiAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun pressSpeakerForce() {
-        if (speakerIsOn()) return
-        val n = speakerNode()
-        if (n != null && clickNode(n)) Recorder.log(this, "ARAMA", "Hoparlör açıldı (gelen arama)")
-        else try {
-            @Suppress("DEPRECATION")
-            (getSystemService(AUDIO_SERVICE) as AudioManager).isSpeakerphoneOn = true
-        } catch (_: Exception) {}
-    }
-
     // ------------------------------------------------------------------ v0.6.5: WhatsApp'tan konum
 
     private fun waPackage(): String? = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull {
@@ -2300,7 +2293,7 @@ class MartiAccessibilityService : AccessibilityService() {
         try {
             startActivity(
                 Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(number)))
-                    .putExtra(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, prefs.callOnSpeaker)
+                    .putExtra(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, prefs.callRoute == 0)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (e: Exception) {
@@ -2334,8 +2327,43 @@ class MartiAccessibilityService : AccessibilityService() {
         return n.isChecked
     }
 
+    /** Arama ekranındaki Bluetooth düğmesi (Samsung: adı bağlı cihazın adıdır, ör. "Açık, 34PBR378, Düğme"). */
+    private fun bluetoothNode(): AccessibilityNodeInfo? =
+        rootWhere("incallui")?.let { r ->
+            findNodeBy(r) { n ->
+                val d = n.contentDescription?.toString() ?: ""
+                d.contains("Bluetooth", true) || n.viewIdResourceName?.endsWith("/third_button") == true
+            }
+        }
+
+    private fun bluetoothIsOn(): Boolean? {
+        val d = bluetoothNode()?.contentDescription?.toString()?.trim() ?: return null
+        return d.startsWith("Açık", true)
+    }
+
+    /** Arama sesi ayardaki yerde mi? */
+    private fun callRouteOk(): Boolean = when (prefs.callRoute) {
+        0 -> speakerIsOn()
+        1 -> !speakerIsOn() && bluetoothIsOn() != false
+        else -> true
+    }
+
+    /** Arama sesini ayardaki yere alır: hoparlör / Bluetooth / dokunma. */
+    private fun applyCallRoute(why: String) {
+        when (prefs.callRoute) {
+            0 -> pressSpeaker()
+            1 -> {
+                val bt = bluetoothNode()
+                if (bt == null) { Recorder.log(this, "ARAMA", "Bluetooth düğmesi yok (bağlı cihaz yok?), ses olduğu gibi bırakıldı ($why)"); return }
+                if (bluetoothIsOn() == true && !speakerIsOn()) return
+                if (bt.isEnabled && clickNode(bt)) Recorder.log(this, "ARAMA", "Ses Bluetooth'a alındı ($why)")
+                else Recorder.log(this, "ARAMA", "Bluetooth düğmesine basılamadı ($why)")
+            }
+            else -> {}
+        }
+    }
+
     private fun pressSpeaker() {
-        if (!prefs.callOnSpeaker) return
         if (speakerIsOn()) return
         val n = speakerNode()
         if (n != null && clickNode(n)) {

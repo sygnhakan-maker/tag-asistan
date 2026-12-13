@@ -190,6 +190,10 @@ class Prefs(private val context: Context) {
     var linkSeen: Boolean get() = b("linkSeen", false); set(v) = putB("linkSeen", v)
     /** Martı'dan başlayan yolcu aramalarını telefon hoparlörüne al (Android Auto yerine). */
     var callOnSpeaker: Boolean get() = b("callOnSpeaker", true); set(v) = putB("callOnSpeaker", v)
+    /** Arama sesi: 0 = telefon hoparlörü, 1 = Bluetooth (kulaklık / araç), 2 = dokunma (telefon ne seçerse, Android Auto). */
+    var callRoute: Int
+        get() = sp.getInt("callRoute", if (callOnSpeaker) 0 else 2)
+        set(v) { sp.edit().putInt("callRoute", v).apply(); callOnSpeaker = v == 0 }
 
     // --- Kayıt tutucu ---
     var recorder: Boolean get() = b("recorder", true); set(v) = putB("recorder", v)
