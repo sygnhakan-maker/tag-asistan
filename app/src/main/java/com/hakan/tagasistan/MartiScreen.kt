@@ -88,6 +88,24 @@ object MartiScreen {
         t.any { it.equals("Yolcuyu Ara", false) } && t.none { it.equals("Yol Tarifi", true) } &&
             t.none { it.contains("Yolculuk Planlayıcı", true) }
 
+    /** Martı'nın iptal sebepleri (en sık kullanılan önce; Martı'da liste kaydırılınca hepsi görünür). */
+    val CANCEL_REASONS = listOf(
+        "Yolcu iptal etmemi istedi.",
+        "Yolcuya ulaşılamadı.",
+        "Yolcu uzun süre bekletti.",
+        "Yolcu farklı bir yere gitmek istedi.",
+        "Rota bana uygun değil.",
+        "Yanlışlıkla kabul ettim.",
+        "Araç kapasitesinden fazla yolcu.",
+    )
+
+    /** "Eşleşmeyi neden iptal etmek istiyorsun?" sebep listesi. */
+    fun isCancelReasons(t: List<String>) = t.any { it.contains("neden iptal etmek istiyorsun", true) }
+
+    /** "Yolcun seni bekliyor! … İptal etmek istediğine emin misin? Vazgeç / İptal et" penceresi. */
+    fun isCancelConfirm(t: List<String>) =
+        t.any { it.contains("iptal etmek istediğine emin", true) || it.contains("Yolcun seni bekliyor", true) }
+
     fun isPlanner(t: List<String>) = t.any { it.contains("Yolculuk Planlayıcı", true) }
 
     fun isCodeScreen(t: List<String>) = t.any { it.contains("Yolculuk Doğrulaması", true) }

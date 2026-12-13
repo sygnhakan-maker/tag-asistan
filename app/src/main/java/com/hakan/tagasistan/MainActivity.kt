@@ -796,8 +796,9 @@ class MainActivity : Activity() {
         col.addView(sw("Konuşma yerine bildirim sesi çal (araçtaki yolcu duymasın)", prefs.discreet) {
             prefs.discreet = it; showTab(3)
         })
-        col.addView(tv("Açıkken asistan hiçbir şey söylemez ve ses çıkarmaz. Yalnız iki ses var: yeni iş gelince telefonun sıradan bildirim sesi, ödeme gelince (Enpara'dan para ya da Nakit ödendi) kasa sesi. Diğer her şey perdede ve araç ekranında yazılı görünür.", 13f, false, dim))
-        col.addView(button("Bildirim sesini dene", card) { Tones.play(this) })
+        col.addView(tv("Açıkken asistan konuşmaz. Telefonun bildirim sesi kullanılmaz; Co-Pilot'un kendi sesleri çalar (Android Auto'da araç hoparlöründen, müziği kısa süre kısar):\n• Yeni iş: yükselen üç nota\n• Yolcu işi iptal etti: alçalan notalar\n• Ödeme (Enpara'dan para ya da Nakit ödendi): kasa sesi\nDiğer her şey perdede ve araç ekranında yazılı görünür.", 13f, false, dim))
+        col.addView(section("Sesleri dene"))
+        Tones.Kind.values().forEach { k -> col.addView(button("${k.label} sesi", card) { Tones.play(this, k) }) }
         col.addView(section("Ne okunsun (gizli mod kapalıyken)"))
         col.addView(sw("Teklifleri sesli söyle", prefs.speakOffers) { prefs.speakOffers = it })
         col.addView(sw("Yolcu mesajlarını sesli oku", prefs.speakChat) { prefs.speakChat = it })
@@ -815,7 +816,7 @@ class MainActivity : Activity() {
 
     private fun pageCar(col: LinearLayout) {
         Car.refresh(this)
-        col.addView(tv("Deneme aşaması. Telefon araca bağlıyken: ödeme gelince araç ekranında Haritalar ve müziğin yanında kısa bir kart çıkar; araçtaki uygulama listesinde \"Co-Pilot\" paneli mevcut işi, ödemeyi ve bugünü gösterir (şimdilik yalnız okunur, düğmesiz).", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
+        col.addView(tv("Telefon araca bağlıyken: teklif, iş kabulü, yolcu iptali, yolcu mesajı ve ödeme için araç ekranında kısa kart çıkar. Araçtaki uygulama listesinde \"Co-Pilot\" paneli perdenin aynısıdır: mevcut iş, ödeme, iki ana düğme ve sağ üstte İptal (sebep sorar).", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
         col.addView(section("Bir kerelik kurulum"))
         col.addView(tv("Uygulama Play Store'dan kurulmadığı için Android Auto onu ancak şu ayar açıkken gösterir:\n" +
             "1) Telefonda Ayarlar → Android Auto'yu aç.\n" +
@@ -830,11 +831,20 @@ class MainActivity : Activity() {
         })
         col.addView(section("Deneme"))
         col.addView(tv("Araç bağlantısı: ${Car.label()}", 13.5f).apply { setPadding(0, dp(8), 0, 0) })
-        col.addView(button("Araç ekranına deneme kartı gönder", blue) {
-            CarNotify.post(this, CarNotify.ID_TEST, "Deneme: araç ekranında bu kartı görüyorsan kartlar çalışıyor.", important = true, force = true)
-            toast("Gönderildi. Araç ekranına bak; telefonda da bildirim olarak görünür.")
+        col.addView(tv("Android Auto kartları iki biçimde gönderilebiliyor; hangisinin araç ekranında (müzik ve Asistan'ın olduğu yerde) çıktığını aşağıdaki iki düğmeyle dene, çıkanı seç.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(button("1) Mesaj biçiminde deneme kartı", blue) {
+            CarNotify.post(this, CarNotify.ID_TEST, "Deneme 1 (mesaj biçimi): bunu araç ekranında görüyorsan bu biçimi seç.", important = true, force = true, style = CarNotify.STYLE_MESSAGE)
+            Tones.play(this, Tones.Kind.NOTIFY)
+            toast("Gönderildi. Araç ekranına bak.")
         })
-        col.addView(tv("Kart çıkmazsa: Android Auto bildirim ayarında \"Bildirimleri göster\" açık mı, yukarıdaki kurulum yapıldı mı, bak. Sonucu (çıktı / çıkmadı, panel listede var / yok) bana söyle.", 12.5f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(button("2) Araç uygulaması biçiminde deneme kartı", blue) {
+            CarNotify.post(this, CarNotify.ID_TEST, "Deneme 2 (araç biçimi): bunu araç ekranında görüyorsan bu biçimi seç.", important = true, force = true, style = CarNotify.STYLE_CAR)
+            Tones.play(this, Tones.Kind.NOTIFY)
+            toast("Gönderildi. Araç ekranına bak.")
+        })
+        col.addView(chooser("Kartlar hangi biçimde gönderilsin", listOf("Mesaj biçimi (1)", "Araç uygulaması biçimi (2)", "İkisi birden"),
+            { prefs.carCardStyle }) { prefs.carCardStyle = it })
+        col.addView(tv("Hiçbiri çıkmazsa: Android Auto ayarlarında Bildirimler → \"Mesaj bildirimlerini göster\" açık mı, yukarıdaki kurulum (Bilinmeyen kaynaklar) yapıldı mı, bak. Telefonun Ayarlar → Uygulamalar → Co-Pilot → Bildirimler → \"Araç ekranı\" açık olmalı.", 12.5f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
     }
 
     private fun pageRoute(col: LinearLayout) {

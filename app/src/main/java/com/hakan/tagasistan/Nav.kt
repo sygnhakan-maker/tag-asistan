@@ -32,6 +32,16 @@ object Nav {
     @Volatile var mapsAt = 0L; private set
     /** Yeni navigasyon açılmadan hemen önce ekranda duran (eski rotaya ait) mesafe. */
     @Volatile var staleKm: Double? = null; private set
+    @Volatile var staleEta: Int? = null; private set
+
+    /**
+     * Martı'da Yol Tarifi'ne basıldı: Haritalar'da o an görünen süre/mesafe eski rotanındır.
+     * Yeni rota, ekrandaki süre/mesafe bundan farklılaşınca anlaşılır (eski rotayı kapatmaya gerek kalmaz).
+     */
+    fun markRouteRequested() {
+        staleKm = mapsKm; staleEta = mapsEtaMin
+        mapsEtaMin = null; mapsKm = null; mapsAt = 0L
+    }
 
     /** Martı'nın bağlantısını bekliyoruz (Yol Tarifi'ne bastık). */
     @Volatile var expectLinkUntil = 0L

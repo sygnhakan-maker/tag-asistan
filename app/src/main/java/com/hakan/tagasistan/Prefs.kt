@@ -165,6 +165,8 @@ class Prefs(private val context: Context) {
     var speakOffers: Boolean get() = b("speakOffers", true); set(v) = putB("speakOffers", v)
     var speechRate: Float get() = f("speechRate", 1.4f); set(v) = putF("speechRate", v)
     /** Gizli mod: asistan konuşmaz, bildirim sesi çalar (araçtaki yolcu duymasın). */
+    /** Android Auto kart biçimi: 0 = mesaj (WhatsApp gibi), 1 = araç uygulaması kartı, 2 = ikisi birden. */
+    var carCardStyle: Int get() = sp.getInt("carCardStyle", 2); set(v) = sp.edit().putInt("carCardStyle", v).apply()
     var discreet: Boolean get() = b("discreet", true); set(v) = putB("discreet", v)
 
     // --- Ekran ---

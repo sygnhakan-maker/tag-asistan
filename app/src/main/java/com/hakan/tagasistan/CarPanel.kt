@@ -14,6 +14,9 @@ import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.Session
 import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
+import androidx.car.app.model.ItemList
+import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.CarColor
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.Pane
@@ -44,13 +47,17 @@ object CarPanel {
         val sub: String = "Telefonda vardiyayı başlatınca burada iş bilgileri görünür.",
         val lines: List<Line> = emptyList(),
         val buttons: List<Cover.Btn> = emptyList(),
+        /** İş iptal edilebilir: başlıkta "İptal" düğmesi (sebep listesi açar). */
+        val cancelable: Boolean = false,
     ) {
         /** Aynı mı (düğmelerin işlevleri her çizimde yeniden üretildiği için yalnız yazılara bakılır). */
         val sig: String = listOf(caption, big, sub, lines.joinToString("¦") { it.title + it.text },
-            buttons.joinToString("¦") { it.label }).joinToString("|")
+            buttons.joinToString("¦") { it.label }, cancelable.toString()).joinToString("|")
     }
 
     @Volatile var info = Info(); private set
+    /** Araç ekranında iptal sebebi seçildi (null = vazgeçildi). Asistan servisi bağlar. */
+    @Volatile var onCancel: ((String?) -> Unit)? = null
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
     private val main = Handler(Looper.getMainLooper())
 
@@ -69,7 +76,9 @@ object CarPanel {
         s.chat.lastOrNull()?.let { lines += Line(Ico.Kind.BELL, "Yazışma", it) }
         if (todayLine.isNotBlank()) lines += Line(Ico.Kind.CHART, "Bugün", todayLine)
         // Düğmeler: perdenin kart düğmeleri önce, sonra kısayollar (Harita hariç: harita zaten araç ekranında)
-        val btns = (s.cardButtons + s.shortcuts.filter { it.label != "Harita" })
+        // İptal düğmesi araç ekranında başlıkta durur (sebep listesi ayrı ekranda); sebep seçilirken yalnız "vazgeç"
+        val btns = (if (s.cancelPicking) s.cardButtons.filter { it.color == Cover.GREEN }
+            else (s.cardButtons + s.shortcuts.filter { it.label != "Harita" }).filter { it.label != "İşi iptal et" })
             .sortedByDescending { it.color == Cover.GREEN }
             .take(2)
         return Info(
@@ -78,6 +87,7 @@ object CarPanel {
             sub = s.note.ifBlank { s.lines.firstOrNull().orEmpty() },
             lines = lines.take(4),
             buttons = btns,
+            cancelable = s.cancelable || s.cancelPicking,
         )
     }
 
@@ -177,9 +187,38 @@ class CarPanelScreen(ctx: CarContext) : Screen(ctx) {
             }
             pane.addAction(a.build())
         }
-        return PaneTemplate.Builder(pane.build())
+        val t = PaneTemplate.Builder(pane.build())
             .setTitle(info.caption)
             .setHeaderAction(Action.APP_ICON)
+        if (info.cancelable) {
+            t.setActionStrip(ActionStrip.Builder().addAction(Action.Builder().setTitle("İptal")
+                .setOnClickListener {
+                    Recorder.log(carContext, "ARAÇ", "Araç ekranında düğme: İptal")
+                    screenManager.push(CarCancelScreen(carContext))
+                }.build()).build())
+        }
+        return t.build()
+    }
+}
+
+/** Araç ekranında iptal sebebi listesi (Martı'nın sebepleri + "İptal etmek istemiyorum"). */
+class CarCancelScreen(ctx: CarContext) : Screen(ctx) {
+    override fun onGetTemplate(): Template {
+        val list = ItemList.Builder()
+        fun choose(reason: String?) {
+            Recorder.log(carContext, "ARAÇ", "Araç ekranında iptal: " + (reason?.trimEnd('.') ?: "vazgeçildi"))
+            try { CarPanel.onCancel?.invoke(reason) } catch (e: Exception) { Recorder.log(carContext, "ARAÇ", "İptal çalışmadı: ${e.message}") }
+            screenManager.pop()
+        }
+        list.addItem(Row.Builder().setTitle("İptal etmek istemiyorum").setImage(CarPanel.icon(Ico.Kind.CHECK))
+            .setOnClickListener { choose(null) }.build())
+        MartiScreen.CANCEL_REASONS.take(5).forEach { r ->
+            list.addItem(Row.Builder().setTitle(r.trimEnd('.')).setOnClickListener { choose(r) }.build())
+        }
+        return ListTemplate.Builder()
+            .setTitle("İşi neden iptal ediyorsun?")
+            .setHeaderAction(Action.BACK)
+            .setSingleList(list.build())
             .build()
     }
 }

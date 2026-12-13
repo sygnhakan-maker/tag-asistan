@@ -5,14 +5,16 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.media.RingtoneManager
 import android.os.Handler
 import android.os.Looper
 
 /**
- * Gizli mod sesleri: asistan konuşmak yerine telefonun sıradan bildirim sesini çalar.
- * Araçtaki yolcu "312 lira, kârlı iş" gibi bir şey duymaz; sadece bir bildirim geldi sanır.
- * Uyarılar (bir şey olmadı, sen bak) aynı sesi iki kez çalar.
+ * Co-Pilot'un kendi sesleri (v0.9.11: telefonun bildirim sesi kullanılmaz, her olayın ayrı sesi var):
+ *  - [Kind.JOB] yeni iş / teklif: yükselen üç nota
+ *  - [Kind.CANCEL] yolcu işi iptal etti: alçalan üç nota
+ *  - [Kind.CASH] para geldi / nakit ödendi: yazar kasa
+ *  - [Kind.NOTIFY] diğer her şey: yumuşak tek "ding"
+ * Araçtaki yolcu "312 lira, kârlı iş" gibi bir şey duymaz; sadece bir ses duyar.
  *
  * Ses navigasyon sesi olarak çalınır: Android Auto'da araç hoparlöründen gelir, müziği kısa süre kısar.
  */
@@ -34,8 +36,17 @@ object Tones {
         "kontrol et", "kendin", "düştü", "iptal oldu", "kilidini aç",
     )
 
-    /** [count] kez bildirim sesi çalar; bitince [onDone]. */
-    fun play(ctx: Context, count: Int = 1, onDone: (() -> Unit)? = null) {
+    enum class Kind(val res: Int, val label: String) {
+        NOTIFY(R.raw.bildirim, "Bildirim"),
+        JOB(R.raw.is_geldi, "Yeni iş"),
+        CANCEL(R.raw.iptal, "İptal"),
+        CASH(R.raw.kasa, "Ödeme (kasa)"),
+    }
+
+    /** [count] kez [kind] sesini çalar; bitince [onDone]. */
+    fun play(ctx: Context, count: Int = 1, onDone: (() -> Unit)? = null) = play(ctx, Kind.NOTIFY, count, onDone)
+
+    fun play(ctx: Context, kind: Kind, count: Int = 1, onDone: (() -> Unit)? = null) {
         val app = ctx.applicationContext
         val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
@@ -50,18 +61,18 @@ object Tones {
         }
         next = {
             left--
-            playOnce(app) { if (left > 0) main.postDelayed({ next() }, 250) else finish() }
+            playOnce(app, kind) { if (left > 0) main.postDelayed({ next() }, 250) else finish() }
         }
         next()
     }
 
-    private fun playOnce(ctx: Context, done: () -> Unit) {
+    private fun playOnce(ctx: Context, kind: Kind, done: () -> Unit) {
         try {
-            val uri = RingtoneManager.getActualDefaultRingtoneUri(ctx, RingtoneManager.TYPE_NOTIFICATION)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val mp = MediaPlayer()
             mp.setAudioAttributes(attrs)
-            mp.setDataSource(ctx, uri)
+            ctx.resources.openRawResourceFd(kind.res).use { fd ->
+                mp.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+            }
             var called = false
             val end = { if (!called) { called = true; done() } }
             mp.setOnCompletionListener { it.release(); end() }
@@ -71,7 +82,7 @@ object Tones {
             // Uzun bildirim sesleri 2,5 sn'de kesilir
             main.postDelayed({ try { if (mp.isPlaying) { mp.stop(); mp.release() } } catch (_: Exception) {}; end() }, 2500)
         } catch (e: Exception) {
-            Recorder.log(ctx, "SES", "Bildirim sesi çalınamadı: ${e.message}")
+            Recorder.log(ctx, "SES", "${kind.label} sesi çalınamadı: ${e.message}")
             done()
         }
     }

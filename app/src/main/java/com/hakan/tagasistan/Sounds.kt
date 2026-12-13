@@ -1,30 +1,15 @@
 package com.hakan.tagasistan
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.MediaPlayer
 
-/** Kısa uygulama sesleri. */
+/** Kısa uygulama sesleri (hepsi [Tones] üzerinden, Android Auto'da araç hoparlöründen çalar). */
 object Sounds {
-    /** Bankadan para gelince çalan yazar kasa sesi (~1,3 sn). */
-    fun cashRegister(ctx: Context) {
-        try {
-            val mp = MediaPlayer()
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            ctx.resources.openRawResourceFd(R.raw.kasa).use { fd ->
-                mp.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
-            }
-            mp.setOnCompletionListener { it.release() }
-            mp.setOnErrorListener { p, _, _ -> p.release(); true }
-            mp.prepare()
-            mp.start()
-        } catch (e: Exception) {
-            Recorder.log(ctx, "SES", "Kasa sesi çalınamadı: ${e.message}")
-        }
-    }
+    /** Para geldi / nakit ödendi: yazar kasa sesi. */
+    fun cashRegister(ctx: Context) = Tones.play(ctx, Tones.Kind.CASH)
+
+    /** Yeni iş (teklif) geldi. */
+    fun newJob(ctx: Context) = Tones.play(ctx, Tones.Kind.JOB)
+
+    /** Yolcu işi iptal etti. */
+    fun cancelled(ctx: Context) = Tones.play(ctx, Tones.Kind.CANCEL)
 }

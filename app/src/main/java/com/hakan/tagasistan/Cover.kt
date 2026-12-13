@@ -72,6 +72,10 @@ class Cover(
         val offerMin: Int? = null,
         /** İş yokken (bekleme): saat büyük çizilir. */
         val idle: Boolean = false,
+        /** İş iptal edilebilir (araç ekranında "İptal" düğmesi). */
+        val cancelable: Boolean = false,
+        /** İptal sebebi soruluyor: kart düğmeleri alt alta dizilir. */
+        val cancelPicking: Boolean = false,
     )
 
     companion object {
@@ -792,10 +796,15 @@ class Cover(
         show(actionRow, actions > 0)
 
         cardBtnRow.removeAllViews()
+        // Çok düğme (iptal sebepleri): alt alta, tam genişlik
+        val stacked = s.cardButtons.size > 2
+        cardBtnRow.orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         s.cardButtons.forEachIndexed { i, b ->
             val accept = offer && b.color == GREEN
             val v = roundButton(b.label, b.color == GREEN, b.icon, b.color, if (offer) 18 else 16) { cardActions.getOrNull(i)?.action?.invoke() }
-            cardBtnRow.addView(v, LinearLayout.LayoutParams(0, dp(if (offer) 60 else 56), if (accept) 2f else 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+            val lp = if (stacked) LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply { setMargins(0, dp(3), 0, dp(3)) }
+                else LinearLayout.LayoutParams(0, dp(if (offer) 60 else 56), if (accept) 2f else 1f).apply { setMargins(dp(3), 0, dp(3), 0) }
+            cardBtnRow.addView(v, lp)
         }
         show(cardBtnRow, s.cardButtons.isNotEmpty())
     }

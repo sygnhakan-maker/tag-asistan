@@ -130,12 +130,15 @@ class Speaker(
      * [chime]: gizli modda bildirim sesi çal. Gizli modda yalnız yeni iş gelince çalar; geri kalan her şey sessizdir
      * (yazı perdede ve araç ekranında görünür). Ödeme için kasa sesi ayrıca çalınır.
      */
-    fun say(text: String, onDone: (() -> Unit)? = null, always: Boolean = false, chime: Boolean = false) {
+    fun say(
+        text: String, onDone: (() -> Unit)? = null, always: Boolean = false, chime: Boolean = false,
+        tone: Tones.Kind = Tones.Kind.NOTIFY,
+    ) {
         if (!always && quiet()) {
             lastQuiet = text
             if (chime) {
-                Recorder.log(appCtx, "SES", "Gizli mod (bildirim sesi): $text")
-                Tones.play(appCtx, 1, onDone)
+                Recorder.log(appCtx, "SES", "Gizli mod (${tone.label} sesi): $text")
+                Tones.play(appCtx, tone, 1, onDone)
             } else {
                 Recorder.log(appCtx, "SES", "Gizli mod (sessiz): $text")
                 onDone?.let { main.post(it) }
