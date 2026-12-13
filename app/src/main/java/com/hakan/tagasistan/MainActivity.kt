@@ -293,6 +293,7 @@ class MainActivity : Activity() {
         c.addView(tv(Reports.text(t), 14f).apply { typeface = Typeface.MONOSPACE; setPadding(0, dp(10), 0, 0) })
 
         col.addView(tv("Raporlar otomatik kaydedilir: vardiya bitince günlük, hafta ve ay dolunca haftalık ve aylık (Belgeler/Asistan/Raporlar; kayıt zip'leri Belgeler/Asistan/Debug).", 12f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
+        col.addView(button("Asistan klasörünü aç", card) { openAsistanFolder() })
         col.addView(button("Paylaş", blue) {
             val files = Reports.export(this, t)
             toast("Kaydedildi: Belgeler/Asistan/Raporlar")
@@ -622,6 +623,7 @@ class MainActivity : Activity() {
         col.addView(sw("Ekran görüntüsü de al", prefs.screenshots) { prefs.screenshots = it })
         col.addView(tv("Kayıt: ${Recorder.sizeKb(this)} KB · ${Recorder.shotCount(this)} görüntü", 13f, false, dim))
         col.addView(button("Kayıtları paylaş (zip)", blue) { shareZip() })
+        col.addView(button("Asistan klasörünü aç", card) { openAsistanFolder() })
         col.addView(button("Kayıtları temizle", card) {
             AlertDialog.Builder(this).setMessage("Kayıt tutucu dosyaları silinsin mi? (Raporlar ve işler silinmez)")
                 .setPositiveButton("Sil") { _, _ -> Recorder.clear(this); showTab(3) }
@@ -795,6 +797,24 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------ görünüm yardımcıları
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    /** Dosyalar uygulamasını Belgeler/Asistan klasöründe açar (Raporlar ve Debug burada). */
+    private fun openAsistanFolder() {
+        // Klasör henüz yoksa açılamaz: içine küçük bir bilgi dosyası yaz.
+        PublicFiles.save(this, PublicFiles.REPORTS, "okubeni.txt", "text/plain") {
+            it.write("TAG Asistan raporları bu klasöre, kayıt zip dosyaları Debug klasörüne yazılır.\n".toByteArray())
+        }
+        val dir = android.provider.DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents", "primary:Documents/Asistan")
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(dir, android.provider.DocumentsContract.Document.MIME_TYPE_DIR)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (e: Exception) {
+            toast("Dosyalar uygulamasında aç: ${PublicFiles.WHERE}")
+        }
+    }
+
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
     private fun money(v: Double) = "₺" + String.format(tr, "%,d", v.roundToInt())
     private fun km(v: Double) = String.format(tr, "%.1f km", v)
