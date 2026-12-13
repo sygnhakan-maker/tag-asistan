@@ -1,5 +1,7 @@
 # TAG Asistan
 
+> **v0.9.2** · Yol tarifi sağlamlaştırıldı: Martı'da Yol Tarifi'ne basıldığında Haritalar rotayı göstermezse (ana ekranında kalırsa) asistan bırakmaz; düğmeye bir kez daha basar, yine açılmazsa Martı'nın yazdığı adrese doğrudan navigasyon açar ve "adresi kontrol et" der. "Martı'dan sen aç" ancak hiçbiri tutmazsa söylenir. Mesajdan sonra arama için sohbet kapatılıp yeniden açılmaz. Güncelleme dosyası yayın sırasında bulunamazsa indirme yeniden denenir.
+>
 > **v0.9.1** · Perde: üst bildirim şeridi dahil tam ekran, kutular yarı saydam koyu, alt düğmeler yalnız simge (yeşil direksiyon = Müsait, sarı fincan = Meşgul, iğne = Harita). Düğmeye basınca titreşim + "yapılıyor… / tamam / olmadı: neden" yazısı; çift basış sayılmaz. Perdeyi kaldırırsan baloncuğa basana ya da yeni teklif gelene kadar geri gelmez. Senin yaptığın görüşme ekrandayken ve Martı'da elle iş yaparken akışlar bekler; aramayı sen kapattıysan ya da yolcuyla kendin görüştüysen o işte bir daha otomatik aranmaz. Kuş uçuşu yolcunun yanındayken Haritalar uzun yol gösteriyorsa "yolcu yakında" diye haber verilir.
 >
 > **v0.9.0** · Yol tarifi hep Martı'dan alınır (tam adres): önce Haritalar'daki eski rota kapatılır ve kapandığı görülür, Martı'da Yol Tarifi'ne basılır, önizlemeden adres ve ücretli geçiş okunur (ücretliyse ücretsiz rotaya çevrilir, yaka değişiyorsa önce köprü), Başla'ya basılır, navigasyonun başladığı görülünce asistana dönülür. Adımlar ekran oturmadan ilerlemez; pasif düğmeye basılmış sayılmaz.

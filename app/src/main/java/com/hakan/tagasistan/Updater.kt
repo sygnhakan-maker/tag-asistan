@@ -31,13 +31,23 @@ object Updater {
     }
 
     /** Ağ işlemi: APK'yı indirir. */
-    fun download(ctx: Context): File? = try {
-        val f = File(ctx.cacheDir, "TagAsistan_guncelleme.apk")
-        f.writeBytes(get(BASE + "TagAsistan.apk"))
-        f
-    } catch (e: Exception) {
-        Recorder.log(ctx, "GÜNCELLEME", "İndirilemedi: ${e.message}")
-        null
+    fun download(ctx: Context): File? {
+        // Yeni sürüm yayınlanırken dosya birkaç saniyeliğine yerinde olmaz (13.12 22:03 kaydı: HTTP 404):
+        // hemen vazgeçilmez, aralıklı olarak yeniden denenir.
+        var last = ""
+        for (attempt in 1..4) {
+            try {
+                val f = File(ctx.cacheDir, "TagAsistan_guncelleme.apk")
+                f.writeBytes(get(BASE + "TagAsistan.apk"))
+                if (attempt > 1) Recorder.log(ctx, "GÜNCELLEME", "İndirildi ($attempt. denemede)")
+                return f
+            } catch (e: Exception) {
+                last = e.message ?: "?"
+                if (attempt < 4) try { Thread.sleep(8000) } catch (_: InterruptedException) { break }
+            }
+        }
+        Recorder.log(ctx, "GÜNCELLEME", "İndirilemedi: $last")
+        return null
     }
 
     fun install(ctx: Context, apk: File) {

@@ -119,6 +119,8 @@ class MartiAccessibilityService : AccessibilityService() {
         var startAt = 0L           // Başla'ya basıldı / doğrudan başlatıldı
         var started = false        // navigasyonun başladığı ekranda görüldü
         var leaveToDriver = false  // Başla'ya basılmayacak, sürücü seçecek
+        var retry = false          // ilk basışta Haritalar rota göstermedi: Yol Tarifi'ne bir kez daha basılacak
+        var fallback = false       // ikinci basış da tutmadı: adrese doğrudan navigasyon açılacak
     }
     private var routeRun: RouteRun? = null
     /** Bu iş için alış navigasyonu başlatıldı (Haritalar'ın kalan mesafesi artık bu işe ait). */
@@ -196,6 +198,8 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Bu ana kadar yeni navigasyon başlamış görünürse asistana (Martı + perde) geri dönülür. */
     private var returnAfterNavUntil = 0L
     private var lastMapsNavAt = 0L
+    /** Haritalar'ın son navigasyon bildirimi ("Navigasyon başlatılıyor…", sokak adı). */
+    private var mapsNavNotifAt = 0L
     private var navStartedAt = 0L
     private var backToMapsPending = false
     private var dialPendingUntil = 0L
@@ -483,6 +487,8 @@ class MartiAccessibilityService : AccessibilityService() {
         val big = ex?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: ""
         val sub = ex?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString() ?: ""
         if (watched) Recorder.log(this, "BİLDİRİM $pkg", "başlık=$title | metin=$text | uzun=$big | alt=$sub")
+        // "Navigasyonu devam ettir" yarıda kalmış rotanın hatırlatmasıdır, navigasyon sürmüyor demektir
+        if (pkg == MAPS && title.isNotBlank() && !title.contains("devam ettir", true)) mapsNavNotifAt = System.currentTimeMillis()
         if (Recorder.isBank(pkg)) {
             val raw = listOf(title, text, big, sub).filter { it.isNotBlank() }.distinct().joinToString(" · ")
             Expenses.fromBankNotification(this, pkg, raw)?.let { msg ->
@@ -1122,8 +1128,11 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     /** Martı'yı öne getirip ana yolculuk paneline döner (sohbet, planlayıcı, pencereleri kapatır). */
-    private fun sheetSteps(optional: Boolean = false): List<Step> {
+    private fun sheetSteps(optional: Boolean = false, chatOk: Boolean = false): List<Step> {
         var attempt = 0
+        // chatOk: sohbet zaten açıksa orada kalınır ("Yolcuyu Ara" sohbetin içinde; 13.12 22:08 kaydında
+        // mesajdan sonra sohbet kapatılıp arama için yeniden açıldı, 5 sn boşa gitti)
+        fun inChat() = chatOk && martiTop() && MartiScreen.isChat(mt())
         return listOf(
             Step("Martı öne",
                 act = { if (!martiTop()) bringMarti() },
@@ -1135,9 +1144,10 @@ class MartiAccessibilityService : AccessibilityService() {
             Step("Ana panel",
                 act = {
                     val a = attempt++
-                    if (!martiTop() || (a >= 3 && a % 2 == 1)) bringMarti() else leaveSubScreens()
+                    if (inChat()) { /* sohbet açık: olduğu yerde kal */ }
+                    else if (!martiTop() || (a >= 3 && a % 2 == 1)) bringMarti() else leaveSubScreens()
                 },
-                done = { val t = mt(); MartiScreen.isTripSheet(t) || MartiScreen.isCodeScreen(t) },
+                done = { val t = mt(); MartiScreen.isTripSheet(t) || MartiScreen.isCodeScreen(t) || inChat() },
                 doneMs = 2500, tries = 7, optional = optional),
         )
     }
@@ -1450,16 +1460,82 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     /** Navigasyon gerçekten sürüyor mu? (Önizleme kapanmış, "Navigasyonu kapat" bir süredir ekranda.) */
-    private fun navRunning(): Boolean {
+    private fun navRunning(rr: RouteRun): Boolean {
         if (pendingNav != null) return false
         val t = mapsTexts()
-        return held("r.navOn", mapsNavOn(t) && !mapsPreviewOn(t), 1500)
+        if (held("r.navOn", mapsNavOn(t) && !mapsPreviewOn(t), 1500)) return true
+        // Doğrudan başlatılan navigasyon: ekranı okunamasa da Haritalar'ın navigasyon bildirimi geldiyse başlamıştır
+        return rr.direct && rr.startAt > 0 && mapsNavNotifAt > rr.startAt + 500
+    }
+
+    private fun routeButtonEnabled(): Boolean = martiRouteButton()?.let { clickTarget(it)?.isEnabled } == true
+
+    /** Yol Tarifi'ne basıldıktan sonra Haritalar öne gelip rota ekranını (önizleme / navigasyon) gösterdi mi? */
+    private fun routeShown(): Boolean = topPackage() == MAPS && mapsRouteUi(mapsTexts())
+
+    private fun pressMartiRoute(rr: RouteRun, again: Boolean) {
+        val t = mt()
+        rr.dropLeg = phase == Tracker.Phase.DROPOFF || MartiScreen.hasFinishButton(t)
+        readLegs(t)
+        rr.martiKm = legKm
+        rr.martiAddr = if (rr.dropLeg) Nav.dropAddr else Nav.pickupAddr
+        val ok = martiRouteButton()?.let { clickNode(it) } == true
+        rr.pressedAt = System.currentTimeMillis()
+        lastRouteLeg = if (rr.dropLeg) Tracker.Phase.DROPOFF else Tracker.Phase.PICKUP
+        lastRouteAt = rr.pressedAt
+        heldSince.remove("r.previewAny")
+        routeLog("Martı'da Yol Tarifi'ne ${if (again) "yeniden " else ""}${if (ok) "basıldı" else "basılamadı"} " +
+            "(${if (rr.dropLeg) "varış" else "alış"})")
+    }
+
+    /** Basıştan sonra rota ekranı gelmedi: ekranda ne olduğunu kayda yaz (sonraki incelemede neden görülsün). */
+    private fun routeMiss(rr: RouteRun, which: String) {
+        val t = mapsTexts()
+        routeLog("Yol tarifi açılmadı ($which) · üstteki uygulama: ${topPackage() ?: "?"} · Haritalar: " +
+            when {
+                t.isEmpty() -> "ekranda yok"
+                mapsRouteUi(t) -> "rota ekranı var ama üstte değil"
+                else -> "rota yok (${t.take(4).joinToString(" / ").take(80)})"
+            } + " · navigasyon bildirimi: " +
+            (if (rr.pressedAt > 0 && mapsNavNotifAt > rr.pressedAt) "geldi" else "gelmedi"))
+        rootOf(MAPS)?.let { Recorder.tree(this, it, MAPS, "rota_acilmadi") }
+    }
+
+    /**
+     * Martı'nın düğmesi iki denemede de Haritalar'da rota açmadı (13.12 22:08 kaydı: Haritalar ana ekranında kaldı).
+     * Sürücü rotasız kalmasın: Martı'nın ekranda yazdığı adrese doğrudan navigasyon açılır. Adres kısaltılmış
+     * olabildiği için sürücüye "adresi kontrol et" denir.
+     */
+    private fun directFallback(rr: RouteRun) {
+        val addr = if (rr.dropLeg) Nav.dropAddr else Nav.pickupAddr
+        val target = Nav.verified(rr.dropLeg, Tracker.lastLocation, rr.martiKm ?: legKm)
+        fun giveUp(why: String) {
+            rr.aborted = true
+            routeLog("Yedek rota açılamadı: $why")
+            speaker?.say("Yol tarifi açılmadı. Martı'dan sen aç.")
+            sayStatus("Yol tarifi alınamadı: Martı'dan sen aç")
+        }
+        if (target == null && addr.isBlank()) return giveUp("adres bilinmiyor")
+        routeLog("Martı'nın yol tarifi açılmadı: " + (if (target != null) "adresin konumuna" else "adres yazısına") +
+            " doğrudan navigasyon açılıyor · ${MartiScreen.shortAddress(addr)}")
+        speaker?.say("Yol tarifi Martı'dan açılmadı, adrese göre açıyorum. Adresi kontrol et.")
+        sayStatus("Rota adrese göre açıldı, adresi kontrol et")
+        rr.direct = true; rr.plan = PLAN_GO
+        mapsStartDirect = true; staleStartLogged = false
+        rr.startAt = System.currentTimeMillis()
+        // Alış hep aynı yakadadır: köprü planı denenmez. Varışta kendi rota planı (ücretsiz / önce köprü) uygulanır.
+        val ok = if (rr.dropLeg) navigate(target, addr) else {
+            if (prefs.ownRoute) tollWatchUntil = rr.startAt + 90_000
+            startNav(target, addr, avoidTolls = prefs.ownRoute)
+        }
+        if (!ok) giveUp("Haritalar başlatılamadı")
     }
 
     /**
      * Yol tarifi adımları (hepsi ekranda gördüğüyle ilerler, sabit süreyle değil):
      *  1) Haritalar'da açık rota varsa kapat, kapandığını gör
-     *  2) Martı'da doğru yolcunun panelini gör, Yol Tarifi'ne bas
+     *  2) Martı'da doğru yolcunun panelini gör, Yol Tarifi'ne bas; Haritalar rota göstermezse bir kez daha bas,
+     *     yine göstermezse Martı'nın yazdığı adrese doğrudan navigasyon aç (sürücü rotasız kalmaz)
      *  3) Haritalar'da önizlemeyi bekle, tam adresi ve ücretli geçişi oku, karar ver
      *  4) Başla'ya bas, navigasyonun başladığını gör, asistana dön
      * Bir adım tutmazsa kalan adımlar atlanır (yanlış ekranda düğmeye basılmaz).
@@ -1506,30 +1582,33 @@ class MartiAccessibilityService : AccessibilityService() {
                 act = { if (!martiTop()) bringMarti() else leaveSubScreens() },
                 done = { held("r.sheet", martiTop() && sheetForRoute(), 900) },
                 doneMs = 3500, tries = 5, onMiss = { speaker?.say("Martı panelini bulamadım, yol tarifini alamadım.") }),
+            // 13.12 22:08 kaydı: düğmeye basıldı, Haritalar öne geldi ama ana ekranında kaldı (rota açılmadı);
+            // asistan tek denemede bırakıp "Martı'dan sen aç" dedi. Artık: bir kez daha basılır, yine olmazsa
+            // adrese doğrudan navigasyon açılır. Sürücüye ancak hiçbiri tutmazsa bırakılır.
             st("Yol Tarifi'ne bas",
-                ready = { martiTop() && sheetForRoute() && martiRouteButton()?.let { clickTarget(it)?.isEnabled } == true },
-                act = {
-                    val t = mt()
-                    rr.dropLeg = phase == Tracker.Phase.DROPOFF || MartiScreen.hasFinishButton(t)
-                    readLegs(t)
-                    rr.martiKm = legKm
-                    rr.martiAddr = if (rr.dropLeg) Nav.dropAddr else Nav.pickupAddr
-                    val ok = martiRouteButton()?.let { clickNode(it) } == true
-                    rr.pressedAt = System.currentTimeMillis()
-                    lastRouteLeg = if (rr.dropLeg) Tracker.Phase.DROPOFF else Tracker.Phase.PICKUP
-                    lastRouteAt = rr.pressedAt
-                    heldSince.remove("r.previewAny")
-                    routeLog("Martı'da Yol Tarifi'ne ${if (ok) "basıldı" else "basılamadı"} (${if (rr.dropLeg) "varış" else "alış"})")
-                },
-                done = { topPackage() == MAPS && mapsRouteUi(mapsTexts()) },
-                readyMs = 6000, doneMs = 7000, tries = 2,
-                onMiss = { speaker?.say("Yol tarifi açılmadı. Martı'dan sen aç.") }),
+                ready = { martiTop() && sheetForRoute() && routeButtonEnabled() },
+                act = { pressMartiRoute(rr, again = false) },
+                done = { routeShown() },
+                readyMs = 6000, doneMs = 6000, tries = 1, fatal = false,
+                onMiss = { rr.retry = true; routeMiss(rr, "ilk basış"); sayStatus("Yol tarifi açılmadı, yeniden deneniyor") }),
+            st("Panele dön (2. deneme)",
+                act = { if (rr.retry) { if (!martiTop()) bringMarti() else leaveSubScreens() } },
+                done = { !rr.retry || held("r.sheet2", martiTop() && sheetForRoute(), 900) },
+                doneMs = 3500, tries = 4, fatal = false),
+            st("Yol Tarifi'ne yeniden bas",
+                ready = { !rr.retry || (martiTop() && sheetForRoute() && routeButtonEnabled()) },
+                act = { if (rr.retry) pressMartiRoute(rr, again = true) },
+                done = { !rr.retry || routeShown() },
+                readyMs = 4000, doneMs = 6000, tries = 1, fatal = false,
+                onMiss = { rr.fallback = true; routeMiss(rr, "ikinci basış") }),
+            st("Adrese doğrudan rota", act = { if (rr.fallback) directFallback(rr) }),
             st("Rota önizlemesi",
                 ready = {
                     val t = mapsTexts()
-                    held("r.preview", topPackage() == MAPS && (mapsPreviewReady(t) || (mapsNavOn(t) && !mapsPreviewOn(t))), 1200)
+                    rr.direct ||
+                        held("r.preview", topPackage() == MAPS && (mapsPreviewReady(t) || (mapsNavOn(t) && !mapsPreviewOn(t))), 1200)
                 },
-                act = { decideRoute(rr) }, readyMs = 20_000,
+                act = { if (!rr.direct) decideRoute(rr) }, readyMs = 20_000,
                 onMiss = { speaker?.say("Haritalar rotayı göstermedi. Kontrol et.") }),
             st("Ücretsiz rota",
                 act = { if (rr.plan == PLAN_AVOID) pressAvoidTolls() },
@@ -1545,16 +1624,19 @@ class MartiAccessibilityService : AccessibilityService() {
                         held("r.start", topPackage() == MAPS && mapsPreviewReady(mapsTexts()), 700)
                 },
                 act = { pressStart(rr) },
-                done = { rr.leaveToDriver || navRunning() },
+                done = { rr.leaveToDriver || navRunning(rr) },
                 readyMs = 8000, doneMs = 9000, tries = 3,
-                onMiss = { speaker?.say("Navigasyon başlamadı. Haritalar'da Başla'ya sen bas.") }),
+                onMiss = {
+                    speaker?.say(if (rr.direct) "Navigasyon başlamadı. Haritalar'ı kontrol et."
+                        else "Navigasyon başlamadı. Haritalar'da Başla'ya sen bas.")
+                }),
             st("Navigasyon başladı", act = {
                 if (!rr.leaveToDriver) {
                     rr.started = true
                     navStartedAt = rr.startAt - 2500
                     lastMapsNavAt = System.currentTimeMillis()
                     if (!rr.dropLeg && rr.plan != PLAN_BRIDGE) pickupNavAt = rr.startAt
-                    routeLog("Navigasyon başladı (ekrandan doğrulandı)" +
+                    routeLog("Navigasyon başladı (" + (if (rr.fallback) "adrese doğrudan, " else "") + "doğrulandı)" +
                         (Nav.mapsEtaMin?.takeIf { Nav.mapsAt > rr.startAt }?.let { " · $it dk" } ?: "") +
                         (Nav.mapsKm?.takeIf { Nav.mapsAt > rr.startAt }?.let { " · ${fmtKm(it)} km" } ?: ""))
                 }
@@ -1569,7 +1651,8 @@ class MartiAccessibilityService : AccessibilityService() {
                 },
                 done = { !rr.started || !prefs.cover || !KeepAwakeService.running || martiTop() },
                 doneMs = 4000, tries = 2, fatal = false),
-            st("Rota tamam", act = { sayStatus(""); scheduleCover() }),
+            // Yedek yolla açıldıysa "adresi kontrol et" yazısı perdede kalır
+            st("Rota tamam", act = { if (!rr.fallback) sayStatus(""); scheduleCover() }),
         )
     }
 
@@ -1692,7 +1775,7 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Yolcuyu arama adımları: ana panel → sohbet → Yolcuyu ara → hoparlör → arama bitince Martı. */
     private fun callSteps(why: String): List<Step> {
         var pressedAt = 0L
-        return sheetSteps() + listOf(
+        return sheetSteps(chatOk = true) + listOf(
             Step("Yolcuyu ara",
                 act = {
                     pressedAt = System.currentTimeMillis()
