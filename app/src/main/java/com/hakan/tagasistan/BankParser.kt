@@ -10,7 +10,7 @@ package com.hakan.tagasistan
  *  - Gelen para: "... hesabınıza ... adlı göndericiden/kişiden ... TL ... gelmiştir / yapıldı" gibi.
  */
 object BankParser {
-    enum class Type { IN, OUT_CARD, OUT_TRANSFER, UNKNOWN }
+    enum class Type { IN, OUT_CARD, OUT_TRANSFER, OWN_DEPOSIT, UNKNOWN }
 
     data class Tx(val type: Type, val amount: Double?, val party: String?)
 
@@ -59,6 +59,10 @@ object BankParser {
         if (low.contains("harcama") || (low.contains("firmasında") && low.contains("kart"))) {
             if (low.contains("iade")) return Tx(Type.IN, amount, merchant(raw))
             return Tx(Type.OUT_CARD, amount, merchant(raw))
+        }
+        // ATM'den kendi hesabına para yatırma: yolcu ödemesi değildir
+        if (low.contains("para yatırma") || (low.contains("atm") && low.contains("yatır"))) {
+            return Tx(Type.OWN_DEPOSIT, amount, null)
         }
         val outgoing = low.contains("hesabınızdan") || low.contains("adlı alıcıya") || low.contains("gönderildi") ||
             low.contains("ödemeniz") || low.contains("çekildi") || low.contains("çekim")

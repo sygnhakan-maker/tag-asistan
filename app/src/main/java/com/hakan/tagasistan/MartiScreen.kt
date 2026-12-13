@@ -61,6 +61,8 @@ object MartiScreen {
 
     private fun fold(s: String) = s.uppercase(TR).replace('İ', 'I')
 
+    fun isDistrict(raw: String): Boolean = fold(raw.trim()).let { f -> DISTRICTS.any { fold(it) == f } }
+
     fun districtName(raw: String): String {
         val f = fold(raw.trim())
         DISTRICTS.firstOrNull { fold(it) == f }?.let { return it }

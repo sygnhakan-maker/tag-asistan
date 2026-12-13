@@ -77,7 +77,12 @@ object Expenses {
                 Recorder.log(ctx, "BANKA", "Giden transfer: ₺${amount ?: "?"}" + (tx.party?.let { " · $it" } ?: "") + " (gider sayılmadı)")
                 return null
             }
+            BankParser.Type.OWN_DEPOSIT -> {
+                Recorder.log(ctx, "BANKA", "ATM'den para yatırma: ₺${amount ?: "?"} (yolcu ödemesi sayılmadı)")
+                return null
+            }
             BankParser.Type.UNKNOWN -> {
+                if (raw.isBlank()) return null   // Enpara'nın boş özet bildirimi
                 Recorder.log(ctx, "BANKA", "Tanınmayan bildirim: $raw")
                 return null
             }
