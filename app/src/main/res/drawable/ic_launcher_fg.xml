@@ -1,22 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Uygulama simgesi ön katmanı: direksiyon + asistan yıldızı -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M43,72 L63,72 A9,9 0 0,0 63,54 L45,54 A9,9 0 0,1 45,36 L65,36" />
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="5"
-        android:pathData="M36,65 A7,7 0 1,1 36,79 A7,7 0 1,1 36,65 Z" />
-    <path
-        android:fillColor="#2F6FEB"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="5"
-        android:pathData="M72,29 A7,7 0 1,1 72,43 A7,7 0 1,1 72,29 Z" />
+    <!-- 200 birimlik çizim, 108dp tuvalin ortasındaki 62dp'ye sığdırılır (güvenli alan 66dp) -->
+    <group
+        android:translateX="23"
+        android:translateY="23"
+        android:scaleX="0.31"
+        android:scaleY="0.31">
+        <path
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="14"
+            android:pathData="M44,104 a56,56 0 1,0 112,0 a56,56 0 1,0 -112,0" />
+        <path
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="12"
+            android:strokeLineCap="round"
+            android:pathData="M47,98 Q100,76 153,98" />
+        <path
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="12"
+            android:strokeLineCap="round"
+            android:pathData="M100,116 V158" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M84,104 a16,16 0 1,0 32,0 a16,16 0 1,0 -32,0" />
+        <path
+            android:strokeColor="#12213D"
+            android:strokeWidth="9"
+            android:strokeLineJoin="round"
+            android:pathData="M150,22 l8,20 l20,8 l-20,8 l-8,20 l-8,-20 l-20,-8 l20,-8 z" />
+        <path
+            android:fillColor="#F2B84B"
+            android:pathData="M150,22 l8,20 l20,8 l-20,8 l-8,20 l-8,-20 l-20,-8 l20,-8 z" />
+    </group>
 </vector>

@@ -6,9 +6,13 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -444,21 +448,23 @@ class MainActivity : Activity() {
 
         if (Features.MARTI_AUTOMATION) {
             col.addView(section("Perde"))
-            col.addView(tv("Vardiya açıkken Martı'nın ve arama ekranının üstünü kilit ekranı gibi görünen bir ekranla örter. Kabul, yol tarifi, arama, kod ve bitir perdeden yapılır. Yukarı kaydırınca Haritalar açılır; baloncuğa dokununca perde geri gelir. Selfie ekranında perde kendiliğinden kalkar.", 13f, false, dim))
+            col.addView(tv("Vardiya açıkken Martı'nın ve arama ekranının üstünü kilit ekranı gibi görünen bir ekranla örter. Kabul, yol tarifi, arama, kod ve bitir perdeden yapılır. Yukarı kaydırınca Martı görünür, yana kaydırınca Haritalar açılır; baloncuğa dokununca perde geri gelir. Selfie ekranında perde kendiliğinden kalkar.", 13f, false, dim))
             col.addView(sw("Perde modu", prefs.cover) {
                 prefs.cover = it; MartiAccessibilityService.instance?.applyPrefs()
             })
-            col.addView(button("Perde arka planı: galeriden resim seç", card) {
+            col.addView(button("Perde arka plan resmi seç", card) {
                 try {
-                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE); type = "image/*"
                     }, REQ_BG)
                 } catch (_: Exception) { toast("Galeri açılamadı") }
             })
-            col.addView(button("Perde arka planını varsayılana döndür", card) {
+            col.addView(button("Resmi kaldır", card) {
+                prefs.coverWallpaper = ""
+                File(filesDir, Cover.WALLPAPER_FILE).delete()
                 File(filesDir, Cover.BG_FILE).delete()
                 MartiAccessibilityService.instance?.applyPrefs()
-                toast("Varsayılan arka plan")
+                toast("Perde arka plan resmi kaldırıldı")
             })
 
             col.addView(section("Yolcuya varınca"))
@@ -695,14 +701,56 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQ_BG || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
-        try {
-            contentResolver.openInputStream(uri)?.use { inp ->
-                File(filesDir, Cover.BG_FILE).outputStream().use { inp.copyTo(it) }
+        Thread {
+            val err = saveWallpaper(uri)
+            runOnUiThread {
+                if (err == null) {
+                    MartiAccessibilityService.instance?.applyPrefs()
+                    toast("Perde arka plan resmi değişti")
+                } else toast("Resim alınamadı: $err")
             }
-            MartiAccessibilityService.instance?.applyPrefs()
-            toast("Perde arka planı değişti")
-        } catch (e: Exception) {
-            toast("Resim alınamadı: ${e.message}")
+        }.start()
+    }
+
+    /**
+     * Seçilen resmi küçültüp (uzun kenar en çok ~1600 px) JPEG olarak uygulama klasörüne yazar.
+     * Arka planda çağrılır. Başarılıysa null, değilse hata metni döner.
+     */
+    private fun saveWallpaper(uri: Uri): String? {
+        try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return "resim okunamadı"
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            var bmp: Bitmap = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: return "resim okunamadı"
+            // Fotoğraf yan çekildiyse düzelt
+            val degrees = try {
+                contentResolver.openInputStream(uri)?.use { inp ->
+                    when (ExifInterface(inp).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                } ?: 0f
+            } catch (_: Exception) { 0f }
+            if (degrees != 0f) {
+                val m = Matrix()
+                m.postRotate(degrees)
+                bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            }
+            val out = File(filesDir, Cover.WALLPAPER_FILE)
+            val tmp = File(filesDir, Cover.WALLPAPER_FILE + ".tmp")
+            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+            if (out.exists()) out.delete()
+            if (!tmp.renameTo(out)) return "dosya yazılamadı"
+            prefs.coverWallpaper = out.absolutePath
+            return null
+        } catch (e: Throwable) {
+            return e.message ?: "bilinmeyen hata"
         }
     }
 

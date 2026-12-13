@@ -1,20 +1,20 @@
 package com.hakan.tagasistan
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.RadialGradient
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -22,6 +22,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
 import java.text.SimpleDateFormat
@@ -30,11 +31,11 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Perde: vardiya açıkken Martı'nın üstünü sade, kurumsal bir ekranla örter.
- *  - Üstte saat, tarih ve hava durumu (yağmur başlangıç/bitiş saatleri).
- *  - Ortada buzlu cam görünümlü iş kartı (durum, süre, adresler, ödeme).
- *  - Altta çizgi simgeli kısayol düğmeleri.
- *  - Yukarı ya da yana kaydırınca Haritalar'a geçilir ([onSwipe]).
+ * Perde: vardiya açıkken Martı'nın üstünü kilit ekranı görünümlü bir ekranla örter.
+ *  - Üstte büyük saat; sağında tarih ve hava durumu.
+ *  - Altında bildirim görünümlü kartlar (teklif / iş, yazışma, bugün, sıradaki ve aramalar).
+ *  - En altta sabit satır: Müsait/Meşgul, "Martı için yukarı kaydır", Harita.
+ *  - Yukarı kaydırınca Martı görünür ([onPeek]); yana kaydırınca Haritalar'a geçilir ([onSwipe]).
  * Martı arkada çalışmaya devam eder; düğmeler Martı'ya erişilebilirlik komutuyla basar.
  */
 class Cover(
@@ -59,21 +60,42 @@ class Cover(
         val payColor: Int = FG,
         /** Yolcuyla son yazışmalar ("Yolcu: ...", "Sen: ..."). */
         val chat: List<String> = emptyList(),
+        /** Kart başlığındaki kısa not (kalan süre / mesafe, geri sayım). */
+        val headNote: String = "",
+        /** Teklif kartı: karar sözü ("Kârlı iş" …). Doluysa kart teklif olarak çizilir. */
+        val verdict: String = "",
+        /** Teklifin net kazancı (TL) ve toplam süresi (dk): "kabul edersen" satırı için. */
+        val offerNet: Double? = null,
+        val offerMin: Int? = null,
+        /** İş yokken (bekleme): saat büyük çizilir. */
+        val idle: Boolean = false,
     )
 
     companion object {
-        val FG: Int = Color.rgb(240, 243, 248)
-        val DIM: Int = Color.argb(170, 240, 243, 248)
+        val FG: Int = Color.rgb(0xF2, 0xF5, 0xF9)
+        val DIM: Int = Color.rgb(0xC9, 0xD2, 0xDE)
+        val FAINT: Int = Color.rgb(0xA9, 0xB4, 0xC4)
         val GREEN: Int = Ui.SUCCESS
         val YELLOW: Int = Ui.WARNING
         val RED: Int = Ui.DANGER
         val BLUE: Int = Ui.ACCENT
-        val GRAY: Int = Color.argb(1, 0, 0, 0)          // "nötr" düğme işareti (cam görünümlü çizilir)
-        private val GLASS = Color.argb(178, 12, 17, 26)
-        private val GLASS_LIGHT = Color.argb(34, 255, 255, 255)
-        private val HAIRLINE = Color.argb(40, 255, 255, 255)
+        val GRAY: Int = Color.argb(1, 0, 0, 0)          // "nötr" düğme işareti
+        /** Eski sürümün arka plan dosyası (ayar boşsa hâlâ kullanılır). */
         const val BG_FILE = "perde_arka.jpg"
+        /** Ayarlardan seçilen resmin kaydedildiği dosya. */
+        const val WALLPAPER_FILE = "perde_arkaplan.jpg"
         private const val TAP_GUARD_MS = 900L
+
+        private val BG_SOLID = Color.rgb(0x0A, 0x0E, 0x16)
+        private val CARD = Color.argb(240, 0x18, 0x1E, 0x29)
+        private val KEY = Color.rgb(0x2B, 0x34, 0x45)
+        private val PILL = Color.argb(235, 0x1F, 0x27, 0x34)
+        private val BTN_GREEN = Color.rgb(0x15, 0x78, 0x4A)
+        private val BTN_RED = Color.rgb(0xB0, 0x34, 0x3A)
+        private val BTN_AMBER = Color.rgb(0x8A, 0x68, 0x14)
+        private val SOFT_GREEN = Color.rgb(0x5F, 0xD9, 0xA0)
+        private val SOFT_AMBER = Color.rgb(0xE8, 0xC5, 0x6A)
+        private val SOFT_RED = Color.rgb(0xFF, 0x8A, 0x8E)
     }
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -81,17 +103,22 @@ class Cover(
     private val h = Handler(Looper.getMainLooper())
     private val tr = Locale("tr", "TR")
     private val clockFmt = SimpleDateFormat("HH:mm", tr)
-    private val dateFmt = SimpleDateFormat("d MMMM EEEE", tr)
+    private val dateFmt = SimpleDateFormat("d MMM EEE", tr)
 
     var isShown = false
         private set
     var codeOpen = false
         private set
+
+    /** Bugünün toplamları (servis kendi önbelleğinden verir; perde diske bakmaz). */
+    var totals: Reports.Totals? = null
+
     private var shownAt = 0L
     private var lastSig = ""
     private var lastButtonsSig = "-"
     private var cardActions: List<Btn> = emptyList()
     private var shortcutActions: List<Btn> = emptyList()
+    private var compact = false
 
     private fun dp(v: Int) = (v * density).toInt()
     private fun dpf(v: Float) = v * density
@@ -102,175 +129,243 @@ class Cover(
         action()
     }
 
-    private fun tv(size: Float, color: Int = FG, face: Typeface = Ui.REGULAR) = TextView(ctx).apply {
+    private fun tv(size: Float, color: Int = FG, face: Typeface = Ui.REGULAR, shadow: Boolean = false) = TextView(ctx).apply {
         textSize = size; setTextColor(color); typeface = face
-        setShadowLayer(6f, 0f, 1f, Color.argb(90, 0, 0, 0))
+        if (shadow) setShadowLayer(6f, 0f, 1f, Color.argb(120, 0, 0, 0))
         includeFontPadding = false
-    }
-
-    private fun overline(text: String = "") = tv(11f, DIM, Ui.MEDIUM).apply {
-        this.text = text; letterSpacing = 0.12f; isAllCaps = true
-    }
-
-    private fun glass(radiusDp: Int, fill: Int = GLASS) = GradientDrawable().apply {
-        setColor(fill); cornerRadius = dpf(radiusDp.toFloat()); setStroke(dp(1).coerceAtLeast(1), HAIRLINE)
     }
 
     private fun mlp(top: Int = 0, bottom: Int = 0) = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
     ).apply { setMargins(0, dp(top), 0, dp(bottom)) }
 
-    // ------------------------------------------------------------ görünümler
+    private fun show(v: View, on: Boolean) { v.visibility = if (on) View.VISIBLE else View.GONE }
 
-    private val bgImage = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-    private val scrim = View(ctx).apply {
-        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.argb(110, 0, 0, 0), Color.argb(20, 0, 0, 0), Color.argb(150, 0, 0, 0)))
+    /** Durum rengini koyu zeminde okunan açık tona çevirir (yazı için). */
+    private fun soft(c: Int): Int = when (c) {
+        GREEN -> SOFT_GREEN
+        YELLOW -> SOFT_AMBER
+        RED -> SOFT_RED
+        else -> c
     }
 
-    // Üst bilgi: saat/tarih solda, hava sağda
-    private val clockTv = tv(68f, FG, Ui.LIGHT).apply {
+    /** Durum rengini beyaz yazılı düğme zeminine çevirir. */
+    private fun fillFor(c: Int): Int = when (c) {
+        0, GRAY -> KEY
+        GREEN -> BTN_GREEN
+        YELLOW -> BTN_AMBER
+        RED -> BTN_RED
+        else -> c
+    }
+
+    private fun money(v: Double) = "₺" + String.format(tr, "%,d", Math.round(v))
+
+    // ------------------------------------------------------------ arka plan
+
+    private val bgImage = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
+    private val scrim = View(ctx).apply { setBackgroundColor(Color.argb(128, 0, 0, 0)); visibility = View.GONE }
+    private var bgKey = "-"
+    private var hasWallpaper = false
+
+    // ------------------------------------------------------------ üst satır
+
+    private val clockTv = tv(84f, FG, Ui.LIGHT, shadow = true).apply {
         maxLines = 1; setSingleLine(true); letterSpacing = -0.02f
-        setAutoSizeTextTypeUniformWithConfiguration(36, 68, 2, android.util.TypedValue.COMPLEX_UNIT_SP)
+        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        setAutoSizeTextTypeUniformWithConfiguration(30, 84, 2, TypedValue.COMPLEX_UNIT_SP)
     }
-    private val dateTv = tv(15f, DIM, Ui.MEDIUM).apply { setPadding(dp(2), dp(4), 0, 0) }
-    private val wIcon = ImageView(ctx)
-    private val wTempTv = tv(28f, FG, Ui.LIGHT).apply { setPadding(dp(8), 0, 0, 0) }
-    private val wLabelTv = tv(13f, DIM, Ui.MEDIUM).apply { gravity = Gravity.END; setPadding(0, dp(4), 0, 0) }
-    private val wRainTv = tv(12.5f, FG).apply { gravity = Gravity.END; setPadding(0, dp(6), 0, 0) }
-    private val wNextTv = tv(12f, DIM).apply { gravity = Gravity.END; setPadding(0, dp(2), 0, 0) }
+    private val dateTv = tv(15f, FG, Ui.MEDIUM, shadow = true).apply { gravity = Gravity.END; maxLines = 1 }
+    private val weatherTv = tv(14f, DIM, Ui.REGULAR, shadow = true).apply {
+        gravity = Gravity.END; maxLines = 2; setPadding(0, dp(5), 0, 0)
+    }
+    private val rainTv = tv(12.5f, FAINT, Ui.REGULAR, shadow = true).apply {
+        gravity = Gravity.END; maxLines = 3; setPadding(0, dp(4), 0, 0)
+    }
 
     private val header = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
-        val left = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(clockTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(78)))
-            addView(dateTv)
-        }
         val right = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.END
-            setPadding(dp(8), dp(12), 0, 0)
-            val row = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL or Gravity.END
-                addView(wIcon, LinearLayout.LayoutParams(dp(28), dp(28)))
-                addView(wTempTv)
-            }
-            addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.END })
-            addView(wLabelTv); addView(wRainTv); addView(wNextTv)
+            setPadding(dp(6), dp(14), 0, 0)
+            addView(dateTv, mlp()); addView(weatherTv, mlp()); addView(rainTv, mlp())
         }
-        addView(left, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.35f))
+        addView(clockTv, LinearLayout.LayoutParams(0, dp(104), 2.2f))
         addView(right, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
     }
 
-    // Özet kartı: bugün ve sıradaki iş
-    private val todayTv = tv(14f, FG)
-    private val extraTv = tv(14f, FG).apply { setPadding(0, dp(6), 0, 0) }
-    private val smallCard = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL
-        background = glass(16)
-        setPadding(dp(16), dp(12), dp(16), dp(12))
-        addView(overline("Bugün"), mlp(bottom = 6))
-        addView(todayTv); addView(extraTv)
+    private fun setCompact(on: Boolean) {
+        if (compact == on) return
+        compact = on
+        clockTv.setAutoSizeTextTypeUniformWithConfiguration(30, if (on) 56 else 84, 2, TypedValue.COMPLEX_UNIT_SP)
+        val p = clockTv.layoutParams
+        p.height = dp(if (on) 70 else 104)
+        clockTv.layoutParams = p
+    }
+
+    // ------------------------------------------------------------ bildirim kartları
+
+    private class CardViews(val box: LinearLayout, val label: TextView, val note: TextView)
+
+    /** Bildirim görünümlü kart: mavi yuvarlak simge + kaynak adı + kısa not. */
+    private fun card(icon: Ico.Kind, label: String): CardViews {
+        val dot = ImageView(ctx).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.ACCENT) }
+            setImageDrawable(Ico(icon, Color.WHITE, 2.4f))
+            val p = dp(4); setPadding(p, p, p, p)
+        }
+        val labelTv = tv(13f, DIM, Ui.MEDIUM).apply { text = label; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        val noteTv = tv(13f, FAINT).apply { maxLines = 1; gravity = Gravity.END }
+        val head = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(dot, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(8) })
+            addView(labelTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(noteTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+        }
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+            addView(head, mlp(bottom = 8))
+        }
+        return CardViews(box, labelTv, noteTv)
+    }
+
+    private fun cardBg(top: Boolean, bottom: Boolean) = GradientDrawable().apply {
+        setColor(CARD)
+        val t = dpf(if (top) 28f else 6f)
+        val b = dpf(if (bottom) 28f else 6f)
+        cornerRadii = floatArrayOf(t, t, t, t, b, b, b, b)
+    }
+
+    private fun titleTv() = tv(17f, FG, Ui.MEDIUM)
+    private fun bodyTv() = tv(15f, DIM).apply { setLineSpacing(dpf(4f), 1f); setPadding(0, dp(4), 0, 0) }
+
+    // Ana kart: teklif / iş / durum
+    private val mainC = card(Ico.Kind.WHEEL, "Durum")
+    private val bigTv = titleTv()
+    private val linesTv = bodyTv()
+    private val projTv = tv(15f, FG, Ui.MEDIUM).apply { setPadding(0, dp(8), 0, 0) }
+    private val payTv = tv(15f, FG, Ui.MEDIUM).apply { setPadding(0, dp(8), 0, 0) }
+    private val noteTv = tv(14f, SOFT_AMBER, Ui.MEDIUM).apply { setPadding(0, dp(8), 0, 0) }
+    private val actionRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(14), 0, 0) }
+    private val cardBtnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, 0) }
+    private val mainCard: LinearLayout = mainC.box.apply {
+        addView(bigTv); addView(linesTv); addView(projTv); addView(payTv); addView(noteTv)
+        addView(actionRow); addView(cardBtnRow)
     }
 
     // Yazışma kartı
-    private val chatTv = tv(14f, FG).apply { setLineSpacing(dpf(4f), 1f) }
-    private val chatCard = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL
-        background = glass(16)
-        setPadding(dp(16), dp(12), dp(16), dp(12))
-        visibility = View.GONE
-        addView(overline("Yolcuyla yazışma"), mlp(bottom = 6))
-        addView(chatTv)
-    }
+    private val chatC = card(Ico.Kind.BELL, "Yolcuyla yazışma")
+    private val chatTv = tv(15f, FG).apply { setLineSpacing(dpf(4f), 1f) }
+    private val chatCard: LinearLayout = chatC.box.apply { visibility = View.GONE; addView(chatTv) }
 
-    // Ana iş kartı
-    private val dot = View(ctx).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.ACCENT) } }
-    private val captionTv = overline()
-    private val captionRow = LinearLayout(ctx).apply {
-        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        addView(dot, LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(8) })
-        addView(captionTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-    }
-    private val bigTv = tv(32f, FG, Ui.MEDIUM).apply { setPadding(0, dp(8), 0, dp(2)); letterSpacing = -0.01f }
-    private val divider = View(ctx).apply { setBackgroundColor(HAIRLINE) }
-    private val linesTv = tv(15f, FG).apply { setLineSpacing(dpf(5f), 1f) }
-    private val payTv = tv(15f, FG, Ui.MEDIUM).apply { setPadding(0, dp(10), 0, 0) }
-    private val noteTv = tv(13.5f, Ui.WARNING, Ui.MEDIUM).apply { setPadding(0, dp(10), 0, 0) }
-    private val cardBtnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(14), 0, 0) }
-    private val mainCard = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL
-        background = glass(22)
-        setPadding(dp(18), dp(16), dp(18), dp(18))
-        addView(captionRow); addView(bigTv)
-        addView(divider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply { setMargins(0, dp(10), 0, dp(10)) })
-        addView(linesTv); addView(payTv); addView(noteTv); addView(cardBtnRow)
-    }
+    // Bugün kartı
+    private val todayC = card(Ico.Kind.CHART, "Bugün")
+    private val todayTitleTv = titleTv()
+    private val todayBodyTv = bodyTv()
+    private val todayCard: LinearLayout = todayC.box.apply { addView(todayTitleTv); addView(todayBodyTv) }
 
-    // Kod kartı: dört hane kutusu + tuş takımı
-    private val codeTitleTv = overline("Yolcu kodu")
-    private val digitBoxes = List(4) {
-        tv(30f, FG, Ui.MEDIUM).apply { gravity = Gravity.CENTER }
-    }
+    // Sıradaki iş ve reddedilen aramalar
+    private val extraC = card(Ico.Kind.PHONE, "Sırada ve aramalar")
+    private val extraTv = tv(15f, DIM).apply { setLineSpacing(dpf(4f), 1f) }
+    private val extraCard: LinearLayout = extraC.box.apply { visibility = View.GONE; addView(extraTv) }
+
+    // Kod kartı: dört hane göstergesi + yuvarlak tuşlar
+    private val codeC = card(Ico.Kind.KEYPAD, "Kod girişi")
+    private val codeTitleTv = titleTv().apply { text = "Yolcu kodu"; gravity = Gravity.CENTER }
+    private val codeStatusTv = tv(14f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
+    private val digitBoxes = List(4) { tv(22f, FG, Ui.MEDIUM).apply { gravity = Gravity.CENTER } }
     private val digitRow = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-        setPadding(0, dp(12), 0, dp(10))
-        digitBoxes.forEach { addView(it, LinearLayout.LayoutParams(dp(58), dp(66)).apply { setMargins(dp(5), 0, dp(5), 0) }) }
+        setPadding(0, dp(14), 0, dp(10))
+        digitBoxes.forEach { addView(it, LinearLayout.LayoutParams(dp(48), dp(48)).apply { setMargins(dp(7), 0, dp(7), 0) }) }
     }
-    private val codeStatusTv = tv(13.5f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(10)) }
     private val keyBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    private val codeCard = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL
-        background = glass(22)
-        setPadding(dp(14), dp(16), dp(14), dp(14))
+    private val sendTv = tv(16.5f, Color.WHITE, Ui.MEDIUM).apply {
+        text = "Gönder"; gravity = Gravity.CENTER
+        background = Ui.pressable(ctx, BTN_GREEN, 28f)
+        setOnClickListener { guarded { sendCode() } }
+    }
+    private val codeCard: LinearLayout = codeC.box.apply {
         visibility = View.GONE
-        addView(codeTitleTv, mlp().apply { leftMargin = dp(4) })
-        addView(digitRow); addView(codeStatusTv); addView(keyBox)
+        addView(codeTitleTv, mlp()); addView(codeStatusTv, mlp()); addView(digitRow, mlp()); addView(keyBox, mlp())
+        addView(sendTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply { topMargin = dp(10) })
     }
 
-    private val shortcutRow = LinearLayout(ctx).apply {
-        orientation = LinearLayout.HORIZONTAL
+    private val cards: List<LinearLayout> = listOf(mainCard, codeCard, chatCard, todayCard, extraCard)
+
+    private val cardBox = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        cards.forEach { addView(it, mlp(bottom = 3)) }
+    }
+
+    /** Grubun dış köşeleri 28dp, kartlar arası köşeler 6dp. */
+    private fun regroup() {
+        val vis = cards.filter { it.visibility == View.VISIBLE }
+        vis.forEachIndexed { i, v -> v.background = cardBg(i == 0, i == vis.size - 1) }
+    }
+
+    private val scroll = ScrollView(ctx).apply {
+        isVerticalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_NEVER
+        isFillViewport = false
+        addView(cardBox, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+    }
+
+    // ------------------------------------------------------------ alt satır
+
+    private fun pill() = tv(14f, FG, Ui.MEDIUM).apply {
+        gravity = Gravity.CENTER; maxLines = 1
+        background = Ui.pressable(ctx, PILL, 26f)
+        minHeight = dp(52); minWidth = dp(64)
+        setPadding(dp(16), 0, dp(18), 0)
+        compoundDrawablePadding = dp(7)
+        visibility = View.INVISIBLE
+    }
+
+    private var leftIdx = -1
+    private var rightIdx = -1
+    private val leftPill = pill().apply {
+        setOnClickListener { guarded { shortcutActions.getOrNull(leftIdx)?.action?.invoke() } }
+    }
+    private val rightPill = pill().apply {
+        setOnClickListener { guarded { shortcutActions.getOrNull(rightIdx)?.action?.invoke() } }
+    }
+    private val lockHint = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
-        setPadding(0, dp(16), 0, dp(4))
-    }
-
-    private val hintTv = tv(12f, DIM).apply {
-        text = "Haritalar için yukarı kaydırın"
-        gravity = Gravity.CENTER_VERTICAL
-        setCompoundDrawablesRelative(Ui.icon(ctx, Ico.Kind.UP, DIM, 14f, 2f), null, null, null)
-        compoundDrawablePadding = dp(6)
-    }
-    private val peekTv = tv(12f, FG, Ui.MEDIUM).apply {
-        text = "Martı'yı göster"
-        background = Ui.pressable(ctx, GLASS_LIGHT, 14f)
-        setPadding(dp(12), dp(8), dp(12), dp(8))
+        minimumHeight = dp(52)
+        val icon = ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.LOCK, FG, 1.9f)) }
+        addView(icon, LinearLayout.LayoutParams(dp(20), dp(20)))
+        addView(tv(12f, DIM, Ui.MEDIUM, shadow = true).apply {
+            text = "Martı için yukarı kaydır"; gravity = Gravity.CENTER; maxLines = 2
+            setPadding(dp(4), dp(4), dp(4), 0)
+        })
+        contentDescription = "Martı'yı göster"
         setOnClickListener { guarded(onPeek) }
     }
     private val bottomRow = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(12), 0, 0)
-        addView(hintTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        addView(peekTv)
+        setPadding(0, dp(10), 0, 0)
+        addView(leftPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(lockHint, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(rightPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
 
     private val content = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(20), dp(44), dp(20), dp(18))
-        addView(header)
-        addView(View(ctx), LinearLayout.LayoutParams(1, 0, 1f))
-        addView(smallCard, mlp(bottom = 10))
-        addView(chatCard, mlp(bottom = 10))
-        addView(mainCard, mlp())
-        addView(codeCard, mlp())
-        addView(shortcutRow, mlp())
+        setPadding(dp(16), dp(44), dp(16), dp(16))
+        addView(header, mlp())
+        addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(14) })
         addView(bottomRow, mlp())
     }
 
+    // ------------------------------------------------------------ selfie
+
     // Selfie: ortası şeffaf pencere, altta kamera görünür (yüzünü görürsün), üst ve alt koyu bant
     private val selfieTitle = tv(18f, FG, Ui.MEDIUM).apply { gravity = Gravity.CENTER }
-    private val selfieInfo = tv(14.5f, Ui.WARNING).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
+    private val selfieInfo = tv(14.5f, SOFT_AMBER).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
     private val selfieBtns = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
     private var selfieActions: List<Btn> = emptyList()
     private val selfieLayer = LinearLayout(ctx).apply {
@@ -295,16 +390,13 @@ class Cover(
     var selfieOpen = false
         private set
 
-    /** Büyük, tam genişlikte düğme (kart ve selfie). */
-    private fun wideButton(b: Btn, onTap: () -> Unit) = tv(16.5f, Color.WHITE, Ui.MEDIUM).apply {
-        text = b.label; gravity = Gravity.CENTER
-        val neutral = b.color == 0 || b.color == GRAY
-        background = if (neutral) Ui.pressable(ctx, GLASS_LIGHT, 14f, HAIRLINE) else Ui.pressable(ctx, b.color, 14f)
-        b.icon?.let {
-            setCompoundDrawablesRelative(Ui.icon(ctx, it, Color.WHITE, 20f, 2.1f), null, null, null)
-            compoundDrawablePadding = dp(8)
-        }
-        setShadowLayer(0f, 0f, 0f, 0)
+    /** Tam yuvarlak köşeli büyük düğme (kart ve selfie). */
+    private fun roundButton(label: String, fill: Int, maxSp: Int = 16, onTap: () -> Unit) = tv(maxSp.toFloat(), Color.WHITE, Ui.MEDIUM).apply {
+        text = label; gravity = Gravity.CENTER
+        maxLines = 1; setSingleLine(true)
+        setPadding(dp(8), 0, dp(8), 0)
+        setAutoSizeTextTypeUniformWithConfiguration(11, maxSp, 1, TypedValue.COMPLEX_UNIT_SP)
+        background = Ui.pressable(ctx, fill, 30f)
         setOnClickListener { guarded(onTap) }
     }
 
@@ -317,7 +409,7 @@ class Cover(
             selfieOpen = true
             selfieBtns.removeAllViews()
             buttons.forEachIndexed { i, b ->
-                val v = wideButton(b) { selfieActions.getOrNull(i)?.action?.invoke() }
+                val v = roundButton(b.label, fillFor(b.color)) { selfieActions.getOrNull(i)?.action?.invoke() }
                 selfieBtns.addView(v, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
             }
             root.setBackgroundColor(Color.TRANSPARENT)
@@ -332,30 +424,65 @@ class Cover(
         if (!selfieOpen) return
         selfieOpen = false
         selfieLayer.visibility = View.GONE
-        root.setBackgroundColor(Ui.BG)
-        bgImage.visibility = View.VISIBLE; scrim.visibility = View.VISIBLE; content.visibility = View.VISIBLE
+        root.setBackgroundColor(BG_SOLID)
+        show(bgImage, hasWallpaper); show(scrim, hasWallpaper)
+        content.visibility = View.VISIBLE
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private val root = FrameLayout(ctx).apply {
-        setBackgroundColor(Ui.BG)
+    // ------------------------------------------------------------ kök ve kaydırma
+
+    private var downX = 0f
+    private var downY = 0f
+    private var swipeArmed = false
+    private var downOnScrolling = false
+
+    /** Dokunuş, içeriği kaydırılabilen kart alanında mı başladı? (O zaman dikey hareket listeyi kaydırır.) */
+    private fun startsOnScrollingList(rawY: Float): Boolean {
+        if (!scroll.canScrollVertically(1) && !scroll.canScrollVertically(-1)) return false
+        val loc = IntArray(2)
+        scroll.getLocationOnScreen(loc)
+        return rawY >= loc[1] && rawY <= loc[1] + scroll.height
+    }
+
+    /** Kaydırma tanındıysa true: yukarı = Martı'yı göster, yana = Haritalar. */
+    private fun handleSwipe(dx: Float, dy: Float): Boolean {
+        if (codeOpen || selfieOpen) return false
+        if (abs(dx) > dp(160) && abs(dx) > abs(dy)) { h.post { onSwipe() }; return true }
+        if (!downOnScrolling && dy < -dp(120) && abs(dy) > abs(dx)) { h.post { onPeek() }; return true }
+        return false
+    }
+
+    private val root: FrameLayout = object : FrameLayout(ctx) {
+        override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY
+                    swipeArmed = true
+                    downOnScrolling = startsOnScrollingList(e.rawY)
+                }
+                MotionEvent.ACTION_UP -> {
+                    val armed = swipeArmed
+                    swipeArmed = false
+                    if (armed && handleSwipe(e.rawX - downX, e.rawY - downY)) {
+                        // Kaydırma bir düğmenin üstünde bittiyse o düğme basılmış sayılmasın
+                        val cancel = MotionEvent.obtain(e)
+                        cancel.action = MotionEvent.ACTION_CANCEL
+                        super.dispatchTouchEvent(cancel)
+                        cancel.recycle()
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> swipeArmed = false
+            }
+            return super.dispatchTouchEvent(e)
+        }
+    }.apply {
+        setBackgroundColor(BG_SOLID)
         addView(bgImage, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(scrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(content, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(selfieLayer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         isClickable = true   // altına dokunuş geçmesin
-        var dx0 = 0f; var dy0 = 0f
-        setOnTouchListener { _, e ->
-            when (e.action) {
-                MotionEvent.ACTION_DOWN -> { dx0 = e.rawX; dy0 = e.rawY; true }
-                MotionEvent.ACTION_UP -> {
-                    val dx = e.rawX - dx0; val dy = e.rawY - dy0
-                    if (!codeOpen && !selfieOpen && (dy < -dp(140) || abs(dx) > dp(160))) onSwipe()
-                    true
-                }
-                else -> true
-            }
-        }
     }
 
     private val lp = WindowManager.LayoutParams(
@@ -375,7 +502,10 @@ class Cover(
         }
     }
 
-    init { loadBackground() }
+    init {
+        regroup()
+        loadBackground()
+    }
 
     private var lastWeatherKey = ""
 
@@ -387,67 +517,57 @@ class Cover(
         if (w != null) {
             if (w.icon != lastWeatherKey) {
                 lastWeatherKey = w.icon
-                wIcon.setImageDrawable(Ico(Ui.weatherKind(w.icon), FG, 1.6f))
+                weatherTv.setCompoundDrawablesRelative(Ui.icon(ctx, Ui.weatherKind(w.icon), DIM, 15f, 1.8f), null, null, null)
+                weatherTv.compoundDrawablePadding = dp(5)
             }
-            wIcon.visibility = View.VISIBLE
-            wTempTv.text = "${w.tempC}°"
-            wLabelTv.text = w.label
-            wRainTv.text = w.rainLine
-            wRainTv.visibility = if (w.rainLine.isBlank()) View.GONE else View.VISIBLE
-            wNextTv.text = w.rainNext
-            wNextTv.visibility = if (w.rainNext.isBlank()) View.GONE else View.VISIBLE
+            weatherTv.text = "${w.tempC}° ${w.label}"
+            weatherTv.visibility = View.VISIBLE
+            val rain = listOf(w.rainLine, w.rainNext).filter { it.isNotBlank() }.joinToString("\n")
+            rainTv.text = rain
+            show(rainTv, rain.isNotBlank())
         } else {
-            wIcon.visibility = View.GONE
-            wTempTv.text = ""; wLabelTv.text = ""; wRainTv.text = ""; wNextTv.visibility = View.GONE
+            weatherTv.visibility = View.GONE
+            rainTv.visibility = View.GONE
         }
     }
 
-    // ------------------------------------------------------------ arka plan
-
-    /** Kullanıcının seçtiği resim, yoksa sade lacivert-grafit bir zemin. */
+    /**
+     * Kullanıcının seçtiği resim (Ayarlar → Perde), yoksa düz koyu zemin.
+     * Resim bir kez çözülür; dosya yolu ya da değişme zamanı değişmedikçe yeniden okunmaz.
+     */
     fun loadBackground() {
-        val f = File(ctx.filesDir, BG_FILE)
-        val dm = ctx.resources.displayMetrics
-        val bmp: Bitmap? = if (f.exists()) try {
-            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(f.path, o)
-            var s = 1
-            while (o.outWidth / (s * 2) >= dm.widthPixels && o.outHeight / (s * 2) >= dm.heightPixels) s *= 2
-            BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })
-        } catch (_: Exception) { null } else null
-        bgImage.setImageBitmap(bmp ?: defaultWallpaper(dm.widthPixels / 2, dm.heightPixels / 2))
+        try {
+            val chosen = Prefs(ctx).coverWallpaper
+            val f = if (chosen.isNotBlank()) File(chosen) else File(ctx.filesDir, BG_FILE)
+            val key = if (f.exists()) f.path + "|" + f.lastModified() + "|" + f.length() else ""
+            if (key == bgKey) return
+            bgKey = key
+            val bmp: Bitmap? = if (key.isEmpty()) null else decodeWallpaper(f)
+            hasWallpaper = bmp != null
+            bgImage.setImageBitmap(bmp)
+        } catch (_: Throwable) {
+            hasWallpaper = false
+            try { bgImage.setImageBitmap(null) } catch (_: Throwable) {}
+        }
+        if (!selfieOpen) { show(bgImage, hasWallpaper); show(scrim, hasWallpaper) }
     }
 
-    private fun defaultWallpaper(w: Int, hgt: Int): Bitmap {
-        val b = Bitmap.createBitmap(w.coerceAtLeast(10), hgt.coerceAtLeast(10), Bitmap.Config.ARGB_8888)
-        val c = Canvas(b)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val wf = w.toFloat(); val hf = hgt.toFloat()
-        p.shader = LinearGradient(0f, 0f, wf * 0.4f, hf,
-            intArrayOf(Color.rgb(14, 22, 38), Color.rgb(10, 15, 25), Color.rgb(7, 10, 16)),
-            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, wf, hf, p)
-        // Sağ üstte yumuşak kurumsal mavi ışık, solda çok hafif ikinci ışık
-        p.shader = RadialGradient(wf * 0.9f, hf * 0.12f, wf * 0.95f,
-            Color.argb(80, 47, 111, 235), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, wf, hf, p)
-        p.shader = RadialGradient(wf * 0.05f, hf * 0.7f, wf * 0.8f,
-            Color.argb(36, 60, 140, 170), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, wf, hf, p)
-        // İnce çapraz çizgiler (çok silik doku)
-        p.shader = null
-        p.color = Color.argb(10, 255, 255, 255)
-        p.strokeWidth = 1f
-        var x = -hf
-        while (x < wf) { c.drawLine(x, hf, x + hf, 0f, p); x += 26f }
-        return b
-    }
+    private fun decodeWallpaper(f: File): Bitmap? = try {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, o)
+        if (o.outWidth <= 0 || o.outHeight <= 0) null else {
+            var s = 1
+            while (maxOf(o.outWidth, o.outHeight) / s > 2048) s *= 2
+            BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })
+        }
+    } catch (_: Throwable) { null }
 
     // ------------------------------------------------------------ göster / gizle
 
     fun show() {
         if (isShown) return
         try {
+            loadBackground()
             wm.addView(root, lp)
             isShown = true
             shownAt = System.currentTimeMillis()
@@ -467,103 +587,179 @@ class Cover(
 
     // ------------------------------------------------------------ çizim
 
+    private fun btnSig(l: List<Btn>) = l.joinToString(",") { it.label + it.color }
+
     private fun sigOf(s: State) = listOf(
         s.caption, s.big, s.bigColor.toString(), s.lines.joinToString("¦"), s.note, s.today, s.extra,
-        s.pay, s.payColor.toString(),
-        s.cardButtons.joinToString(",") { it.label + it.color }, s.shortcuts.joinToString(",") { it.label + it.color },
-        s.chat.joinToString("¦"),
+        s.pay, s.payColor.toString(), btnSig(s.cardButtons), btnSig(s.shortcuts),
+        s.chat.joinToString("¦"), s.headNote, s.verdict, s.idle.toString(),
     ).joinToString("|")
+
+    private fun isAvailBtn(b: Btn) = b.label.contains("Müsait") || b.label.contains("Meşgul")
+    private fun isMapsBtn(b: Btn) = b.label == "Harita"
 
     fun render(s: State) {
         updateClock()
         if (selfieOpen) return
-        if (codeOpen) { cardActions = s.cardButtons; shortcutActions = s.shortcuts; return }
         cardActions = s.cardButtons
         shortcutActions = s.shortcuts
-        val sig = sigOf(s)
+        if (codeOpen) return
+
+        // Bugün: kazanç ve vardiya/gün ortalaması (net ÷ çalışılan süre)
+        val t = totals
+        val todayTitle: String
+        val todayBody: String
+        val todayNote: String
+        if (t != null) {
+            todayTitle = "${money(t.net)} kazanç"
+            todayBody = listOfNotNull(
+                "${t.jobsDone} iş",
+                if (t.onlineMin > 0) "saatlik ortalama ${money(t.netPerHour)}" else null,
+                String.format(tr, "%.1f km", t.gpsKm),
+            ).joinToString(" · ")
+            todayNote = if (t.onlineMin > 0) "${t.onlineMin / 60} sa ${t.onlineMin % 60} dk" else ""
+        } else {
+            todayTitle = s.today.ifBlank { "Henüz kayıt yok" }
+            todayBody = ""
+            todayNote = ""
+        }
+
+        // Teklif: kabul edilirse ortalama ne olur
+        val on = s.offerNet
+        val om = s.offerMin
+        val proj = if (s.verdict.isNotBlank() && t != null && t.onlineMin > 0 && on != null && om != null && om > 0) {
+            val after = (t.net + on) / ((t.onlineMin + om) / 60.0)
+            "Kabul edersen saatlik ortalaman ${money(t.netPerHour)} → ${money(after)}"
+        } else ""
+
+        val sig = sigOf(s) + "|" + todayTitle + "|" + todayBody + "|" + todayNote + "|" + proj
         if (sig == lastSig) return
         lastSig = sig
 
-        todayTv.text = s.today
-        todayTv.visibility = if (s.today.isBlank()) View.GONE else View.VISIBLE
-        extraTv.text = s.extra
-        extraTv.visibility = if (s.extra.isBlank()) View.GONE else View.VISIBLE
-        smallCard.visibility = if (s.today.isBlank() && s.extra.isBlank()) View.GONE else View.VISIBLE
-        chatTv.text = s.chat.joinToString("\n")
-        chatCard.visibility = if (s.chat.isEmpty()) View.GONE else View.VISIBLE
+        setCompact(!s.idle)
+        val offer = s.verdict.isNotBlank()
 
-        captionTv.text = s.caption
-        (dot.background as GradientDrawable).setColor(if (s.bigColor != FG) s.bigColor else Ui.ACCENT)
-        bigTv.text = s.big
-        bigTv.setTextColor(s.bigColor)
-        bigTv.visibility = if (s.big.isBlank()) View.GONE else View.VISIBLE
+        // Ana kart
+        mainC.label.text = s.caption
+        mainC.note.text = s.headNote
+        if (offer) {
+            val txt = s.big + "  " + s.verdict
+            val sp = SpannableString(txt)
+            sp.setSpan(RelativeSizeSpan(0.53f), s.big.length, txt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sp.setSpan(ForegroundColorSpan(soft(s.bigColor)), s.big.length, txt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            bigTv.textSize = 32f
+            bigTv.typeface = Typeface.DEFAULT_BOLD
+            bigTv.setTextColor(FG)
+            bigTv.text = sp
+        } else {
+            bigTv.textSize = 17f
+            bigTv.typeface = Ui.MEDIUM
+            bigTv.setTextColor(if (s.bigColor != FG) soft(s.bigColor) else FG)
+            bigTv.text = s.big
+        }
+        show(bigTv, s.big.isNotBlank())
         linesTv.text = s.lines.joinToString("\n")
-        linesTv.visibility = if (s.lines.isEmpty()) View.GONE else View.VISIBLE
-        divider.visibility = if (s.lines.isEmpty() && s.pay.isBlank()) View.GONE else View.VISIBLE
+        show(linesTv, s.lines.isNotEmpty())
+        projTv.text = proj
+        show(projTv, proj.isNotBlank())
         payTv.text = s.pay
-        payTv.setTextColor(s.payColor)
-        payTv.visibility = if (s.pay.isBlank()) View.GONE else View.VISIBLE
+        payTv.setTextColor(if (s.payColor != FG) soft(s.payColor) else FG)
+        show(payTv, s.pay.isNotBlank())
         noteTv.text = s.note
-        noteTv.visibility = if (s.note.isBlank()) View.GONE else View.VISIBLE
+        show(noteTv, s.note.isNotBlank())
+        mainCard.visibility = View.VISIBLE
 
-        val newButtons = s.shortcuts.joinToString(",") { it.label + it.color } + s.cardButtons.joinToString(",") { it.label + it.color }
-        if (newButtons != lastButtonsSig) { lastButtonsSig = newButtons; rebuildButtons(s) }
+        // Yazışma
+        chatTv.text = s.chat.joinToString("\n")
+        chatC.label.text = if (s.chat.lastOrNull()?.startsWith("Yolcu") == true) "Yolcu yazdı" else "Yolcuyla yazışma"
+        show(chatCard, s.chat.isNotEmpty())
+
+        // Bugün
+        todayC.note.text = todayNote
+        todayTitleTv.text = todayTitle
+        todayBodyTv.text = todayBody
+        show(todayBodyTv, todayBody.isNotBlank())
+        todayCard.visibility = View.VISIBLE
+
+        // Sıradaki iş, reddedilen aramalar
+        extraTv.text = s.extra
+        show(extraCard, s.extra.isNotBlank())
+
+        val newButtons = btnSig(s.shortcuts) + "#" + btnSig(s.cardButtons) + "#" + offer
+        if (newButtons != lastButtonsSig) { lastButtonsSig = newButtons; rebuildButtons(s, offer) }
+        regroup()
     }
 
-    private fun rebuildButtons(s: State) {
+    private fun setPill(p: TextView, b: Btn?) {
+        if (b == null) { p.visibility = View.INVISIBLE; return }
+        p.text = b.label
+        p.setCompoundDrawablesRelative(b.icon?.let { Ui.icon(ctx, it, FG, 18f, 2f) }, null, null, null)
+        p.visibility = View.VISIBLE
+    }
+
+    private fun rebuildButtons(s: State, offer: Boolean) {
+        // Alt satır: solda Müsait/Meşgul, sağda Harita. Kalan kısayollar kartın içinde düğme olur.
+        leftIdx = s.shortcuts.indexOfFirst { isAvailBtn(it) }
+        rightIdx = s.shortcuts.indexOfFirst { isMapsBtn(it) }
+        setPill(leftPill, s.shortcuts.getOrNull(leftIdx))
+        setPill(rightPill, s.shortcuts.getOrNull(rightIdx))
+
+        actionRow.removeAllViews()
+        var actions = 0
+        s.shortcuts.forEachIndexed { i, b ->
+            if (i == leftIdx || i == rightIdx) return@forEachIndexed
+            // Asıl düğme (serviste yeşil işaretli: Adresteyim / Kod / Bitir) mavi ve geniş
+            val primary = b.color == GREEN
+            val fill = if (primary) Ui.ACCENT else fillFor(b.color)
+            val v = roundButton(b.label, fill) { shortcutActions.getOrNull(i)?.action?.invoke() }
+            actionRow.addView(v, LinearLayout.LayoutParams(0, dp(56), if (primary) 1.5f else 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+            actions++
+        }
+        show(actionRow, actions > 0)
+
         cardBtnRow.removeAllViews()
         s.cardButtons.forEachIndexed { i, b ->
-            val v = wideButton(b) { cardActions.getOrNull(i)?.action?.invoke() }
-            cardBtnRow.addView(v, LinearLayout.LayoutParams(0, dp(58), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+            val accept = offer && b.color == GREEN
+            val v = roundButton(b.label, fillFor(b.color), if (offer) 18 else 16) { cardActions.getOrNull(i)?.action?.invoke() }
+            cardBtnRow.addView(v, LinearLayout.LayoutParams(0, dp(if (offer) 60 else 56), if (accept) 2f else 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
         }
-        cardBtnRow.visibility = if (s.cardButtons.isEmpty()) View.GONE else View.VISIBLE
-
-        shortcutRow.removeAllViews()
-        s.shortcuts.forEachIndexed { i, b ->
-            val col = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                val tint = b.color != 0 && b.color != GRAY
-                val tile = ImageView(ctx).apply {
-                    background = if (tint) Ui.pressable(ctx, Ui.withAlpha(b.color, 235), 18f)
-                    else Ui.pressable(ctx, Color.argb(150, 14, 20, 30), 18f, HAIRLINE)
-                    setImageDrawable(Ico(b.icon ?: Ico.Kind.DOT, Color.WHITE, 1.9f))
-                    val pad = dp(19)
-                    setPadding(pad, pad, pad, pad)
-                    setOnClickListener { guarded { shortcutActions.getOrNull(i)?.action?.invoke() } }
-                }
-                addView(tile, LinearLayout.LayoutParams(dp(64), dp(64)))
-                addView(tv(12f, FG, Ui.MEDIUM).apply { text = b.label; gravity = Gravity.CENTER; setPadding(0, dp(7), 0, 0) })
-                setOnClickListener { guarded { shortcutActions.getOrNull(i)?.action?.invoke() } }
-            }
-            shortcutRow.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        shortcutRow.visibility = if (s.shortcuts.isEmpty()) View.INVISIBLE else View.VISIBLE
+        show(cardBtnRow, s.cardButtons.isNotEmpty())
     }
 
     // ------------------------------------------------------------ kod kartı
 
     private var code = ""
+    private var codeSent = false
     private var onCodeDone: ((String) -> Unit)? = null
 
     /** Kod kartını açar. Tuşla 4 hane girilince [onDone] çağrılır; Vazgeç'te boş metinle. */
     fun openCode(status: String, onDone: (String) -> Unit) {
         onCodeDone = onDone
         code = ""
+        codeSent = false
         codeOpen = true
         refreshDigits()
         codeStatusTv.text = status
         if (keyBox.childCount == 0) buildKeypad()
         mainCard.visibility = View.GONE
-        smallCard.visibility = View.GONE
         chatCard.visibility = View.GONE
-        shortcutRow.visibility = View.GONE
+        todayCard.visibility = View.GONE
+        extraCard.visibility = View.GONE
+        leftPill.visibility = View.INVISIBLE
+        rightPill.visibility = View.INVISIBLE
         codeCard.visibility = View.VISIBLE
+        setCompact(true)
+        regroup()
+        scroll.scrollTo(0, 0)
     }
 
     fun setCodeStatus(text: String) { codeStatusTv.text = text }
 
-    fun showCode(digits: String) { code = digits.take(4); refreshDigits() }
+    fun showCode(digits: String) {
+        code = digits.take(4)
+        codeSent = false
+        refreshDigits()
+    }
 
     fun closeCode() {
         if (!codeOpen) return
@@ -571,7 +767,8 @@ class Cover(
         onCodeDone = null
         codeCard.visibility = View.GONE
         mainCard.visibility = View.VISIBLE
-        shortcutRow.visibility = View.VISIBLE
+        todayCard.visibility = View.VISIBLE
+        regroup()
         lastSig = ""          // sonraki çizimde her şey yenilensin
         lastButtonsSig = "-"
     }
@@ -582,53 +779,48 @@ class Cover(
             t.text = ch?.toString() ?: ""
             val active = i == code.length && code.length < 4
             t.background = GradientDrawable().apply {
-                cornerRadius = dpf(12f)
-                setColor(if (ch != null) Color.argb(60, 47, 111, 235) else Color.argb(40, 255, 255, 255))
-                setStroke(dp(if (active) 2 else 1).coerceAtLeast(1),
-                    if (active || ch != null) Ui.ACCENT else HAIRLINE)
+                shape = GradientDrawable.OVAL
+                setColor(if (ch != null) Color.argb(80, 47, 111, 235) else Color.TRANSPARENT)
+                setStroke(dp(2).coerceAtLeast(1), if (ch != null) Ui.ACCENT else if (active) FG else FAINT)
             }
         }
+        sendTv.alpha = if (code.length == 4 && !codeSent) 1f else 0.45f
     }
 
     private fun buildKeypad() {
         val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "Vazgeç", "0", "Sil")
         keys.chunked(3).forEach { row ->
-            val r = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            val r = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
             row.forEach { k ->
-                val v: View = when (k) {
-                    "Sil" -> ImageView(ctx).apply {
-                        setImageDrawable(Ico(Ico.Kind.BACKSPACE, FG, 1.8f))
-                        val p = dp(17); setPadding(p, p, p, p)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        background = Ui.pressable(ctx, GLASS_LIGHT, 14f)
-                        contentDescription = "Sil"
-                    }
-                    "Vazgeç" -> tv(14.5f, FG, Ui.MEDIUM).apply {
-                        text = k; gravity = Gravity.CENTER
-                        background = Ui.pressable(ctx, Ui.withAlpha(Ui.DANGER, 70), 14f)
-                    }
-                    else -> tv(26f, FG, Ui.LIGHT).apply {
-                        text = k; gravity = Gravity.CENTER
-                        background = Ui.pressable(ctx, GLASS_LIGHT, 14f)
-                    }
+                val v = when (k) {
+                    "Sil" -> tv(15f, FG, Ui.MEDIUM).apply { text = k; gravity = Gravity.CENTER }
+                    "Vazgeç" -> tv(14f, SOFT_RED, Ui.MEDIUM).apply { text = k; gravity = Gravity.CENTER; maxLines = 1 }
+                    else -> tv(28f, FG, Ui.REGULAR).apply { text = k; gravity = Gravity.CENTER }
                 }
+                v.background = Ui.pressable(ctx, KEY, 36f)
                 v.setOnClickListener { guarded { key(k) } }
-                r.addView(v, LinearLayout.LayoutParams(0, dp(58), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                r.addView(v, LinearLayout.LayoutParams(dp(72), dp(72)).apply { setMargins(dp(8), dp(5), dp(8), dp(5)) })
             }
-            keyBox.addView(r)
+            keyBox.addView(r, mlp())
         }
+    }
+
+    /** Dört hane tamamsa ve bu giriş daha gönderilmediyse kodu servise verir. */
+    private fun sendCode() {
+        if (code.length != 4 || codeSent) return
+        codeSent = true
+        sendTv.alpha = 0.45f
+        val c = code
+        onCodeDone?.invoke(c)
     }
 
     private fun key(k: String) {
         when (k) {
-            "Sil" -> code = code.dropLast(1)
+            "Sil" -> { code = code.dropLast(1); codeSent = false }
             "Vazgeç" -> { val cb = onCodeDone; closeCode(); cb?.invoke(""); return }
-            else -> if (code.length < 4) code += k
+            else -> if (code.length < 4) { code += k; codeSent = false }
         }
         refreshDigits()
-        if (code.length == 4) {
-            val c = code
-            onCodeDone?.invoke(c)
-        }
+        if (code.length == 4) sendCode()
     }
 }

@@ -148,6 +148,8 @@ class Prefs(private val context: Context) {
     var acceptDelaySec: Float get() = f("acceptDelaySec", 3f); set(v) = putF("acceptDelaySec", v)
     /** Perde modu: vardiya açıkken Martı'nın üstünü sade bir ekranla örter. */
     var cover: Boolean get() = b("cover", true); set(v) = putB("cover", v)
+    /** Perde arka plan resmi: dosyanın tam yolu ("" = resim yok, düz zemin). */
+    var coverWallpaper: String get() = str("coverWallpaper", ""); set(v) = putS("coverWallpaper", v)
     /** Yolcuya bu kadar metre kala Adresteyim'e otomatik bas. */
     var autoArrive: Boolean get() = b("autoArrive", true); set(v) = putB("autoArrive", v)
     var arriveMeters: Float get() = f("arriveMeters", 150f); set(v) = putF("arriveMeters", v)
