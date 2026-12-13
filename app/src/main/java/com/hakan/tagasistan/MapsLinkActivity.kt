@@ -18,6 +18,8 @@ class MapsLinkActivity : Activity() {
         val ll = data?.let { coords(it) }
         if (ll != null) {
             MartiAccessibilityService.instance?.onMapsLink(ll.first, ll.second)
+            // Kendi rota planımız açıksa (ücretli yollardan kaçın / köprü üzerinden) navigasyonu servis açar
+            if (MartiAccessibilityService.instance?.navigateToLink(ll.first, ll.second) == true) { finish(); return }
             val nav = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${ll.first},${ll.second}&mode=d"))
                 .setPackage(MartiAccessibilityService.MAPS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

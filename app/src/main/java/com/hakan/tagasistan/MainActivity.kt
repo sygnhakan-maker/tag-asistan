@@ -469,7 +469,6 @@ class MainActivity : Activity() {
                 val v = arriveE.text.toString().replace(',', '.').toFloatOrNull()
                 if (v != null) { prefs.arriveMeters = v.coerceIn(50f, 500f); toast("${prefs.arriveMeters.roundToInt()} m kaydedildi") }
             })
-            col.addView(sw("Adresteyim'den sonra yolcuyu hoparlörden ara", prefs.callOnArrive) { prefs.callOnArrive = it })
             col.addView(sw("Kodu sesle al (mikrofon)", prefs.voiceCode) { prefs.voiceCode = it })
             col.addView(sw("Selfie'yi perdeden çıkmadan çek (kamera penceresi + otomatik çekim)", prefs.autoSelfie) { prefs.autoSelfie = it })
             col.addView(tv(
@@ -478,8 +477,12 @@ class MainActivity : Activity() {
                 13f, false, dim))
 
             col.addView(section("Yolcuyla iletişim"))
-            col.addView(sw("Önce mesaj: kabulde yolcuya yaz, varınca cevap gelmezse ara", prefs.messageFirst) { prefs.messageFirst = it })
-            col.addView(label("Varıştaki mesaja kaç saniye cevap gelmezse arasın"))
+            col.addView(chooser("İş kabul edilince", listOf("Sadece ara", "Mesaj at + hemen ara", "Sadece mesaj at", "Hiçbir şey yapma"),
+                { prefs.acceptMode }) { prefs.acceptMode = it })
+            col.addView(chooser("Yaklaşınca (Adresteyim'den sonra)", listOf("Hemen ara", "\"Adrese geldim\" yaz + hemen ara", "Önce yaz, cevap gelmezse ara", "Arama yapma"),
+                { prefs.arriveMode }) { prefs.arriveMode = it })
+            col.addView(sw("Yolcu mesajlarına otomatik cevap (Neredesiniz, yapay zekâ)", prefs.aiReplies) { prefs.aiReplies = it })
+            col.addView(label("\"Önce yaz\" seçiliyse: kaç saniye cevap gelmezse arasın"))
             val waitE = num(prefs.arriveReplyWaitSec); col.addView(waitE)
             col.addView(sw("Yolcu mesajlarını sesli oku", prefs.speakChat) { prefs.speakChat = it })
             col.addView(sw("Yolcu sohbete numara yazarsa WhatsApp'tan konum iste", prefs.whatsappAuto) { prefs.whatsappAuto = it })
@@ -513,30 +516,41 @@ class MainActivity : Activity() {
                 setPadding(dp(14), dp(12), dp(14), dp(12))
             }
             col.addView(keyE)
-            col.addView(label("Model"))
-            val modelE = EditText(this).apply {
-                setText(prefs.geminiModel); setTextColor(fg); textSize = 14.5f
-                background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-            }
-            col.addView(modelE)
-            col.addView(sw("Kalıba uymayan yolcu mesajlarına yapay zekâ cevap versin", prefs.aiReplies) { prefs.aiReplies = it })
+            col.addView(chooser("Model", Gemini.FREE_MODELS, { Gemini.FREE_MODELS.indexOf(prefs.geminiModel) }) { prefs.geminiModel = Gemini.FREE_MODELS[it] }
+                .also { modelBtn = it })
+            col.addView(button("Modellerimi getir (bu anahtarla çalışanlar)", card) {
+                keyE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiKey = it }
+                if (!Gemini.ready(prefs)) { toast("Önce anahtarı yapıştır"); return@button }
+                toast("Google'a soruluyor…")
+                Gemini.listModels(prefs.geminiKey) { list, err ->
+                    runOnUiThread {
+                        if (list.isNullOrEmpty()) {
+                            AlertDialog.Builder(this).setTitle("Modeller alınamadı").setMessage(err.ifBlank { "Liste boş geldi." })
+                                .setPositiveButton("Tamam", null).show()
+                        } else {
+                            AlertDialog.Builder(this).setTitle("Model seç").setItems(list.toTypedArray()) { _, i ->
+                                prefs.geminiModel = list[i]; toast("Model: ${list[i]}"); showTab(3)
+                            }.setNegativeButton("Vazgeç", null).show()
+                        }
+                    }
+                }
+            })
             col.addView(button("İletişim ve yapay zekâ ayarlarını kaydet", green) {
                 waitE.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.arriveReplyWaitSec = it.coerceIn(15f, 300f) }
                 waE.text.toString().trim().takeIf { it.length > 5 }?.let { prefs.whatsappText = it }
                 smsE.text.toString().trim().takeIf { it.length > 5 }?.let { prefs.busySms = it }
                 keyE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiKey = it }
-                modelE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiModel = it }
                 toast("Kaydedildi")
                 showTab(3)
             })
             col.addView(button("Yapay zekâyı dene", card) {
-                if (!Gemini.ready(prefs)) { toast("Önce anahtarı kaydet"); return@button }
+                keyE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiKey = it }
+                if (!Gemini.ready(prefs)) { toast("Önce anahtarı yapıştır"); return@button }
                 toast("Soruluyor…")
                 Gemini.ask(this, prefs, Gemini.PASSENGER_SYSTEM, "Durum: Sürücü yolcuya gidiyor, 4 dk uzakta.\nYolcunun mesajı: \"Migros'un önündeyim, kırmızı montlu\"", json = true) { out ->
                     runOnUiThread {
                         AlertDialog.Builder(this).setTitle("Gemini cevabı")
-                            .setMessage(out ?: "Cevap alınamadı. Anahtarı ve interneti kontrol et (Kayıtlar'da ayrıntı var).")
+                            .setMessage(if (out != null) "Model: ${Gemini.lastModel}\n\n$out" else "Cevap alınamadı.\n\n${Gemini.lastError}")
                             .setPositiveButton("Tamam", null).show()
                     }
                 }
@@ -551,7 +565,8 @@ class MainActivity : Activity() {
             col.addView(sw("Kabulden sonra Yol Tarifi'ne bas", prefs.autoRoute) { prefs.autoRoute = it })
             col.addView(sw("Haritalar'da Başla'ya bas", prefs.autoStartNav) { prefs.autoStartNav = it })
             col.addView(sw("Navigasyon başlayınca Martı'yı öne getir (Android Auto)", prefs.bringMartiBack) { prefs.bringMartiBack = it })
-            col.addView(sw("Kabulden sonra yolcuyu ara", prefs.autoCall) { prefs.autoCall = it })
+            col.addView(sw("Kendi rota planım: ücretli yollardan kaçın, yaka değişirken 15 Temmuz/FSM", prefs.ownRoute) { prefs.ownRoute = it })
+            col.addView(chooser("Köprü", listOf("Kısa olanı seç", "Hep FSM", "Hep 15 Temmuz"), { prefs.bridgeChoice }) { prefs.bridgeChoice = it })
         }
 
         col.addView(section("Kâr eşikleri (net TL/km)"))
@@ -768,6 +783,29 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(10) }
         setOnClickListener { onClick() }
+    }
+
+    private var modelBtn: View? = null
+
+    /** Başlık + seçili değer; dokununca tek seçimli liste açılır. */
+    private fun chooser(title: String, options: List<String>, get: () -> Int, set: (Int) -> Unit): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.pressable(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
+            setPadding(dp(14), dp(10), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(10) }
+        }
+        val valueTv = tv(options.getOrNull(get()) ?: (if (title == "Model") prefs.geminiModel else options.first()), 15f, true).apply { typeface = Ui.MEDIUM }
+        box.addView(tv(title, 12f, false, dim))
+        box.addView(valueTv)
+        box.setOnClickListener {
+            AlertDialog.Builder(this).setTitle(title)
+                .setSingleChoiceItems(options.toTypedArray(), get().coerceAtLeast(0)) { d, i ->
+                    set(i); valueTv.text = options[i]; d.dismiss()
+                }.setNegativeButton("Vazgeç", null).show()
+        }
+        return box
     }
 
     private fun styleSwitch(sw: Switch) {

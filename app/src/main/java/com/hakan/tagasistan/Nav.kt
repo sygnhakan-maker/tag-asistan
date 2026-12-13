@@ -116,20 +116,21 @@ object Nav {
     }
 
     /** Haritalar'da doğrudan navigasyon başlatır (eski rota varsa yerine geçer). */
-    fun startNavigation(ctx: Context, target: Point?, address: String): Boolean {
+    fun startNavigation(ctx: Context, target: Point?, address: String, avoidTolls: Boolean = false): Boolean {
         val q = when {
             target != null -> "${target.lat},${target.lng}"
             address.isNotBlank() -> address.replace("...", "").replace("…", "").trim().trimEnd(',')
             else -> return false
         }
-        val i = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(q) + "&mode=d"))
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + Uri.encode(q) + "&mode=d" + (if (avoidTolls) "&avoid=t" else "")))
             .setPackage(MartiAccessibilityService.MAPS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             ctx.startActivity(i)
             mapsEtaMin = null; mapsKm = null; mapsAt = 0L
             Recorder.log(ctx, "HARITA", "Navigasyon başlatıldı → " +
-                (if (target != null) "konum (${target.source})" else "adres: ${MartiScreen.shortAddress(q)}"))
+                (if (target != null) "konum (${target.source})" else "adres: ${MartiScreen.shortAddress(q)}") +
+                (if (avoidTolls) " · ücretli yollardan kaçınılıyor" else ""))
             true
         } catch (e: Exception) {
             Recorder.log(ctx, "HARITA", "Navigasyon başlatılamadı: ${e.message}")

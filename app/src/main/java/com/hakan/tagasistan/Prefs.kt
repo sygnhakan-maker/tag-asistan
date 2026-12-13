@@ -111,9 +111,20 @@ class Prefs(private val context: Context) {
     var busySms: String
         get() = str("busySms", "Şu an araç kullanıyorum, seni sonra arayayım. Acil bir şey varsa mesaj at.")
         set(v) = putS("busySms", v)
+    /** Kabulde: 0 sadece ara, 1 mesaj + ara, 2 sadece mesaj, 3 hiçbiri. */
+    var acceptMode: Int get() = sp.getInt("acceptMode", 1); set(v) = sp.edit().putInt("acceptMode", v).apply()
+    /** Yaklaşınca (Adresteyim'den sonra): 0 hemen ara, 1 "Adrese geldim" + ara, 2 önce yaz, cevap yoksa ara, 3 aramadan sadece Adresteyim. */
+    var arriveMode: Int get() = sp.getInt("arriveMode", 0); set(v) = sp.edit().putInt("arriveMode", v).apply()
+    // --- Rota planı ---
+    /** Kendi rota planı: ücretli yollardan kaçın, yaka değişiyorsa 15 Temmuz/FSM üzerinden iki aşamalı. */
+    var ownRoute: Boolean get() = b("ownRoute", true); set(v) = putB("ownRoute", v)
+    /** Köprü: 0 kısa olan, 1 hep FSM, 2 hep 15 Temmuz. */
+    var bridgeChoice: Int get() = sp.getInt("bridgeChoice", 0); set(v) = sp.edit().putInt("bridgeChoice", v).apply()
     // --- Yapay zekâ ---
     var geminiKey: String get() = str("geminiKey", ""); set(v) = putS("geminiKey", v.trim())
-    var geminiModel: String get() = str("geminiModel", "gemini-flash-latest"); set(v) = putS("geminiModel", v.trim())
+    var geminiModel: String
+        get() = str("geminiModel", "gemini-3.5-flash-lite").let { if (it == "gemini-flash-latest") "gemini-3.5-flash-lite" else it }
+        set(v) = putS("geminiModel", v.trim())
     /** Kalıba uymayan yolcu mesajlarına yapay zekâ cevap yazsın. */
     var aiReplies: Boolean get() = b("aiReplies", true); set(v) = putB("aiReplies", v)
 
