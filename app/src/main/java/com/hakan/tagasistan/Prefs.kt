@@ -20,7 +20,12 @@ class Prefs(private val context: Context) {
         sp.getBoolean("safeDefaults", false)
     }
     /** Otomasyon ayarı: yeni kurulumda kapalı, eski kurulumda [old]. */
-    private fun auto(k: String, old: Boolean) = sp.getBoolean(k, if (safeDefaults) false else old)
+    private fun auto(k: String, old: Boolean) = !safeMode && sp.getBoolean(k, if (safeDefaults) false else old)
+
+    /** Güvenli mod: açıkken hiçbir otomatik işlem (kabul, arama, mesaj, Adresteyim, WhatsApp, yapay zekâ cevabı) yapılmaz. Ayarlar silinmez. */
+    var safeMode: Boolean
+        get() = sp.getBoolean("safeMode", false)
+        set(v) = sp.edit().putBoolean("safeMode", v).apply()
 
     /** Martı'nın sürücüye verdiği hat. Yolcu uygulamadan arayınca çağrı bu numaradan gelir. */
     var martiLine: String
@@ -128,9 +133,9 @@ class Prefs(private val context: Context) {
         get() = str("busySms", "Şu an araç kullanıyorum, seni sonra arayayım. Acil bir şey varsa mesaj at.")
         set(v) = putS("busySms", v)
     /** Kabulde: 0 sadece ara, 1 mesaj + ara, 2 sadece mesaj, 3 hiçbiri. */
-    var acceptMode: Int get() = sp.getInt("acceptMode", if (safeDefaults) 3 else 1); set(v) = sp.edit().putInt("acceptMode", v).apply()
+    var acceptMode: Int get() = if (safeMode) 3 else sp.getInt("acceptMode", if (safeDefaults) 3 else 1); set(v) = sp.edit().putInt("acceptMode", v).apply()
     /** Yaklaşınca (Adresteyim'den sonra): 0 hemen ara, 1 "Adrese geldim" + ara, 2 önce yaz, cevap yoksa ara, 3 aramadan sadece Adresteyim. */
-    var arriveMode: Int get() = sp.getInt("arriveMode", if (safeDefaults) 3 else 0); set(v) = sp.edit().putInt("arriveMode", v).apply()
+    var arriveMode: Int get() = if (safeMode) 3 else sp.getInt("arriveMode", if (safeDefaults) 3 else 0); set(v) = sp.edit().putInt("arriveMode", v).apply()
     // --- Rota planı ---
     /** Kendi rota planı: ücretli yollardan kaçın, yaka değişiyorsa 15 Temmuz/FSM üzerinden iki aşamalı. */
     var ownRoute: Boolean get() = b("ownRoute", true); set(v) = putB("ownRoute", v)
@@ -153,13 +158,13 @@ class Prefs(private val context: Context) {
 
     // --- Otomasyon ---
     var openOfferNotification: Boolean get() = b("openOfferNotif", true); set(v) = putB("openOfferNotif", v)
-    var autoAccept: Boolean get() = b("autoAccept", false); set(v) = putB("autoAccept", v)
-    var autoRoute: Boolean get() = b("autoRoute", false); set(v) = putB("autoRoute", v)
-    var autoStartNav: Boolean get() = b("autoStartNav", false); set(v) = putB("autoStartNav", v)
+    var autoAccept: Boolean get() = !safeMode && b("autoAccept", false); set(v) = putB("autoAccept", v)
+    var autoRoute: Boolean get() = !safeMode && b("autoRoute", false); set(v) = putB("autoRoute", v)
+    var autoStartNav: Boolean get() = !safeMode && b("autoStartNav", false); set(v) = putB("autoStartNav", v)
     var bringMartiBack: Boolean get() = b("bringMartiBack", false); set(v) = putB("bringMartiBack", v)
     var autoCall: Boolean get() = b("autoCall", false); set(v) = putB("autoCall", v)
     /** Yolculuk sürerken gelen "sıradaki" işleri de otomatik kabul et. Varsayılan kapalı. */
-    var autoAcceptQueued: Boolean get() = b("autoAcceptQueued", false); set(v) = putB("autoAcceptQueued", v)
+    var autoAcceptQueued: Boolean get() = !safeMode && b("autoAcceptQueued", false); set(v) = putB("autoAcceptQueued", v)
     /** Otomatik kabulden önce bekleme (sn). Bu sürede perdeye/baloncuğa dokununca iptal. */
     var acceptDelaySec: Float get() = f("acceptDelaySec", 3f); set(v) = putF("acceptDelaySec", v)
     /** Perde modu: vardiya açıkken Martı'nın üstünü sade bir ekranla örter. */

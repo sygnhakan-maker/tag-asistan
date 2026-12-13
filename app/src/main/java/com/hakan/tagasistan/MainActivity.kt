@@ -423,8 +423,111 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ 4) Ayarlar
 
+    /** Ayarlar: -1 başlık listesi, 0.. alt sayfa. */
+    private var settingsPage = -1
+    private var settingsQuery = ""
+
+    private class SetPage(val title: String, val keys: String, val summary: () -> String)
+
+    private fun onOff(b: Boolean) = if (b) "açık" else "kapalı"
+
+    private fun settingsPages(): List<SetPage> = listOf(
+        SetPage("Kurulum ve izinler", "izin erişilebilirlik pil konum bildirim üstte göster kurulum") {
+            if (isServiceEnabled()) "Asistan etkin" else "Asistan kapalı · önce buradan aç" },
+        SetPage("Teklifler ve kabul", "teklif kabul otomatik eşik kâr makul km bildirim sıradaki") {
+            "Otomatik kabul ${onOff(prefs.autoAccept)} · makul ${f1(prefs.minNetPerKm)} · kârlı ${f1(prefs.goodNetPerKm)} TL/km" },
+        SetPage("Yolcuyla iletişim", "yolcu mesaj arama adresteyim kod selfie whatsapp yapay zekâ gemini anahtar cevap") {
+            "Adresteyim ${onOff(prefs.autoArrive)} · WhatsApp ${onOff(prefs.whatsappAuto)} · yapay zekâ ${onOff(prefs.aiReplies)}" },
+        SetPage("Gelen aramalar", "arama çağrı gelen martı hattı 0850 sms rehber reddet") {
+            "Arama yönetimi ${onOff(prefs.callGuard)} · Martı hattı ${prefs.martiLine}" },
+        SetPage("Perde ve baloncuk", "perde kilit ekranı arka plan resim baloncuk balon") {
+            "Perde ${onOff(prefs.cover)} · baloncuk ${onOff(prefs.bubble)}" },
+        SetPage("Ses ve konuşma", "ses konuşma hız hoparlör sesli oku motor") {
+            "Teklif okuma ${onOff(prefs.speakOffers)} · hız ${f1(prefs.speechRate)}" },
+        SetPage("Rota ve navigasyon", "rota yol tarifi harita navigasyon köprü fsm ücretli başla") {
+            "Yol tarifi ${onOff(prefs.autoRoute)} · kendi rota planım ${onOff(prefs.ownRoute)}" },
+        SetPage("Kayıtlar ve gizlilik", "kayıt zip debug ekran görüntüsü gizlilik klasör temizle paylaş") {
+            "Kayıt tutucu ${onOff(prefs.recorder)} · ${Recorder.sizeKb(this)} KB" },
+        SetPage("Güncelleme ve hakkında", "güncelleme sürüm hakkında") { BuildConfigInfo.version(this) },
+    )
+
+    /** Yazı alanı: her değişiklik anında kaydedilir, ayrı Kaydet düğmesi yoktur. */
+    private fun onText(e: EditText, save: (String) -> Unit) {
+        e.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) { save(s?.toString() ?: "") }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+    }
+    private fun flt(s: String) = s.trim().replace(',', '.').toFloatOrNull()
+    private fun textField(value: String, phone: Boolean = false) = EditText(this).apply {
+        setText(value); setTextColor(fg); setHintTextColor(dim); textSize = 14.5f
+        if (phone) inputType = InputType.TYPE_CLASS_PHONE
+        background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (tab == 3 && settingsPage >= 0) { settingsPage = -1; showTab(3) }
+        else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
     private fun buildSettingsTab(col: LinearLayout) {
-        col.addView(section("Kurulum"))
+        val pages = settingsPages()
+        if (settingsPage !in pages.indices) { buildSettingsList(col, pages); return }
+        col.addView(button("‹  Ayarlar", card) { settingsPage = -1; showTab(3) })
+        col.addView(tv(pages[settingsPage].title, 22f, true).apply { setPadding(0, dp(14), 0, 0) })
+        if (prefs.safeMode) col.addView(tv("Güvenli mod açık: otomatik işlemler çalışmaz, buradaki otomasyon ayarları kapalı görünür. Kapatınca eski ayarların geri gelir.", 13f, false, Ui.WARNING).apply { setPadding(0, dp(8), 0, 0) })
+        when (settingsPage) {
+            0 -> pageSetup(col)
+            1 -> pageOffers(col)
+            2 -> pagePassenger(col)
+            3 -> pageCalls(col)
+            4 -> pageCover(col)
+            5 -> pageSound(col)
+            6 -> pageRoute(col)
+            7 -> pageRecords(col)
+            else -> pageAbout(col)
+        }
+        col.addView(tv("Her değişiklik anında kaydedilir.", 12f, false, dim).apply { setPadding(0, dp(18), 0, 0) })
+    }
+
+    private fun buildSettingsList(col: LinearLayout, pages: List<SetPage>) {
+        val search = textField(settingsQuery).apply { hint = "Ayarlarda ara (örn. arama, perde, kabul)"; setSingleLine(true) }
+        col.addView(search)
+
+        val safe = cardBox(); col.addView(safe)
+        safe.addView(sw("Güvenli mod", prefs.safeMode) {
+            prefs.safeMode = it; MartiAccessibilityService.instance?.applyPrefs(); showTab(3)
+        })
+        safe.addView(tv("Açıkken asistan kendiliğinden hiçbir şey yapmaz: kabul, arama, mesaj, Adresteyim, WhatsApp ve yapay zekâ cevabı durur. Sadece okur ve söyler. Ayarların silinmez.", 13f, false, dim))
+
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(list)
+        fun fill() {
+            list.removeAllViews()
+            val q = settingsQuery.trim().lowercase(tr)
+            var shown = 0
+            pages.forEachIndexed { i, p ->
+                if (q.isNotEmpty() && !p.title.lowercase(tr).contains(q) && !p.keys.contains(q)) return@forEachIndexed
+                if (!Features.MARTI_AUTOMATION && (i == 2 || i == 3 || i == 6)) return@forEachIndexed
+                shown++
+                val row = cardBox().apply {
+                    isClickable = true; isFocusable = true; minimumHeight = dp(56)
+                    setOnClickListener { settingsPage = i; showTab(3) }
+                }
+                row.addView(tv(p.title + "  ›", 16.5f, true))
+                row.addView(tv(p.summary(), 13f, false, dim))
+                list.addView(row)
+            }
+            if (shown == 0) list.addView(tv("Bu aramaya uyan başlık yok.", 13f, false, dim).apply { setPadding(0, dp(14), 0, 0) })
+        }
+        fill()
+        onText(search) { settingsQuery = it; fill() }
+    }
+
+    private fun pageSetup(col: LinearLayout) {
         col.addView(button("1) Erişilebilirlik: Asistan'ı aç", card) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             toast("Yüklü uygulamalar → TAG Asistan → Aç")
@@ -440,23 +543,112 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             }
         })
-        col.addView(button("3) Sesi dene", card) {
-            speaker?.say(OfferParser.evaluate(Offer(506.0, 10.7, 14.0, 12, 26, 50.0), prefs).speech())
-        })
-        col.addView(button("Metin okuma motoru (Google seç)", card) {
-            try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
-            catch (_: Exception) { toast("Ayarlar → Genel yönetim → Metin okuma") }
-        })
+        
+    }
 
-        col.addView(section("Ses ve baloncuk"))
-        col.addView(sw("Teklifleri sesli söyle", prefs.speakOffers) { prefs.speakOffers = it })
-        col.addView(sw("Yüzen 'Asistan' baloncuğu (sadece vardiya açıkken)", prefs.bubble) {
-            prefs.bubble = it; MartiAccessibilityService.instance?.applyPrefs()
+    private fun pageOffers(col: LinearLayout) {
+        col.addView(section("Kabul"))
+        col.addView(sw("Talep bildirimi gelince teklifi öne getir (ekran kapalıysa uyandırır)", prefs.openOfferNotification) { prefs.openOfferNotification = it })
+        if (Features.MARTI_AUTOMATION) {
+            col.addView(swConfirm("Kârlı ve makul işleri otomatik kabul et (vardiya açıkken)", prefs.autoAccept,
+                "Otomatik kabul, Martı'nın kabul butonuna senin yerine basar. Martı bunu fark ederse hesabın askıya alınabilir. Kabulden önce ${prefs.acceptDelaySec.roundToInt()} sn beklenir ve sesli söylenir; perdede GEÇ'e ya da baloncuğa dokunursan iptal olur. Sen ekrana dokunuyorsan ya da teklif değişirse basmaz. Açılsın mı?"
+            ) { prefs.autoAccept = it })
+            col.addView(sw("Yolculuk sürerken gelen sıradaki işleri de otomatik kabul et", prefs.autoAcceptQueued) { prefs.autoAcceptQueued = it })
+        }
+        col.addView(section("Kâr eşikleri (net TL/km)"))
+        col.addView(tv("Net = ücret/km − yakıt/km − paket/km (paket çıkana kadar)", 13f, false, dim))
+        val cost = prefs.fuelTlPerKm + prefs.packageTlPerKm
+        val gross = cardBox(); col.addView(gross)
+        gross.addView(cap("ŞU AN BİR TEKLİFİN OLMASI GEREKEN"))
+        gross.addView(tv("Makul: en az ${(prefs.minNetPerKm + cost).roundToInt()} TL/km\nKârlı: en az ${(prefs.goodNetPerKm + cost).roundToInt()} TL/km", 18f, true))
+        gross.addView(tv("Yakıt ₺${f2(prefs.fuelTlPerKm)}/km" +
+            (if (prefs.packageTlPerKm > 0f) " + paket ₺${f2(prefs.packageTlPerKm)}/km" else "") +
+            " dahil. Tüketim, yakıt fiyatı ya da paket değişince kendiliğinden güncellenir.", 12f, false, dim))
+        col.addView(label("Makul iş: en az"))
+        col.addView(num(prefs.minNetPerKm).also { e -> onText(e) { t -> flt(t)?.let { prefs.minNetPerKm = it } } })
+        col.addView(label("Kârlı iş: en az"))
+        col.addView(num(prefs.goodNetPerKm).also { e -> onText(e) { t -> flt(t)?.let { prefs.goodNetPerKm = it } } })
+        col.addView(label("Yolcu en fazla kaç km uzakta"))
+        col.addView(num(prefs.maxPickupKm).also { e -> onText(e) { t -> flt(t)?.let { prefs.maxPickupKm = it } } })
+    }
+
+    private fun pagePassenger(col: LinearLayout) {
+        col.addView(section("Yolcuya varınca"))
+        col.addView(sw("Yolcuya yaklaşınca Adresteyim'e otomatik bas", prefs.autoArrive) { prefs.autoArrive = it })
+        col.addView(label("Kaç metre kala (50–500)"))
+        col.addView(num(prefs.arriveMeters).also { e -> onText(e) { t -> flt(t)?.let { prefs.arriveMeters = it.coerceIn(50f, 500f) } } })
+        col.addView(sw("Kodu sesle al (mikrofon)", prefs.voiceCode) { prefs.voiceCode = it })
+        col.addView(sw("Selfie'yi perdeden çıkmadan çek (kamera penceresi + otomatik çekim)", prefs.autoSelfie) { prefs.autoSelfie = it })
+
+        col.addView(section("Mesaj ve arama"))
+        col.addView(chooser("İş kabul edilince", listOf("Sadece ara", "Mesaj at + hemen ara", "Sadece mesaj at", "Hiçbir şey yapma"),
+            { prefs.acceptMode }) { prefs.acceptMode = it })
+        col.addView(chooser("Yaklaşınca (Adresteyim'den sonra)", listOf("Hemen ara", "\"Adrese geldim\" yaz + hemen ara", "Önce yaz, cevap gelmezse ara", "Arama yapma"),
+            { prefs.arriveMode }) { prefs.arriveMode = it })
+        col.addView(label("\"Önce yaz\" seçiliyse: kaç saniye cevap gelmezse arasın (15–300)"))
+        col.addView(num(prefs.arriveReplyWaitSec).also { e -> onText(e) { t -> flt(t)?.let { prefs.arriveReplyWaitSec = it.coerceIn(15f, 300f) } } })
+        col.addView(sw("Yolcu sohbete numara yazarsa WhatsApp'tan konum iste (numaran yolcuya görünür)", prefs.whatsappAuto) { prefs.whatsappAuto = it })
+        col.addView(label("WhatsApp mesajı"))
+        col.addView(textField(prefs.whatsappText).also { e -> onText(e) { t -> t.trim().takeIf { it.length > 5 }?.let { prefs.whatsappText = it } } })
+
+        col.addView(section("Yapay zekâ (Gemini)"))
+        col.addView(sw("Yolcu mesajlarına otomatik cevap (Neredesiniz, yapay zekâ)", prefs.aiReplies) { prefs.aiReplies = it })
+        col.addView(tv("aistudio.google.com → Get API key ile ücretsiz anahtar al ve buraya yapıştır. Yolcunun mesajı Google'a gönderilir; adı ve numarası gönderilmez.", 13f, false, dim))
+        col.addView(label("API anahtarı" + (if (prefs.geminiKey.isNotBlank()) " (kayıtlı)" else "")))
+        val keyE = EditText(this).apply {
+            hint = if (prefs.geminiKey.isNotBlank()) "••••••" + prefs.geminiKey.takeLast(4) else "AIza..."
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(fg); setHintTextColor(dim); textSize = 14.5f
+            background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        col.addView(keyE)
+        onText(keyE) { t -> t.trim().takeIf { it.length >= 20 }?.let { prefs.geminiKey = it } }
+        col.addView(chooser("Model", Gemini.FREE_MODELS, { Gemini.FREE_MODELS.indexOf(prefs.geminiModel) }) { prefs.geminiModel = Gemini.FREE_MODELS[it] }
+            .also { modelBtn = it })
+        col.addView(button("Modellerimi getir (bu anahtarla çalışanlar)", card) {
+            keyE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiKey = it }
+            if (!Gemini.ready(prefs)) { toast("Önce anahtarı yapıştır"); return@button }
+            toast("Google'a soruluyor…")
+            Gemini.listModels(prefs.geminiKey) { list, err ->
+                runOnUiThread {
+                    if (list.isNullOrEmpty()) {
+                        AlertDialog.Builder(this).setTitle("Modeller alınamadı").setMessage(err.ifBlank { "Liste boş geldi." })
+                            .setPositiveButton("Tamam", null).show()
+                    } else {
+                        AlertDialog.Builder(this).setTitle("Model seç").setItems(list.toTypedArray()) { _, i ->
+                            prefs.geminiModel = list[i]; toast("Model: ${list[i]}"); showTab(3)
+                        }.setNegativeButton("Vazgeç", null).show()
+                    }
+                }
+            }
         })
+        col.addView(button("Yapay zekâyı dene", card) {
+            keyE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiKey = it }
+            if (!Gemini.ready(prefs)) { toast("Önce anahtarı yapıştır"); return@button }
+            toast("Soruluyor…")
+            Gemini.ask(this, prefs, Gemini.PASSENGER_SYSTEM, "Durum: Sürücü yolcuya gidiyor, 4 dk uzakta.\nYolcunun mesajı: \"Migros'un önündeyim, kırmızı montlu\"", json = true) { out ->
+                runOnUiThread {
+                    AlertDialog.Builder(this).setTitle("Gemini cevabı")
+                        .setMessage(if (out != null) "Model: ${Gemini.lastModel}\n\n$out" else "Cevap alınamadı.\n\n${Gemini.lastError}")
+                        .setPositiveButton("Tamam", null).show()
+                }
+            }
+        })
+    }
+
+    private fun pageCalls(col: LinearLayout) {
+        col.addView(tv("Vardiya açıkken: aşağıdaki Martı hattından gelen arama (yolcu uygulamadan arayınca) ve yolcunun sohbete yazdığı numara 3 sn sonra hoparlörde cevaplanır. Başka 0850 numaraları Martı sayılmaz. Rehberindeki biri ararsa reddedilir ve SMS gider; bilinmeyen numaralar SMS'siz reddedilir.", 13f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
+        col.addView(sw("Gelen aramaları yönet", prefs.callGuard) { prefs.callGuard = it })
+        col.addView(label("Martı hattı (yolcu uygulamadan arayınca gelen numara)"))
+        col.addView(textField(prefs.martiLine, phone = true).also { e ->
+            onText(e) { t -> t.filter { it.isDigit() }.takeIf { it.length >= 10 }?.let { prefs.martiLine = it } } })
+        col.addView(label("Rehberdekilere giden SMS"))
+        col.addView(textField(prefs.busySms).also { e -> onText(e) { t -> t.trim().takeIf { it.length > 5 }?.let { prefs.busySms = it } } })
         col.addView(sw("Yolcu aramalarını telefon hoparlöründen yap (Android Auto yerine)", prefs.callOnSpeaker) { prefs.callOnSpeaker = it })
-        col.addView(label("Konuşma hızı (1,0 normal · 1,4 hızlı)"))
-        val rate = num(prefs.speechRate); col.addView(rate)
+    }
 
+    private fun pageCover(col: LinearLayout) {
         if (Features.MARTI_AUTOMATION) {
             col.addView(section("Perde"))
             col.addView(tv("Vardiya açıkken Martı'nın ve arama ekranının üstünü kilit ekranı gibi görünen bir ekranla örter. Kabul, yol tarifi, arama, kod ve bitir perdeden yapılır. Yukarı kaydırınca Martı görünür, yana kaydırınca Haritalar açılır; baloncuğa dokununca perde geri gelir. Selfie ekranında perde kendiliğinden kalkar.", 13f, false, dim))
@@ -477,148 +669,40 @@ class MainActivity : Activity() {
                 MartiAccessibilityService.instance?.applyPrefs()
                 toast("Perde arka plan resmi kaldırıldı")
             })
-
-            col.addView(section("Yolcuya varınca"))
-            col.addView(sw("Yolcuya yaklaşınca Adresteyim'e otomatik bas", prefs.autoArrive) { prefs.autoArrive = it })
-            col.addView(label("Kaç metre kala (100–300)"))
-            val arriveE = num(prefs.arriveMeters); col.addView(arriveE)
-            col.addView(button("Mesafeyi kaydet", card) {
-                val v = arriveE.text.toString().replace(',', '.').toFloatOrNull()
-                if (v != null) { prefs.arriveMeters = v.coerceIn(50f, 500f); toast("${prefs.arriveMeters.roundToInt()} m kaydedildi") }
-            })
-            col.addView(sw("Kodu sesle al (mikrofon)", prefs.voiceCode) { prefs.voiceCode = it })
-            col.addView(sw("Selfie'yi perdeden çıkmadan çek (kamera penceresi + otomatik çekim)", prefs.autoSelfie) { prefs.autoSelfie = it })
-            col.addView(tv(
-                if (prefs.linkSeen) "Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geliyor (kesin konum)"
-                else "Daha kesin konum için: Martı'da Yol Tarifi'ne bas, çıkan listede \"TAG Asistan (rota)\" ve \"Her zaman\" seç. Seçilmezse adres kullanılır.",
-                13f, false, dim))
-
-            col.addView(section("Yolcuyla iletişim"))
-            col.addView(chooser("İş kabul edilince", listOf("Sadece ara", "Mesaj at + hemen ara", "Sadece mesaj at", "Hiçbir şey yapma"),
-                { prefs.acceptMode }) { prefs.acceptMode = it })
-            col.addView(chooser("Yaklaşınca (Adresteyim'den sonra)", listOf("Hemen ara", "\"Adrese geldim\" yaz + hemen ara", "Önce yaz, cevap gelmezse ara", "Arama yapma"),
-                { prefs.arriveMode }) { prefs.arriveMode = it })
-            col.addView(sw("Yolcu mesajlarına otomatik cevap (Neredesiniz, yapay zekâ)", prefs.aiReplies) { prefs.aiReplies = it })
-            col.addView(label("\"Önce yaz\" seçiliyse: kaç saniye cevap gelmezse arasın"))
-            val waitE = num(prefs.arriveReplyWaitSec); col.addView(waitE)
-            col.addView(sw("Yolcu mesajlarını sesli oku", prefs.speakChat) { prefs.speakChat = it })
-            col.addView(sw("Yolcu sohbete numara yazarsa WhatsApp'tan konum iste", prefs.whatsappAuto) { prefs.whatsappAuto = it })
-            col.addView(label("WhatsApp mesajı"))
-            val waE = EditText(this).apply {
-                setText(prefs.whatsappText); setTextColor(fg); textSize = 14.5f
-                background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-            }
-            col.addView(waE)
-
-            col.addView(section("Gelen aramalar (vardiya açıkken)"))
-            col.addView(tv("Aşağıdaki Martı hattından gelen arama (yolcu uygulamadan arayınca) ve yolcunun sohbete yazdığı numara 3 sn sonra hoparlörde cevaplanır. Başka 0850 numaraları Martı sayılmaz. Rehberindeki biri ararsa reddedilir ve SMS gider; bilinmeyen numaralar SMS'siz reddedilir.", 13f, false, dim))
-            col.addView(sw("Gelen aramaları yönet", prefs.callGuard) { prefs.callGuard = it })
-            col.addView(label("Martı hattı (yolcu uygulamadan arayınca gelen numara)"))
-            val lineE = EditText(this).apply {
-                setText(prefs.martiLine); setTextColor(fg); textSize = 14.5f
-                inputType = InputType.TYPE_CLASS_PHONE
-                background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-            }
-            col.addView(lineE)
-            col.addView(label("Rehberdekilere giden SMS"))
-            val smsE = EditText(this).apply {
-                setText(prefs.busySms); setTextColor(fg); textSize = 14.5f
-                background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-            }
-            col.addView(smsE)
-
-            col.addView(section("Yapay zekâ (Gemini)"))
-            col.addView(tv("aistudio.google.com → Get API key ile ücretsiz anahtar al ve buraya yapıştır. Yolcunun adı ve numarası gönderilmez.", 13f, false, dim))
-            col.addView(label("API anahtarı" + (if (prefs.geminiKey.isNotBlank()) " (kayıtlı)" else "")))
-            val keyE = EditText(this).apply {
-                hint = if (prefs.geminiKey.isNotBlank()) "••••••" + prefs.geminiKey.takeLast(4) else "AIza..."
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                setTextColor(fg); setHintTextColor(dim); textSize = 14.5f
-                background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-            }
-            col.addView(keyE)
-            col.addView(chooser("Model", Gemini.FREE_MODELS, { Gemini.FREE_MODELS.indexOf(prefs.geminiModel) }) { prefs.geminiModel = Gemini.FREE_MODELS[it] }
-                .also { modelBtn = it })
-            col.addView(button("Modellerimi getir (bu anahtarla çalışanlar)", card) {
-                keyE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiKey = it }
-                if (!Gemini.ready(prefs)) { toast("Önce anahtarı yapıştır"); return@button }
-                toast("Google'a soruluyor…")
-                Gemini.listModels(prefs.geminiKey) { list, err ->
-                    runOnUiThread {
-                        if (list.isNullOrEmpty()) {
-                            AlertDialog.Builder(this).setTitle("Modeller alınamadı").setMessage(err.ifBlank { "Liste boş geldi." })
-                                .setPositiveButton("Tamam", null).show()
-                        } else {
-                            AlertDialog.Builder(this).setTitle("Model seç").setItems(list.toTypedArray()) { _, i ->
-                                prefs.geminiModel = list[i]; toast("Model: ${list[i]}"); showTab(3)
-                            }.setNegativeButton("Vazgeç", null).show()
-                        }
-                    }
-                }
-            })
-            col.addView(button("İletişim ve yapay zekâ ayarlarını kaydet", green) {
-                waitE.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.arriveReplyWaitSec = it.coerceIn(15f, 300f) }
-                waE.text.toString().trim().takeIf { it.length > 5 }?.let { prefs.whatsappText = it }
-                smsE.text.toString().trim().takeIf { it.length > 5 }?.let { prefs.busySms = it }
-                lineE.text.toString().filter { it.isDigit() }.takeIf { it.length >= 10 }?.let { prefs.martiLine = it }
-                keyE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiKey = it }
-                toast("Kaydedildi")
-                showTab(3)
-            })
-            col.addView(button("Yapay zekâyı dene", card) {
-                keyE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiKey = it }
-                if (!Gemini.ready(prefs)) { toast("Önce anahtarı yapıştır"); return@button }
-                toast("Soruluyor…")
-                Gemini.ask(this, prefs, Gemini.PASSENGER_SYSTEM, "Durum: Sürücü yolcuya gidiyor, 4 dk uzakta.\nYolcunun mesajı: \"Migros'un önündeyim, kırmızı montlu\"", json = true) { out ->
-                    runOnUiThread {
-                        AlertDialog.Builder(this).setTitle("Gemini cevabı")
-                            .setMessage(if (out != null) "Model: ${Gemini.lastModel}\n\n$out" else "Cevap alınamadı.\n\n${Gemini.lastError}")
-                            .setPositiveButton("Tamam", null).show()
-                    }
-                }
-            })
-
-            col.addView(section("Otomasyon (kişisel)"))
-            col.addView(sw("Talep bildirimi gelince teklifi öne getir (ekran kapalıysa uyandırır)", prefs.openOfferNotification) { prefs.openOfferNotification = it })
-            col.addView(swConfirm("Kârlı ve makul işleri otomatik kabul et (vardiya açıkken)", prefs.autoAccept,
-                "Otomatik kabul, Martı'nın kabul butonuna senin yerine basar. Martı bunu fark ederse hesabın askıya alınabilir. Kabulden önce ${prefs.acceptDelaySec.roundToInt()} sn beklenir ve sesli söylenir; perdede GEÇ'e ya da baloncuğa dokunursan iptal olur. Sen ekrana dokunuyorsan ya da teklif değişirse basmaz. Açılsın mı?"
-            ) { prefs.autoAccept = it })
-            col.addView(sw("Yolculuk sürerken gelen sıradaki işleri de otomatik kabul et", prefs.autoAcceptQueued) { prefs.autoAcceptQueued = it })
-            col.addView(sw("Kabulden sonra Yol Tarifi'ne bas", prefs.autoRoute) { prefs.autoRoute = it })
-            col.addView(sw("Haritalar'da Başla'ya bas", prefs.autoStartNav) { prefs.autoStartNav = it })
-            col.addView(sw("Navigasyon başlayınca Martı'yı öne getir (Android Auto)", prefs.bringMartiBack) { prefs.bringMartiBack = it })
-            col.addView(sw("Kendi rota planım: ücretli yollardan kaçın, yaka değişirken 15 Temmuz/FSM", prefs.ownRoute) { prefs.ownRoute = it })
-            col.addView(chooser("Köprü", listOf("Kısa olanı seç", "Hep FSM", "Hep 15 Temmuz"), { prefs.bridgeChoice }) { prefs.bridgeChoice = it })
         }
-
-        col.addView(section("Kâr eşikleri (net TL/km)"))
-        col.addView(tv("Net = ücret/km − yakıt/km − paket/km (paket çıkana kadar)", 13f, false, dim))
-        val cost = prefs.fuelTlPerKm + prefs.packageTlPerKm
-        val gross = cardBox(); col.addView(gross)
-        gross.addView(cap("ŞU AN BİR TEKLİFİN OLMASI GEREKEN"))
-        gross.addView(tv("Makul: en az ${(prefs.minNetPerKm + cost).roundToInt()} TL/km\nKârlı: en az ${(prefs.goodNetPerKm + cost).roundToInt()} TL/km", 18f, true))
-        gross.addView(tv("Yakıt ₺${f2(prefs.fuelTlPerKm)}/km" +
-            (if (prefs.packageTlPerKm > 0f) " + paket ₺${f2(prefs.packageTlPerKm)}/km" else "") +
-            " dahil. Tüketim, yakıt fiyatı ya da paket değişince kendiliğinden güncellenir.", 12f, false, dim))
-        col.addView(label("Makul iş: en az")); val minE = num(prefs.minNetPerKm); col.addView(minE)
-        col.addView(label("Kârlı iş: en az")); val goodE = num(prefs.goodNetPerKm); col.addView(goodE)
-        col.addView(label("Yolcu en fazla kaç km uzakta")); val pickE = num(prefs.maxPickupKm); col.addView(pickE)
-        col.addView(button("Kaydet", green) {
-            fun v(e: EditText, d: Float) = e.text.toString().replace(',', '.').toFloatOrNull() ?: d
-            prefs.speechRate = v(rate, prefs.speechRate).coerceIn(0.6f, 2.5f)
-            prefs.minNetPerKm = v(minE, prefs.minNetPerKm)
-            prefs.goodNetPerKm = v(goodE, prefs.goodNetPerKm)
-            prefs.maxPickupKm = v(pickE, prefs.maxPickupKm)
-            toast("Kaydedildi")
-            showTab(3)
+        col.addView(section("Baloncuk"))
+        col.addView(sw("Yüzen 'Asistan' baloncuğu (sadece vardiya açıkken)", prefs.bubble) {
+            prefs.bubble = it; MartiAccessibilityService.instance?.applyPrefs()
         })
+    }
 
-        col.addView(section("Kayıt tutucu"))
-        col.addView(tv("Martı, Haritalar, arama ve banka bildirimlerinde olanları telefona kaydeder (banka ekran görüntüsü alınmaz). Gün sonunda paylaş ile Claude'a gönder.", 13f, false, dim))
+    private fun pageSound(col: LinearLayout) {
+        col.addView(sw("Teklifleri sesli söyle", prefs.speakOffers) { prefs.speakOffers = it })
+        col.addView(sw("Yolcu mesajlarını sesli oku", prefs.speakChat) { prefs.speakChat = it })
+        col.addView(label("Konuşma hızı (1,0 normal · 1,4 hızlı)"))
+        col.addView(num(prefs.speechRate).also { e -> onText(e) { t -> flt(t)?.let { prefs.speechRate = it.coerceIn(0.6f, 2.5f) } } })
+        col.addView(button("Sesi dene", card) {
+            speaker?.say(OfferParser.evaluate(Offer(506.0, 10.7, 14.0, 12, 26, 50.0), prefs).speech())
+        })
+        col.addView(button("Metin okuma motoru (Google seç)", card) {
+            try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
+            catch (_: Exception) { toast("Ayarlar → Genel yönetim → Metin okuma") }
+        })
+    }
+
+    private fun pageRoute(col: LinearLayout) {
+        col.addView(sw("Kabulden sonra Yol Tarifi'ne bas", prefs.autoRoute) { prefs.autoRoute = it })
+        col.addView(sw("Haritalar'da Başla'ya bas", prefs.autoStartNav) { prefs.autoStartNav = it })
+        col.addView(sw("Kendi rota planım: ücretli yollardan kaçın, yaka değişirken 15 Temmuz/FSM", prefs.ownRoute) { prefs.ownRoute = it })
+        col.addView(chooser("Köprü", listOf("Kısa olanı seç", "Hep FSM", "Hep 15 Temmuz"), { prefs.bridgeChoice }) { prefs.bridgeChoice = it })
+        col.addView(tv(
+            if (prefs.linkSeen) "Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geliyor (kesin konum)"
+            else "Daha kesin konum için: Martı'da Yol Tarifi'ne bas, çıkan listede \"TAG Asistan (rota)\" ve \"Her zaman\" seç. Seçilmezse adres kullanılır.",
+            13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
+    }
+
+    private fun pageRecords(col: LinearLayout) {
+        col.addView(tv("Martı, Haritalar, arama ekranı ve banka bildirimlerinde olanları telefona kaydeder. Banka uygulamasının ekranı kaydedilmez. Zip dosyaları ${PublicFiles.WHERE}/Debug, raporlar ${PublicFiles.WHERE}/Raporlar klasöründe durur.", 13f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
         col.addView(sw("Kayıt tutucu", prefs.recorder) { prefs.recorder = it })
         col.addView(sw("Ekran görüntüsü de al", prefs.screenshots) { prefs.screenshots = it })
         col.addView(tv("Kayıt: ${Recorder.sizeKb(this)} KB · ${Recorder.shotCount(this)} görüntü", 13f, false, dim))
@@ -629,13 +713,15 @@ class MainActivity : Activity() {
                 .setPositiveButton("Sil") { _, _ -> Recorder.clear(this); showTab(3) }
                 .setNegativeButton("Vazgeç", null).show()
         })
+    }
 
-        col.addView(section("Güncelleme"))
+    private fun pageAbout(col: LinearLayout) {
+        col.addView(tv("TAG Asistan ${BuildConfigInfo.version(this)}", 15f).apply { setPadding(0, dp(10), 0, 0) })
         col.addView(button("Güncellemeleri kontrol et", card) { checkUpdate(true) })
-
         col.addView(section("Son görülen uygulamalar"))
         col.addView(tv(prefs.lastPackages.ifBlank { "-" }, 12f, false, dim))
     }
+
 
     // ------------------------------------------------------------ güncelleme
 
