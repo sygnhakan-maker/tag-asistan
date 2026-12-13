@@ -1,5 +1,7 @@
 # TAG Asistan
 
+> **v0.9.1** · Perde: üst bildirim şeridi dahil tam ekran, kutular yarı saydam koyu, alt düğmeler yalnız simge (yeşil direksiyon = Müsait, sarı fincan = Meşgul, iğne = Harita). Düğmeye basınca titreşim + "yapılıyor… / tamam / olmadı: neden" yazısı; çift basış sayılmaz. Perdeyi kaldırırsan baloncuğa basana ya da yeni teklif gelene kadar geri gelmez. Senin yaptığın görüşme ekrandayken ve Martı'da elle iş yaparken akışlar bekler; aramayı sen kapattıysan ya da yolcuyla kendin görüştüysen o işte bir daha otomatik aranmaz. Kuş uçuşu yolcunun yanındayken Haritalar uzun yol gösteriyorsa "yolcu yakında" diye haber verilir.
+>
 > **v0.9.0** · Yol tarifi hep Martı'dan alınır (tam adres): önce Haritalar'daki eski rota kapatılır ve kapandığı görülür, Martı'da Yol Tarifi'ne basılır, önizlemeden adres ve ücretli geçiş okunur (ücretliyse ücretsiz rotaya çevrilir, yaka değişiyorsa önce köprü), Başla'ya basılır, navigasyonun başladığı görülünce asistana dönülür. Adımlar ekran oturmadan ilerlemez; pasif düğmeye basılmış sayılmaz.
 >
 > **v0.7.7** · Kilit ekranı görünümlü perde (saat, hava durumu, yağmur saatleri, alış/varış adresi), adım adım kontrol edilen iş akışları, yolcuya yaklaşınca otomatik Adresteyim + hoparlörden arama, sesle 4 haneli kod, Haritalar'da doğrudan yeni rota, sıradaki işe otomatik geçiş, Enpara gelen para/harcama takibi (nakit/havale ayrımı).

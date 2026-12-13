@@ -43,6 +43,19 @@ class FlowRunner(
     private var triesLeft = 0
     private var readySince = 0L    // ready() ne zamandan beri kesintisiz doğru (0 = değil)
     private var gen = 0
+    private var pausedLogged = false
+
+    /** Başlayan ve başlatılamayan akış sayıları (perde düğmesi "algılandı mı" bilgisini buradan çıkarır). */
+    var starts = 0
+        private set
+    var refused = 0
+        private set
+
+    /** Doğruysa akış olduğu yerde bekler (görüşme sürüyor, sürücü Martı'da elle iş yapıyor). */
+    var paused: (Flow) -> Boolean = { false }
+
+    /** Akış bittiğinde: ad, başarılı mı, neden. */
+    var onEnd: (name: String, ok: Boolean, why: String) -> Unit = { _, _, _ -> }
 
     val current: String? get() = flow?.name
     val busy: Boolean get() = flow != null
@@ -53,10 +66,15 @@ class FlowRunner(
         val cur = flow
         if (cur != null && !force && cur.priority > f.priority) {
             log("Akış '${f.name}' başlamadı: '${cur.name}' sürüyor")
+            refused++
             return false
         }
-        if (cur != null) log("Akış '${cur.name}' durdu, '${f.name}' başlıyor")
-        else log("Akış başladı: ${f.name}")
+        if (cur != null) {
+            log("Akış '${cur.name}' durdu, '${f.name}' başlıyor")
+            end(cur.name, false, "yerine '${f.name}' başladı")
+        } else log("Akış başladı: ${f.name}")
+        starts++
+        pausedLogged = false
         flow = f
         idx = 0
         gen++
@@ -69,6 +87,11 @@ class FlowRunner(
         log("Akış '${cur.name}' durduruldu: $why")
         flow = null
         gen++
+        end(cur.name, false, why)
+    }
+
+    private fun end(name: String, ok: Boolean, why: String) {
+        try { onEnd(name, ok, why) } catch (_: Exception) {}
     }
 
     private fun enter() {
@@ -78,6 +101,7 @@ class FlowRunner(
             flow = null
             log("Akış tamam: ${f.name}")
             f.onDone()
+            end(f.name, true, "")
             return
         }
         stage = 0
@@ -97,6 +121,14 @@ class FlowRunner(
         val s = f.steps.getOrNull(idx) ?: return enter()
         val now = clock()
         try {
+            if (paused(f)) {
+                if (!pausedLogged) { pausedLogged = true; log("Akış '${f.name}' bekletiliyor: ${s.name}") }
+                stageStart += STEP_MS   // bekleme süresi adımın süresinden yenmesin
+                readySince = 0L
+                schedule(STEP_MS)
+                return
+            }
+            if (pausedLogged) { pausedLogged = false; log("Akış '${f.name}' sürüyor: ${s.name}") }
             if (stage == 0) {
                 val ok = s.ready()
                 if (ok && readySince == 0L) readySince = now
@@ -142,6 +174,7 @@ class FlowRunner(
         flow = null
         gen++
         f.onFail(s.name)
+        end(f.name, false, "${s.name} · $why")
     }
 
     companion object {

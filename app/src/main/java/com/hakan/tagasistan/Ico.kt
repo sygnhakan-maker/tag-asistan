@@ -17,7 +17,7 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
     enum class Kind {
         WHEEL, CHART, FUEL, SLIDERS, PHONE, NAV, KEYPAD, PIN, CHECK, CLOSE, SPEAKER, PLAY, STOP,
         CASH, DOWNLOAD, SHARE, TRASH, IMAGE, SHIELD, BELL, CLOCK, ROUTE, DOT,
-        SUN, MOON, CLOUD, PARTLY, RAIN, SNOW, FOG, STORM, BACKSPACE, UP, LOCK,
+        SUN, MOON, CLOUD, PARTLY, RAIN, SNOW, FOG, STORM, BACKSPACE, UP, LOCK, CUP,
     }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -96,6 +96,19 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
             }
             Kind.NAV -> poly(c, true, 12f, 3f, 19.5f, 20.5f, 12f, 16.5f, 4.5f, 20.5f)
             Kind.UP -> { line(c, 12f, 19f, 12f, 5f); poly(c, false, 6f, 11f, 12f, 5f, 18f, 11f) }
+            Kind.CUP -> {
+                // Dinlenme: kulplu fincan + buhar
+                val p = Path()
+                p.moveTo(4.5f, 10f); p.lineTo(16.5f, 10f); p.lineTo(16.5f, 15.5f)
+                p.arcTo(RectF(11.5f, 13f, 16.5f, 18f), 0f, 90f)
+                p.lineTo(7f, 18f)
+                p.arcTo(RectF(4.5f, 13f, 9.5f, 18f), 90f, 90f)
+                p.close()
+                c.drawPath(p, stroke)
+                c.drawArc(RectF(14f, 10.8f, 20f, 15.8f), -90f, 180f, false, stroke)
+                line(c, 3.5f, 21f, 17.5f, 21f)
+                line(c, 8f, 4f, 8f, 7f); line(c, 12.5f, 4f, 12.5f, 7f)
+            }
             Kind.LOCK -> {
                 c.drawRoundRect(RectF(5.5f, 10.5f, 18.5f, 20.5f), 2.2f, 2.2f, stroke)
                 c.drawArc(RectF(8f, 3.5f, 16f, 13.5f), 180f, 180f, false, stroke)

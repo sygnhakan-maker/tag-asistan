@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.SpannableString
@@ -16,6 +17,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -87,9 +89,17 @@ class Cover(
         private const val TAP_GUARD_MS = 900L
 
         private val BG_SOLID = Color.rgb(0x0A, 0x0E, 0x16)
-        private val CARD = Color.argb(240, 0x17, 0x1C, 0x33)
+        private const val PRESS_GAP_MS = 1200L
+        /** [feedback] türleri. */
+        const val FB_WORK = 0
+        const val FB_OK = 1
+        const val FB_FAIL = 2
+
+        // Kutular yarı saydam koyu: duvar kâğıdı altından belli olur, yazı beyaz + gölgeli kalır
+        private val CARD = Color.argb(118, 0x08, 0x0B, 0x16)
+        private val EDGE = Color.argb(38, 255, 255, 255)
         private val KEY = Color.rgb(0x2A, 0x32, 0x58)
-        private val PILL = Color.argb(235, 0x1C, 0x22, 0x40)
+        private val PILL = Color.argb(128, 0x08, 0x0B, 0x16)
         private val BTN_GREEN = Color.rgb(0x15, 0x78, 0x4A)
         private val BTN_RED = Color.rgb(0xB0, 0x34, 0x3A)
         private val BTN_AMBER = Color.rgb(0x8A, 0x68, 0x14)
@@ -129,9 +139,45 @@ class Cover(
         action()
     }
 
+    /** Servis verirse düğme işi bunun içinden çalışır (akış başladı mı, bitti mi takibi). */
+    var onPress: ((label: String, action: () -> Unit) -> Unit)? = null
+    private var lastPressAt = 0L
+
+    /**
+     * İş düğmesine basıldı: hemen titreşim + düğme soluklaşır + "yapılıyor…" yazısı çıkar.
+     * İş sürerken ikinci basış sayılmaz (çift basınca işlem iki kez başlamasın).
+     */
+    private fun press(v: View, label: String, action: () -> Unit) {
+        val now = System.currentTimeMillis()
+        if (now - shownAt < TAP_GUARD_MS) return
+        if (now - lastPressAt < PRESS_GAP_MS) return
+        lastPressAt = now
+        try {
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY,
+                HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
+        } catch (_: Throwable) {}
+        v.alpha = 0.45f
+        h.postDelayed({ v.alpha = 1f }, 1500)
+        feedback("$label · yapılıyor…", FB_WORK, 20_000)
+        val wrap = onPress
+        if (wrap != null) wrap(label, action) else action()
+    }
+
+    private val fbHide = Runnable { fbTv.visibility = View.GONE }
+
+    /** Basılan düğmenin sonucu: yapılıyor (sarı) / tamam (yeşil) / olmadı (kırmızı). */
+    fun feedback(text: String, kind: Int, holdMs: Long = 4000) {
+        fbTv.text = text
+        fbTv.setTextColor(when (kind) { FB_OK -> SOFT_GREEN; FB_FAIL -> SOFT_RED; else -> SOFT_AMBER })
+        fbTv.visibility = View.VISIBLE
+        h.removeCallbacks(fbHide)
+        h.postDelayed(fbHide, holdMs)
+    }
+
     private fun tv(size: Float, color: Int = FG, face: Typeface = Ui.REGULAR, shadow: Boolean = false) = TextView(ctx).apply {
         textSize = size; setTextColor(color); typeface = face
-        if (shadow) setShadowLayer(6f, 0f, 1f, Color.argb(120, 0, 0, 0))
+        // Kutular saydam olduğu için her yazı gölgeli: açık renkli duvar kâğıdında da okunur
+        setShadowLayer(if (shadow) 6f else 4f, 0f, 1f, Color.argb(if (shadow) 150 else 190, 0, 0, 0))
         includeFontPadding = false
     }
 
@@ -163,7 +209,7 @@ class Cover(
     // ------------------------------------------------------------ arka plan
 
     private val bgImage = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
-    private val scrim = View(ctx).apply { setBackgroundColor(Color.argb(128, 0, 0, 0)); visibility = View.GONE }
+    private val scrim = View(ctx).apply { setBackgroundColor(Color.argb(112, 0, 0, 0)); visibility = View.GONE }
     private var bgKey = "-"
     private var hasWallpaper = false
 
@@ -233,6 +279,7 @@ class Cover(
     private fun cardBg(top: Boolean, bottom: Boolean) = GradientDrawable().apply {
         // Her kart ayrı, tam yuvarlak bir kutu (ana ekran widget'ları gibi)
         setColor(CARD)
+        setStroke(dp(1), EDGE)
         cornerRadius = dpf(30f)
     }
 
@@ -315,20 +362,21 @@ class Cover(
 
     private fun pill() = tv(14f, FG, Ui.MEDIUM).apply {
         gravity = Gravity.CENTER; maxLines = 1
-        background = Ui.pressable(ctx, PILL, 26f)
-        minHeight = dp(52); minWidth = dp(64)
-        setPadding(dp(16), 0, dp(18), 0)
-        compoundDrawablePadding = dp(7)
+        // Yalnız simge: Müsait = yeşil direksiyon, Meşgul = sarı fincan, Harita = iğne
+        background = Ui.pressable(ctx, PILL, 28f, EDGE)
+        minHeight = dp(56); minWidth = dp(60)
+        setPadding(dp(17), 0, dp(17), 0)
+        compoundDrawablePadding = 0
         visibility = View.INVISIBLE
     }
 
     private var leftIdx = -1
     private var rightIdx = -1
     private val leftPill = pill().apply {
-        setOnClickListener { guarded { shortcutActions.getOrNull(leftIdx)?.action?.invoke() } }
+        setOnClickListener { v -> shortcutActions.getOrNull(leftIdx)?.let { b -> press(v, b.label) { shortcutActions.getOrNull(leftIdx)?.action?.invoke() } } }
     }
     private val rightPill = pill().apply {
-        setOnClickListener { guarded { shortcutActions.getOrNull(rightIdx)?.action?.invoke() } }
+        setOnClickListener { v -> shortcutActions.getOrNull(rightIdx)?.let { b -> press(v, b.label) { shortcutActions.getOrNull(rightIdx)?.action?.invoke() } } }
     }
     private val lockHint = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
@@ -342,6 +390,13 @@ class Cover(
         })
         contentDescription = "Martı'yı göster"
         setOnClickListener { guarded(onPeek) }
+    }
+    /** Düğme geri bildirimi: alt satırın hemen üstünde, her durumda görünür. */
+    private val fbTv = tv(14.5f, SOFT_AMBER, Ui.MEDIUM, shadow = true).apply {
+        gravity = Gravity.CENTER; maxLines = 2
+        setPadding(dp(14), dp(9), dp(14), dp(9))
+        background = GradientDrawable().apply { setColor(Color.argb(150, 0x08, 0x0B, 0x16)); setStroke(dp(1), EDGE); cornerRadius = dpf(20f) }
+        visibility = View.GONE
     }
     private val bottomRow = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -357,6 +412,7 @@ class Cover(
         setPadding(dp(16), dp(44), dp(16), dp(16))
         addView(header, mlp())
         addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(14) })
+        addView(fbTv, mlp(top = 8))
         addView(bottomRow, mlp())
     }
 
@@ -396,7 +452,7 @@ class Cover(
         setPadding(dp(8), 0, dp(8), 0)
         setAutoSizeTextTypeUniformWithConfiguration(11, maxSp, 1, TypedValue.COMPLEX_UNIT_SP)
         background = Ui.pressable(ctx, fill, 30f)
-        setOnClickListener { guarded(onTap) }
+        setOnClickListener { v -> press(v, label, onTap) }
     }
 
     /** Kamera penceresini açar: ortası şeffaf, kendi yüzünü görürsün. */
@@ -492,7 +548,16 @@ class Cover(
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
         PixelFormat.TRANSLUCENT
-    ).apply { gravity = Gravity.TOP or Gravity.START }
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        // Üstteki bildirim şeridi (kamera çentiği alanı) dahil bütün ekran kaplansın
+        if (Build.VERSION.SDK_INT >= 28) {
+            layoutInDisplayCutoutMode =
+                if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= 30) { fitInsetsTypes = 0; fitInsetsSides = 0 }
+    }
 
     private val clockTick = object : Runnable {
         override fun run() {
@@ -691,8 +756,10 @@ class Cover(
 
     private fun setPill(p: TextView, b: Btn?) {
         if (b == null) { p.visibility = View.INVISIBLE; return }
-        p.text = b.label
-        p.setCompoundDrawablesRelative(b.icon?.let { Ui.icon(ctx, it, FG, 18f, 2f) }, null, null, null)
+        p.text = ""
+        p.contentDescription = b.label
+        val tint = when (b.color) { GREEN -> SOFT_GREEN; YELLOW -> SOFT_AMBER; else -> FG }
+        p.setCompoundDrawablesRelative(b.icon?.let { Ui.icon(ctx, it, tint, 26f, 2f) }, null, null, null)
         p.visibility = View.VISIBLE
     }
 
