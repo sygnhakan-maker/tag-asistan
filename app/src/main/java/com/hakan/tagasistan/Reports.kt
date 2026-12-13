@@ -178,7 +178,7 @@ object Reports {
     private val isoDay = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     private val isoMonth = SimpleDateFormat("yyyy-MM", Locale.US)
 
-    /** Raporu İndirilenler/TagAsistan klasörüne yazar (aynı adlıysa üstüne); paylaşmak için kopyaları döner. */
+    /** Raporu Belgeler/Asistan/Raporlar klasörüne yazar (aynı adlıysa üstüne); paylaşmak için kopyaları döner. */
     fun export(ctx: Context, t: Totals): List<File> {
         val (kind, tag) = when {
             t.title.startsWith("Gün") -> "gunluk" to isoDay.format(Date(t.from))
@@ -224,35 +224,7 @@ object Reports {
     }
 
     private fun saveToDownloads(ctx: Context, name: String, mime: String, content: String) {
-        try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val cr = ctx.contentResolver
-                val rel = Environment.DIRECTORY_DOWNLOADS + "/TagAsistan/"
-                var uri: android.net.Uri? = null
-                cr.query(
-                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID),
-                    "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=?",
-                    arrayOf(name, rel), null
-                )?.use { c ->
-                    if (c.moveToFirst()) uri = android.content.ContentUris.withAppendedId(
-                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0))
-                }
-                if (uri == null) {
-                    val v = ContentValues().apply {
-                        put(MediaStore.Downloads.DISPLAY_NAME, name)
-                        put(MediaStore.Downloads.MIME_TYPE, mime)
-                        put(MediaStore.Downloads.RELATIVE_PATH, rel)
-                    }
-                    uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)
-                }
-                uri?.let { u -> cr.openOutputStream(u, "wt")?.use { it.write(content.toByteArray()) } }
-            } else {
-                val d = File(ctx.getExternalFilesDir(null), "TagAsistan").apply { mkdirs() }
-                File(d, name).writeText(content)
-            }
-        } catch (e: Exception) {
-            Recorder.log(ctx, "RAPOR", "Dosya yazılamadı: ${e.message}")
-        }
+        PublicFiles.save(ctx, PublicFiles.REPORTS, name, mime) { it.write(content.toByteArray()) }
     }
 
     // ------------------------------------------------------------ istatistik ve öneri

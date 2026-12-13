@@ -208,6 +208,10 @@ object Recorder {
                     zip.closeEntry()
                 }
             }
+            // Kolay paylaşmak için bir kopyası Belgeler/Asistan/Debug klasörüne de yazılır.
+            PublicFiles.save(ctx, PublicFiles.DEBUG, out.name, "application/zip") { o ->
+                out.inputStream().use { it.copyTo(o) }
+            }
             out
         } catch (e: Exception) {
             log(ctx, "ASISTAN", "zip hatası: ${e.message}")

@@ -292,10 +292,10 @@ class MainActivity : Activity() {
         if (t.otherExpenses > 0) c.addView(tv("Harcamalar sonrası cebinde: ${money(t.pocket)}", 15f, true, if (t.pocket >= 0) green else red))
         c.addView(tv(Reports.text(t), 14f).apply { typeface = Typeface.MONOSPACE; setPadding(0, dp(10), 0, 0) })
 
-        col.addView(tv("Raporlar otomatik kaydedilir: vardiya bitince günlük, hafta ve ay dolunca haftalık ve aylık (İndirilenler/TagAsistan).", 12f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
+        col.addView(tv("Raporlar otomatik kaydedilir: vardiya bitince günlük, hafta ve ay dolunca haftalık ve aylık (Belgeler/Asistan/Raporlar; kayıt zip'leri Belgeler/Asistan/Debug).", 12f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
         col.addView(button("Paylaş", blue) {
             val files = Reports.export(this, t)
-            toast("Kaydedildi: İndirilenler/TagAsistan")
+            toast("Kaydedildi: Belgeler/Asistan/Raporlar")
             shareFiles(files, t.title)
         })
 
