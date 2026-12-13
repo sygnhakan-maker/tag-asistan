@@ -511,8 +511,16 @@ class MainActivity : Activity() {
             col.addView(waE)
 
             col.addView(section("Gelen aramalar (vardiya açıkken)"))
-            col.addView(tv("Martı'nın 0850 hattı ve yolcunun yazdığı numara 3 sn sonra hoparlörde cevaplanır. Rehberindeki biri ararsa reddedilir ve SMS gider; bilinmeyen numaralar SMS'siz reddedilir.", 13f, false, dim))
+            col.addView(tv("Aşağıdaki Martı hattından gelen arama (yolcu uygulamadan arayınca) ve yolcunun sohbete yazdığı numara 3 sn sonra hoparlörde cevaplanır. Başka 0850 numaraları Martı sayılmaz. Rehberindeki biri ararsa reddedilir ve SMS gider; bilinmeyen numaralar SMS'siz reddedilir.", 13f, false, dim))
             col.addView(sw("Gelen aramaları yönet", prefs.callGuard) { prefs.callGuard = it })
+            col.addView(label("Martı hattı (yolcu uygulamadan arayınca gelen numara)"))
+            val lineE = EditText(this).apply {
+                setText(prefs.martiLine); setTextColor(fg); textSize = 14.5f
+                inputType = InputType.TYPE_CLASS_PHONE
+                background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            col.addView(lineE)
             col.addView(label("Rehberdekilere giden SMS"))
             val smsE = EditText(this).apply {
                 setText(prefs.busySms); setTextColor(fg); textSize = 14.5f
@@ -555,6 +563,7 @@ class MainActivity : Activity() {
                 waitE.text.toString().replace(',', '.').toFloatOrNull()?.let { prefs.arriveReplyWaitSec = it.coerceIn(15f, 300f) }
                 waE.text.toString().trim().takeIf { it.length > 5 }?.let { prefs.whatsappText = it }
                 smsE.text.toString().trim().takeIf { it.length > 5 }?.let { prefs.busySms = it }
+                lineE.text.toString().filter { it.isDigit() }.takeIf { it.length >= 10 }?.let { prefs.martiLine = it }
                 keyE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiKey = it }
                 toast("Kaydedildi")
                 showTab(3)
