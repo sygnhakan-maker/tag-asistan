@@ -202,7 +202,7 @@ object Recorder {
      * (otomatik yüklemede yazılmaz; klasörde en yeni 5 zip tutulur).
      */
     fun exportZip(ctx: Context, publicCopy: Boolean = true): File? {
-        val out = File(ctx.cacheDir, "TagAsistan_kayit_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}.zip")
+        val out = File(ctx.cacheDir, "TagAsistan_kayit_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.zip")
         return try {
             ctx.cacheDir.listFiles { f -> f.name.startsWith("TagAsistan_kayit_") }?.forEach { it.delete() }
             val base = dir(ctx)

@@ -34,7 +34,7 @@ object PublicFiles {
                     "${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
                     arrayOf(rel, "$prefix%"), null
                 )?.use { c -> while (c.moveToNext()) found += c.getString(1) to c.getLong(0) }
-                // Adlarda tarih var (yyyyMMdd_HHmm): ada göre sıralamak tarihe göre sıralamaktır
+                // Adlarda tarih var (yyyyMMdd_HHmm ya da HHmmss): ada göre sıralamak tarihe göre sıralamaktır
                 found.sortedByDescending { it.first }.drop(keep).forEach { (_, id) ->
                     try { cr.delete(ContentUris.withAppendedId(col, id), null, null) } catch (_: Exception) {}
                 }

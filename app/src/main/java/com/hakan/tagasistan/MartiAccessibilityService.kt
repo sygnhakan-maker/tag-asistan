@@ -151,6 +151,9 @@ class MartiAccessibilityService : AccessibilityService() {
 
     // --- haritalar / arama
     private var mapsStartUntil = 0L
+    /** Navigasyon doğrudan başlatıldı (google.navigation): Haritalar'da kalan eski rotanın Başla'sına basılmaz. */
+    private var mapsStartDirect = false
+    private var staleStartLogged = false
     private var lastMapsNavAt = 0L
     private var navStartedAt = 0L
     private var backToMapsPending = false
@@ -1104,6 +1107,7 @@ class MartiAccessibilityService : AccessibilityService() {
         lastRouteAt = now
         navStartedAt = now
         mapsStartUntil = now + 20_000
+        mapsStartDirect = true; staleStartLogged = false
         val dropLeg = leg == Tracker.Phase.DROPOFF
         val addr = if (dropLeg) Nav.dropAddr else Nav.pickupAddr
         // Martı'nın yazdığı mesafe (şu anki bacak için): adresten bulunan konum bununla bağdaşmalı
@@ -1132,12 +1136,14 @@ class MartiAccessibilityService : AccessibilityService() {
         val btn = root?.let { findNode(it, "Yol Tarifi", exact = true) }
         if (btn != null && clickNode(btn)) {
             Nav.expectLinkUntil = now + 3500
+            mapsStartDirect = false   // Martı'nın bağlantısı önizleme açar: Başla gerekir
             Recorder.log(this, "ASISTAN", "Yol Tarifi'ne basıldı")
             h.postDelayed({
                 if (lastRouteAt != now) return@postDelayed   // bu arada başka rota açıldı
                 if (Nav.lastLinkAt < now) {
                     Recorder.log(this, "HARITA", "Martı bağlantısı gelmedi, navigasyon adresle başlatılıyor")
                     val t2 = if (leg == Tracker.Phase.DROPOFF) Nav.drop else Nav.pickup
+                    mapsStartDirect = true
                     Nav.startNavigation(this, t2, addr)
                 }
             }, 3500)
@@ -1216,13 +1222,18 @@ class MartiAccessibilityService : AccessibilityService() {
         Recorder.log(this, "HARITA", "${bl.bridge} geçildi, varışa rota açılıyor (ücretli yollardan kaçınarak)")
         speaker?.say("Köprü geçildi, rota güncellendi.")
         mapsStartUntil = System.currentTimeMillis() + 20_000
+        mapsStartDirect = true; staleStartLogged = false
         navStartedAt = System.currentTimeMillis()
         tollWatchUntil = navStartedAt + 90_000
         Nav.startNavigation(this, bl.target, bl.addr, avoidTolls = true)
     }
 
     /** MapsLinkActivity: Martı'nın bağlantısındaki konuma kendi rota planımızla git. */
-    fun navigateToLink(lat: Double, lng: Double): Boolean = prefs.ownRoute && navigate(Nav.Point(lat, lng, "martı"), "")
+    fun navigateToLink(lat: Double, lng: Double): Boolean {
+        if (!prefs.ownRoute) return false
+        mapsStartDirect = true
+        return navigate(Nav.Point(lat, lng, "martı"), "")
+    }
 
     /** MapsLinkActivity, Martı'nın konum bağlantısını yakalayınca çağırır. */
     fun onMapsLink(lat: Double, lng: Double) {
@@ -1905,6 +1916,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 if (n != null) {
                     mapsDirectionsUntil = System.currentTimeMillis() + 20_000
                     mapsStartUntil = System.currentTimeMillis() + 30_000
+                    mapsStartDirect = false
                     clickNode(n)
                 }
             }, done = { topPackage() == MAPS }, doneMs = 5000, tries = 2),
@@ -2213,6 +2225,17 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun tryStartNav(root: AccessibilityNodeInfo) {
         if (!Features.MARTI_AUTOMATION || !prefs.autoStartNav) return
+        // Doğrudan başlatılan navigasyon kendiliğinden başlar. O sırada Haritalar'da eski rota sürüyorsa
+        // ya da yeni rota henüz gelmediyse görünen "Başla" eski hedefin önizlemesine aittir: basılırsa
+        // navigasyon eski adrese yeniden başlar (13.12 19:11 kaydı: varış yerine alış adresine gidildi).
+        if (mapsStartDirect && (System.currentTimeMillis() < navStartedAt + 6000 ||
+                textsOf(root).any { it.equals("Navigasyonu kapat", true) })) {
+            if (!staleStartLogged && findNode(root, "Başla", exact = true) != null) {
+                staleStartLogged = true
+                Recorder.log(this, "HARITA", "Eski rotanın Başla'sı atlandı")
+            }
+            return
+        }
         val ok = clickByText(root, "Başla", exact = true) || clickByText(root, "Başlat", exact = true) ||
             clickByText(root, "Start", exact = true)
         if (!ok) return
