@@ -91,7 +91,7 @@ class MainActivity : Activity() {
         // Marka satırı: logo + ad + sürüm
         val brand = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val logo = android.widget.ImageView(this).apply {
-            background = Ui.shape(this@MainActivity, Ui.ACCENT, 10f)
+            background = Ui.shape(this@MainActivity, Ui.ACCENT, 14f)
             setImageDrawable(Ico(Ico.Kind.ROUTE, Color.WHITE, 2.1f))
             val pd = dp(8); setPadding(pd, pd, pd, pd)
         }
@@ -103,7 +103,7 @@ class MainActivity : Activity() {
         header.addView(brand)
         statusTv = tv("", 12.5f).apply {
             typeface = Ui.MEDIUM
-            background = Ui.shape(this@MainActivity, Ui.SURFACE, 20f, Ui.BORDER)
+            background = Ui.shape(this@MainActivity, Ui.SURFACE, 20f)
             setPadding(dp(12), dp(7), dp(14), dp(7))
             compoundDrawablePadding = dp(8)
             gravity = Gravity.CENTER_VERTICAL
@@ -472,8 +472,8 @@ class MainActivity : Activity() {
     private fun textField(value: String, phone: Boolean = false) = EditText(this).apply {
         setText(value); setTextColor(fg); setHintTextColor(dim); textSize = 14.5f
         if (phone) inputType = InputType.TYPE_CLASS_PHONE
-        background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
-        setPadding(dp(14), dp(12), dp(14), dp(12))
+        background = Ui.shape(this@MainActivity, Ui.SURFACE2, Ui.R_FIELD)
+        setPadding(dp(18), dp(12), dp(18), dp(12))
     }
 
     @Deprecated("Deprecated in Java")
@@ -609,8 +609,8 @@ class MainActivity : Activity() {
             hint = if (prefs.geminiKey.isNotBlank()) "••••••" + prefs.geminiKey.takeLast(4) else "AIza..."
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setTextColor(fg); setHintTextColor(dim); textSize = 14.5f
-            background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = Ui.shape(this@MainActivity, Ui.SURFACE2, Ui.R_FIELD)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
         }
         col.addView(keyE)
         onText(keyE) { t -> t.trim().takeIf { it.length >= 20 }?.let { prefs.geminiKey = it } }
@@ -728,8 +728,8 @@ class MainActivity : Activity() {
             hint = if (prefs.uploadToken.isNotBlank()) "••••••" + prefs.uploadToken.takeLast(4) else "github_pat_..."
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setTextColor(fg); setHintTextColor(dim); textSize = 14.5f
-            background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = Ui.shape(this@MainActivity, Ui.SURFACE2, Ui.R_FIELD)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
         }
         col.addView(tokE)
         onText(tokE) { t -> t.trim().takeIf { it.length >= 20 }?.let { prefs.uploadToken = it } }
@@ -1041,16 +1041,16 @@ class MainActivity : Activity() {
 
     private fun cardBox() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), dp(14), dp(16), dp(16))
-        background = Ui.shape(this@MainActivity, Ui.SURFACE, 12f, Ui.BORDER)
+        setPadding(dp(20), dp(16), dp(20), dp(18))
+        background = Ui.shape(this@MainActivity, Ui.SURFACE, Ui.R_CARD)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(12) }
     }
 
     private fun tint(b: Button, color: Int) {
-        b.background = if (color == card) Ui.pressable(this, Ui.SURFACE2, 10f, Ui.BORDER)
-        else Ui.pressable(this, color, 10f)
+        b.background = if (color == card) Ui.pressable(this, Ui.SURFACE2, Ui.R_PILL)
+        else Ui.pressable(this, color, Ui.R_PILL)
         b.setTextColor(if (color == card) fg else Color.WHITE)
     }
 
@@ -1058,8 +1058,8 @@ class MainActivity : Activity() {
         text = s; isAllCaps = false; textSize = 15f
         typeface = Ui.MEDIUM
         stateListAnimator = null
-        minHeight = dp(50)
-        setPadding(dp(16), dp(12), dp(16), dp(12))
+        minHeight = dp(52)
+        setPadding(dp(22), dp(12), dp(22), dp(12))
         tint(this, color)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1073,8 +1073,8 @@ class MainActivity : Activity() {
     private fun chooser(title: String, options: List<String>, get: () -> Int, set: (Int) -> Unit): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.pressable(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
-            setPadding(dp(14), dp(10), dp(14), dp(12))
+            background = Ui.pressable(this@MainActivity, Ui.SURFACE2, Ui.R_PILL)
+            setPadding(dp(22), dp(10), dp(22), dp(12))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = dp(10) }
         }
@@ -1125,7 +1125,7 @@ class MainActivity : Activity() {
         if (value != null) setText(value.toString().replace('.', ','))
         setTextColor(fg); setHintTextColor(dim)
         textSize = 15.5f
-        background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
-        setPadding(dp(14), dp(12), dp(14), dp(12))
+        background = Ui.shape(this@MainActivity, Ui.SURFACE2, Ui.R_FIELD)
+        setPadding(dp(18), dp(12), dp(18), dp(12))
     }
 }

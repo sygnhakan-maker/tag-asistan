@@ -87,9 +87,9 @@ class Cover(
         private const val TAP_GUARD_MS = 900L
 
         private val BG_SOLID = Color.rgb(0x0A, 0x0E, 0x16)
-        private val CARD = Color.argb(240, 0x18, 0x1E, 0x29)
-        private val KEY = Color.rgb(0x2B, 0x34, 0x45)
-        private val PILL = Color.argb(235, 0x1F, 0x27, 0x34)
+        private val CARD = Color.argb(240, 0x17, 0x1C, 0x33)
+        private val KEY = Color.rgb(0x2A, 0x32, 0x58)
+        private val PILL = Color.argb(235, 0x1C, 0x22, 0x40)
         private val BTN_GREEN = Color.rgb(0x15, 0x78, 0x4A)
         private val BTN_RED = Color.rgb(0xB0, 0x34, 0x3A)
         private val BTN_AMBER = Color.rgb(0x8A, 0x68, 0x14)
@@ -224,17 +224,16 @@ class Cover(
         }
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(16))
+            setPadding(dp(20), dp(16), dp(20), dp(18))
             addView(head, mlp(bottom = 8))
         }
         return CardViews(box, labelTv, noteTv)
     }
 
     private fun cardBg(top: Boolean, bottom: Boolean) = GradientDrawable().apply {
+        // Her kart ayrı, tam yuvarlak bir kutu (ana ekran widget'ları gibi)
         setColor(CARD)
-        val t = dpf(if (top) 28f else 6f)
-        val b = dpf(if (bottom) 28f else 6f)
-        cornerRadii = floatArrayOf(t, t, t, t, b, b, b, b)
+        cornerRadius = dpf(30f)
     }
 
     private fun titleTv() = tv(17f, FG, Ui.MEDIUM)
@@ -296,10 +295,10 @@ class Cover(
 
     private val cardBox = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        cards.forEach { addView(it, mlp(bottom = 3)) }
+        cards.forEach { addView(it, mlp(bottom = 10)) }
     }
 
-    /** Grubun dış köşeleri 28dp, kartlar arası köşeler 6dp. */
+    /** Görünen kartların arka planını yeniler. */
     private fun regroup() {
         val vis = cards.filter { it.visibility == View.VISIBLE }
         vis.forEachIndexed { i, v -> v.background = cardBg(i == 0, i == vis.size - 1) }

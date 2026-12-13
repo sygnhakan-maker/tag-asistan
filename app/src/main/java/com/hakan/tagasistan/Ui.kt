@@ -10,11 +10,16 @@ import android.graphics.drawable.RippleDrawable
 
 /** Kurumsal tema: renkler, yazı tipleri ve ortak çizimler (uygulama ve perde aynı dili konuşur). */
 object Ui {
-    // Zemin ve yüzeyler (lacivert-grafit)
-    val BG = Color.rgb(11, 15, 22)
-    val SURFACE = Color.rgb(20, 26, 36)
-    val SURFACE2 = Color.rgb(28, 36, 49)
-    val BORDER = Color.rgb(42, 52, 68)
+    // Zemin ve yüzeyler (gece mavisi; kutular kenarlıksız ve tam yuvarlak, ana ekran widget'ları gibi)
+    val BG = Color.rgb(10, 12, 24)
+    val SURFACE = Color.rgb(23, 28, 51)
+    val SURFACE2 = Color.rgb(34, 41, 72)
+    val BORDER = Color.rgb(48, 57, 92)
+
+    // Ortak köşe yarıçapları (dp)
+    const val R_CARD = 28f     // bilgi kutuları
+    const val R_PILL = 26f     // düğmeler ve seçim kutuları (hap biçimi)
+    const val R_FIELD = 20f    // yazı alanları
     val FG = Color.rgb(232, 236, 242)
     val MUTED = Color.rgb(138, 149, 167)
     val FAINT = Color.rgb(92, 104, 122)
