@@ -4,3 +4,9 @@ app/build/
 local.properties
 .idea/
 *.iml
+
+# İmza anahtarları asla depoya girmez
+*.jks
+*.keystore
+*.p12
+anahtar.txt

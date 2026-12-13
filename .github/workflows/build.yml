@@ -23,8 +23,37 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: İmza anahtarını gizli değerlerden hazırla
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          for v in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then
+              echo "::error::$v gizli değeri eksik. Depo ayarlarında Secrets and variables > Actions altına ekle."
+              exit 1
+            fi
+          done
+          echo "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/imza.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/imza.jks" >> "$GITHUB_ENV"
+
       - name: APK derle
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: İmza parmak izini yazdır
+        run: |
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee imza.txt
+          FP=$(grep -m1 'SHA-256' imza.txt | awk -F': ' '{print $2}')
+          echo "İmza SHA-256: $FP"
+          echo "IMZA_SHA256=$FP" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/imza.jks"
 
       - name: APK'yı adlandır ve sürüm dosyası yaz
         run: |
@@ -47,4 +76,4 @@ jobs:
           gh release delete son-surum -y --cleanup-tag || true
           gh release create son-surum TagAsistan.apk version.json \
             --title "TAG Asistan - son sürüm" \
-            --notes "Otomatik derleme: ${GITHUB_SHA::7}. Telefona indirip kur."
+            --notes "Otomatik derleme: ${GITHUB_SHA::7}. Telefona indirip kur. İmza SHA-256: ${IMZA_SHA256}"

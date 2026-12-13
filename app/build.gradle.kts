@@ -17,10 +17,12 @@ android {
 
     signingConfigs {
         create("sabit") {
-            storeFile = file("tagasistan.keystore")
-            storePassword = "tagasistan"
-            keyAlias = "tagasistan"
-            keyPassword = "tagasistan"
+            // İmza anahtarı ve şifreleri depoda değil, GitHub Actions gizli değerlerinde.
+            // Derleme adımı anahtarı KEYSTORE_FILE yoluna yazar.
+            storeFile = file(System.getenv("KEYSTORE_FILE") ?: "imza.jks")
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEY_ALIAS")
+            keyPassword = System.getenv("KEY_PASSWORD")
         }
     }
 
