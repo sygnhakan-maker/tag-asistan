@@ -26,6 +26,9 @@
         <package android:name="com.google.android.apps.maps" />
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
+        <!-- Android Auto bağlı mı (Car.kt) -->
+        <package android:name="com.google.android.projection.gearhead" />
+        <provider android:authorities="androidx.car.app.connection" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

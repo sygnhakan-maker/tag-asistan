@@ -120,6 +120,7 @@ class MartiAccessibilityService : AccessibilityService() {
         var started = false        // navigasyonun başladığı ekranda görüldü
         var leaveToDriver = false  // Başla'ya basılmayacak, sürücü seçecek
         var fallback = false       // Haritalar beklenen sürede rota açmadı: adrese doğrudan navigasyon açılacak
+        var car = false            // Android Auto bağlı: önizleme araç ekranında, navigasyon doğrudan başlatılır
     }
     private var routeRun: RouteRun? = null
     /** Bu iş için alış navigasyonu başlatıldı (Haritalar'ın kalan mesafesi artık bu işe ait). */
@@ -1533,10 +1534,13 @@ class MartiAccessibilityService : AccessibilityService() {
             sayStatus("Yol tarifi alınamadı: Martı'dan sen aç")
         }
         if (target == null && addr.isBlank()) return giveUp("adres bilinmiyor")
-        routeLog("Martı'nın yol tarifi açılmadı: " + (if (target != null) "adresin konumuna" else "adres yazısına") +
+        routeLog((if (rr.car) "Android Auto: " else "Martı'nın yol tarifi açılmadı: ") +
+            (if (target != null) "adresin konumuna" else "adres yazısına") +
             " doğrudan navigasyon açılıyor · ${MartiScreen.shortAddress(addr)}")
-        speaker?.say("Yol tarifi Martı'dan açılmadı, adrese göre açıyorum. Adresi kontrol et.")
-        sayStatus("Rota adrese göre açıldı, adresi kontrol et")
+        // Android Auto'da her işte böyle başlar: konum Martı'nın mesafesiyle doğrulandıysa sesli uyarıya gerek yok
+        if (!rr.car) speaker?.say("Yol tarifi Martı'dan açılmadı, adrese göre açıyorum. Adresi kontrol et.")
+        else if (target == null) speaker?.say("Rota adres yazısına göre açıldı. Adresi kontrol et.")
+        sayStatus(if (rr.car && target != null) "Rota adrese göre başlatıldı" else "Rota adrese göre açıldı, adresi kontrol et")
         rr.direct = true; rr.plan = PLAN_GO
         mapsStartDirect = true; staleStartLogged = false
         rr.startAt = System.currentTimeMillis()
@@ -1581,6 +1585,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 mapsStartUntil = 0L; pendingNav = null; tollWatchUntil = 0L; navCheck = null
                 if (!afterBridge) bridgeLeg = null
                 rr.needClose = mapsNavOpen
+                Car.refresh(this)
                 routeLog("Martı'dan yol tarifi alınıyor · Haritalar'da eski rota: " +
                     (if (rr.needClose) "var, önce kapatılacak" else "yok"))
                 sayStatus("Yol tarifi alınıyor")
@@ -1615,11 +1620,18 @@ class MartiAccessibilityService : AccessibilityService() {
             st("Haritalar rotayı açsın",
                 ready = {
                     if (!rr.fallback && !rr.aborted && statusNote != "Haritalar rotayı hazırlıyor") sayStatus("Haritalar rotayı hazırlıyor")
+                    // Android Auto bağlıyken önizleme araç ekranında açılır, telefonda görünmez ve oradaki
+                    // Başlat'a basılamaz: beklemeden navigasyon doğrudan başlatılır (sürücü Başlat'a basmak zorunda kalmaz)
+                    if (!rr.fallback && !rr.aborted && Car.connected == true && rr.pressedAt > 0 &&
+                        System.currentTimeMillis() - rr.pressedAt > CAR_WAIT_MS && !routeShown()) {
+                        rr.fallback = true; rr.car = true
+                        routeLog("Android Auto bağlı, telefonda önizleme yok: navigasyon doğrudan başlatılacak")
+                    }
                     rr.fallback || routeShown()
                 },
                 act = {
                     if (!rr.fallback) routeLog("Haritalar rotayı gösterdi · basıştan " +
-                        "${(System.currentTimeMillis() - rr.pressedAt) / 1000} sn sonra")
+                        "${(System.currentTimeMillis() - rr.pressedAt) / 1000} sn sonra · Android Auto: ${Car.label()}")
                 },
                 // 13.12 22:51 kaydı: navigasyon basıştan 20 sn sonra göründü
                 readyMs = 40_000, fatal = false,
@@ -3512,6 +3524,8 @@ class MartiAccessibilityService : AccessibilityService() {
         const val FLOW_NEXT = "kabul sonrası"
         const val FLOW_DROP = "varışa rota"
         const val FLOW_ROUTE = "rota"
+        /** Android Auto bağlıyken telefonda önizleme bu kadar beklenir, gelmezse navigasyon doğrudan başlatılır. */
+        const val CAR_WAIT_MS = 5000L
         const val PLAN_NONE = 0
         const val PLAN_GO = 1
         const val PLAN_AVOID = 2
