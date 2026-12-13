@@ -1,5 +1,7 @@
 # TAG Asistan
 
+> **v0.9.6** · Görünüm sadeleşti: nötr grafit tonlar, renkli düğme zemini yok. Düğmeler gri cam / açık nötr; durum yalnız düğmenin içindeki küçük simgenin soluk renginden anlaşılır (perde dahil). Baloncuk halkası inceldi ve soluklaştı. Ayarlar gruplandı: Başlangıç · Teklif ve yolculuk (değerlendirme, kabul, varış, rota) · Yolcu ve iletişim (aramalar ve mesajlar tek sayfada, yapay zekâ ayrı) · Ekran ve ses · Veri ve sistem (kayıt, Claude'a gönderim, yedek, hakkında ayrı sayfalar). Arama sesi ayarı tek yerde.
+>
 > **v0.9.5** · Yolcuyla iletişim: "İş kabul edilince" seçeneklerine "Mesaj at, cevap gelmezse ara" eklendi (bekleme süresi yaklaşınca seçeneğiyle ortak). Sesle kod: kod kartı açıkken 3 dakika boyunca dinlemeyi sürdürür; eskiden yaklaşık 10 saniyede üç hakkı bitirip bırakıyordu, yolcu kodu ondan sonra söylüyordu. Kod kartındaki düğme durumunu yazar: kod dördüncü hanede kendiliğinden gönderilir, Yolculuğu Başlat'a asistan basar.
 >
 > **v0.9.4** · Android Auto bağlıyken navigasyon kendiliğinden başlar: rota önizlemesi araç ekranında açıldığı için oradaki Başlat'a asistan basamıyordu; artık Yol Tarifi'nden 5 saniye sonra telefonda önizleme yoksa navigasyon adrese doğrudan başlatılır. Müsait/Meşgul durumu artık doğru okunur: Martı Müsait'ken alttaki yazıyı 10 saniyede bir değiştiriyor ("Yolcu aranıyor", "Çevrimiçisin", "Sana uygun yolculuk aranıyor"); asistan yalnız ilkini tanıdığı için perdede durum kendiliğinden Meşgul'e dönüyordu. Haritalar'ın rotayı göstermesi için bekleme 40 saniyeye çıkarıldı (kayıtta 20 sn sürdü).

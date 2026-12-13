@@ -91,19 +91,19 @@ class MainActivity : Activity() {
         // Marka satırı: logo + ad + sürüm
         val brand = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val logo = android.widget.ImageView(this).apply {
-            background = Ui.shape(this@MainActivity, Ui.ACCENT, 14f)
-            setImageDrawable(Ico(Ico.Kind.ROUTE, Color.WHITE, 2.1f))
-            val pd = dp(8); setPadding(pd, pd, pd, pd)
+            background = Ui.shape(this@MainActivity, Ui.SURFACE2, 12f)
+            setImageDrawable(Ico(Ico.Kind.ROUTE, fg, 1.8f))
+            val pd = dp(9); setPadding(pd, pd, pd, pd)
         }
         brand.addView(logo, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) })
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        names.addView(tv("TAG Asistan", 19f, true).apply { typeface = Ui.MEDIUM })
+        names.addView(tv("TAG Asistan", 18f).apply { typeface = Ui.MEDIUM })
         names.addView(tv("Sürücü asistanı · ${BuildConfigInfo.version(this)}", 12.5f, false, dim))
         brand.addView(names, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(brand)
         statusTv = tv("", 12.5f).apply {
             typeface = Ui.MEDIUM
-            background = Ui.shape(this@MainActivity, Ui.SURFACE, 20f)
+            background = Ui.shape(this@MainActivity, Ui.SURFACE, 14f)
             setPadding(dp(12), dp(7), dp(14), dp(7))
             compoundDrawablePadding = dp(8)
             gravity = Gravity.CENTER_VERTICAL
@@ -166,7 +166,7 @@ class MainActivity : Activity() {
         tabButtons.forEachIndexed { j, t ->
             val on = j == i
             t.setTextColor(if (on) fg else dim)
-            tabIcons[j].setColor(if (on) Ui.ACCENT else dim)
+            tabIcons[j].setColor(if (on) fg else dim)
             tabBars[j].setBackgroundColor(if (on) Ui.ACCENT else Color.TRANSPARENT)
         }
         shiftBtn = null; liveNet = null; liveLine = null; dayNet = null; dayLine = null; lastOfferTv = null; pkgShort = null
@@ -185,7 +185,7 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------ 1) Vardiya
 
     private fun buildShiftTab(col: LinearLayout) {
-        shiftBtn = button("", green) {
+        shiftBtn = button("", card) {
             // Vardiyayı yanlışlıkla bitirmemek için onay iste.
             if (KeepAwakeService.running) {
                 AlertDialog.Builder(this)
@@ -196,18 +196,18 @@ class MainActivity : Activity() {
                     .show()
             } else toggleShift()
         }.apply {
-            textSize = 17f; setPadding(dp(24), dp(18), dp(24), dp(18))
+            textSize = 16f; setPadding(dp(24), dp(16), dp(24), dp(16))
         }
         col.addView(shiftBtn)
 
         val c1 = cardBox(); col.addView(c1)
         c1.addView(cap("BU VARDİYA"))
-        liveNet = tv("", 38f, true); c1.addView(liveNet)
+        liveNet = tv("", 34f).apply { typeface = Ui.MEDIUM }; c1.addView(liveNet)
         liveLine = tv("", 14f, false, dim); c1.addView(liveLine)
 
         val c2 = cardBox(); col.addView(c2)
         c2.addView(cap("BUGÜN"))
-        dayNet = tv("", 26f, true); c2.addView(dayNet)
+        dayNet = tv("", 24f).apply { typeface = Ui.MEDIUM }; c2.addView(dayNet)
         dayLine = tv("", 14f, false, dim); c2.addView(dayLine)
 
         val c3 = cardBox(); col.addView(c3)
@@ -224,14 +224,14 @@ class MainActivity : Activity() {
         statusTv.text = (if (on) "Asistan etkin" else "Asistan kapalı · Ayarlar > Kurulum") +
             (if (KeepAwakeService.running) (if (KeepAwakeService.gpsOn) " · GPS açık" else " · GPS yok") else "")
         statusTv.setTextColor(fg)
-        statusTv.setCompoundDrawablesRelative(Ui.icon(this, Ico.Kind.DOT, if (on) green else red, 12f), null, null, null)
+        statusTv.setCompoundDrawablesRelative(Ui.icon(this, Ico.Kind.DOT, if (on) green else red, 10f), null, null, null)
 
         shiftBtn?.let {
             val active = KeepAwakeService.running
             it.text = if (active) "Vardiyayı bitir" else "Vardiyayı başlat"
-            it.setCompoundDrawablesRelative(Ui.icon(this, if (active) Ico.Kind.STOP else Ico.Kind.PLAY, Color.WHITE, 20f), null, null, null)
+            // Düğme nötr; durumu yalnız içindeki küçük simgenin rengi söyler
+            it.setCompoundDrawablesRelative(Ui.icon(this, if (active) Ico.Kind.STOP else Ico.Kind.PLAY, if (active) red else green, 18f), null, null, null)
             it.compoundDrawablePadding = dp(10)
-            tint(it, if (active) red else green)
         }
         liveNet?.let { tvNet ->
             val t = Reports.live(this)
@@ -239,14 +239,14 @@ class MainActivity : Activity() {
                 tvNet.text = "—"; tvNet.setTextColor(dim)
                 liveLine?.text = "Vardiya kapalı. Başlatınca GPS ile km ve kazanç canlı sayılır."
             } else {
-                tvNet.text = money(t.net); tvNet.setTextColor(if (t.net >= 0) green else red)
+                tvNet.text = money(t.net); tvNet.setTextColor(if (t.net >= 0) fg else red)
                 liveLine?.text = "${hm(t.onlineMin)} · ${km(t.gpsKm)} (boş ${km(t.emptyKm)}) · ${t.jobsDone} iş\n" +
                     "Saat başı ${money(t.netPerHour)} · brüt ${money(t.gross + t.bonus)} · yakıt −${money(t.fuelTl)}"
             }
         }
         dayNet?.let {
             val d = Reports.today(this)
-            it.text = money(d.net); it.setTextColor(if (d.net >= 0) green else red)
+            it.text = money(d.net); it.setTextColor(if (d.net >= 0) fg else red)
             dayLine?.text = "${d.jobsDone} iş · ${km(d.gpsKm)} · ${hm(d.onlineMin)} · saat başı ${money(d.netPerHour)}"
         }
         lastOfferTv?.text = prefs.lastOffer.ifBlank { "Henüz teklif yok" }
@@ -296,10 +296,10 @@ class MainActivity : Activity() {
         val t = when (reportKind) { 0 -> Reports.today(this); 1 -> Reports.week(this); else -> Reports.month(this) }
 
         val c = cardBox(); col.addView(c)
-        c.addView(tv(money(t.net), 36f, true, if (t.net >= 0) green else red))
+        c.addView(tv(money(t.net), 32f, false, if (t.net >= 0) fg else red).apply { typeface = Ui.MEDIUM })
         c.addView(tv("net · saat başı ${money(t.netPerHour)}", 14f, false, dim))
-        if (t.otherExpenses > 0) c.addView(tv("Harcamalar sonrası cebinde: ${money(t.pocket)}", 15f, true, if (t.pocket >= 0) green else red))
-        c.addView(tv(Reports.text(t), 14f).apply { typeface = Typeface.MONOSPACE; setPadding(0, dp(10), 0, 0) })
+        if (t.otherExpenses > 0) c.addView(tv("Harcamalar sonrası cebinde: ${money(t.pocket)}", 15f, true, if (t.pocket >= 0) fg else red))
+        c.addView(tv(Reports.text(t), 13f, false, dim).apply { typeface = Typeface.MONOSPACE; setPadding(0, dp(10), 0, 0) })
 
         col.addView(tv("Raporlar otomatik kaydedilir: vardiya bitince günlük, hafta ve ay dolunca haftalık ve aylık (Belgeler/Asistan/Raporlar; kayıt zip'leri Belgeler/Asistan/Debug).", 12f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
         col.addView(button("Asistan klasörünü aç", card) { openAsistanFolder() })
@@ -413,7 +413,7 @@ class MainActivity : Activity() {
 
         val p = cardBox(); col.addView(p)
         p.addView(cap("MARTI PAKETİ"))
-        p.addView(tv(prefs.pkgSummary(), 16f, true, if (prefs.pkgAmortized) green else fg))
+        p.addView(tv(prefs.pkgSummary(), 16f, true, fg))
         if (prefs.packageTlPerKm > 0f) {
             p.addView(tv("Paket payı: ₺${f2(prefs.packageTlPerKm)}/km (haftalık ~${prefs.expectedKmPerWeek.roundToInt()} km üzerinden)", 13f, false, dim))
         }
@@ -434,33 +434,70 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ 4) Ayarlar
 
-    /** Ayarlar: -1 başlık listesi, 0.. alt sayfa. */
+    /** Ayarlar: -1 başlık listesi, yoksa açık alt sayfanın kimliği ([P]). */
     private var settingsPage = -1
     private var settingsQuery = ""
 
-    private class SetPage(val title: String, val keys: String, val summary: () -> String)
+    /** Alt sayfa kimlikleri: liste sırasından bağımsız. */
+    private object P {
+        const val SETUP = 0; const val EVAL = 1; const val ACCEPT = 2; const val ARRIVE = 3
+        const val ROUTE = 4; const val CALLS = 5; const val AI = 6; const val COVER = 7
+        const val SOUND = 8; const val RECORDS = 9; const val UPLOAD = 10; const val BACKUP = 11
+        const val ABOUT = 12
+    }
+
+    /** [automation]: yalnız kişisel Martı otomasyonları açıkken görünür. */
+    private class SetPage(
+        val id: Int, val group: String, val title: String, val icon: Ico.Kind, val keys: String,
+        val automation: Boolean = false, val summary: () -> String,
+    )
 
     private fun onOff(b: Boolean) = if (b) "açık" else "kapalı"
 
     private fun settingsPages(): List<SetPage> = listOf(
-        SetPage("Kurulum ve izinler", "izin erişilebilirlik pil konum bildirim üstte göster kurulum") {
+        SetPage(P.SETUP, "Başlangıç", "Kurulum ve izinler", Ico.Kind.SHIELD,
+            "izin erişilebilirlik pil konum bildirim üstte göster kurulum") {
             if (isServiceEnabled()) "Asistan etkin" else "Asistan kapalı · önce buradan aç" },
-        SetPage("Teklifler ve kabul", "teklif kabul otomatik eşik kâr makul km bildirim sıradaki") {
-            "Otomatik kabul ${onOff(prefs.autoAccept)} · makul ${f1(prefs.minNetPerKm)} · kârlı ${f1(prefs.goodNetPerKm)} TL/km" },
-        SetPage("Yolcuyla iletişim", "yolcu mesaj arama adresteyim kod selfie whatsapp yapay zekâ gemini anahtar cevap ses hoparlör bluetooth kulaklık android auto") {
-            "Adresteyim ${onOff(prefs.autoArrive)} · WhatsApp ${onOff(prefs.whatsappAuto)} · yapay zekâ ${onOff(prefs.aiReplies)}" },
-        SetPage("Gelen aramalar", "arama çağrı gelen martı hattı 0850 sms rehber reddet ses hoparlör bluetooth kulaklık android auto") {
-            "Arama yönetimi ${onOff(prefs.callGuard)} · Martı hattı ${prefs.martiLine}" },
-        SetPage("Perde ve baloncuk", "perde kilit ekranı arka plan resim baloncuk balon") {
-            "Perde ${onOff(prefs.cover)} · baloncuk ${onOff(prefs.bubble)}" },
-        SetPage("Ses ve konuşma", "ses konuşma hız hoparlör sesli oku motor") {
-            "Teklif okuma ${onOff(prefs.speakOffers)} · hız ${f1(prefs.speechRate)}" },
-        SetPage("Rota ve navigasyon", "rota yol tarifi harita navigasyon köprü fsm ücretli başla") {
+
+        SetPage(P.EVAL, "Teklif ve yolculuk", "Teklif değerlendirme", Ico.Kind.CHART,
+            "teklif eşik kâr kârlı makul km uzak yolcu net") {
+            "Makul ${f1(prefs.minNetPerKm)} · kârlı ${f1(prefs.goodNetPerKm)} TL/km · yolcu en çok ${f1(prefs.maxPickupKm)} km" },
+        SetPage(P.ACCEPT, "Teklif ve yolculuk", "Teklif kabulü", Ico.Kind.CHECK,
+            "teklif kabul otomatik bildirim sıradaki") {
+            if (Features.MARTI_AUTOMATION) "Otomatik kabul ${onOff(prefs.autoAccept)} · sıradaki işler ${onOff(prefs.autoAcceptQueued)}"
+            else "Teklifi öne getir ${onOff(prefs.openOfferNotification)}" },
+        SetPage(P.ARRIVE, "Teklif ve yolculuk", "Yolcuya varış", Ico.Kind.PIN,
+            "adresteyim varış kod sesle mikrofon selfie araç fotoğraf kamera", automation = true) {
+            "Adresteyim ${onOff(prefs.autoArrive)} · sesle kod ${onOff(prefs.voiceCode)}" },
+        SetPage(P.ROUTE, "Teklif ve yolculuk", "Rota ve navigasyon", Ico.Kind.NAV,
+            "rota yol tarifi harita navigasyon köprü fsm ücretli başla", automation = true) {
             "Yol tarifi ${onOff(prefs.autoRoute)} · kendi rota planım ${onOff(prefs.ownRoute)}" },
-        SetPage("Kayıtlar ve gizlilik", "kayıt zip debug ekran görüntüsü gizlilik klasör temizle paylaş") {
+
+        SetPage(P.CALLS, "Yolcu ve iletişim", "Aramalar ve mesajlar", Ico.Kind.PHONE,
+            "yolcu mesaj arama çağrı gelen martı hattı 0850 sms rehber reddet whatsapp ses hoparlör bluetooth kulaklık android auto", automation = true) {
+            "Arama yönetimi ${onOff(prefs.callGuard)} · WhatsApp ${onOff(prefs.whatsappAuto)}" },
+        SetPage(P.AI, "Yolcu ve iletişim", "Yapay zekâ", Ico.Kind.SPARK,
+            "yapay zekâ gemini anahtar model cevap", automation = true) {
+            "Otomatik cevap ${onOff(prefs.aiReplies)} · " + (if (prefs.geminiKey.isNotBlank()) "anahtar kayıtlı" else "anahtar yok") },
+
+        SetPage(P.COVER, "Ekran ve ses", "Perde ve baloncuk", Ico.Kind.LOCK,
+            "perde kilit ekranı arka plan resim baloncuk balon") {
+            "Perde ${onOff(prefs.cover)} · baloncuk ${onOff(prefs.bubble)}" },
+        SetPage(P.SOUND, "Ekran ve ses", "Sesli okuma", Ico.Kind.SPEAKER,
+            "ses konuşma hız sesli oku motor teklif mesaj") {
+            "Teklif okuma ${onOff(prefs.speakOffers)} · hız ${f1(prefs.speechRate)}" },
+
+        SetPage(P.RECORDS, "Veri ve sistem", "Kayıt tutucu", Ico.Kind.FILE,
+            "kayıt zip debug ekran görüntüsü gizlilik klasör temizle paylaş") {
             "Kayıt tutucu ${onOff(prefs.recorder)} · ${Recorder.sizeKb(this)} KB" },
-        SetPage("Güncelleme ve hakkında", "güncelleme sürüm hakkında") { BuildConfigInfo.version(this) },
-    )
+        SetPage(P.UPLOAD, "Veri ve sistem", "Claude'a gönderim", Ico.Kind.UP,
+            "claude github depo anahtar gönder yükle") {
+            "Vardiya sonunda otomatik ${onOff(prefs.uploadOnShiftEnd)}" },
+        SetPage(P.BACKUP, "Veri ve sistem", "Yedekleme", Ico.Kind.DOWNLOAD,
+            "yedek yedekle geri yükle") { "Ayarlar ve bütün geçmiş tek dosyada" },
+        SetPage(P.ABOUT, "Veri ve sistem", "Güncelleme ve hakkında", Ico.Kind.INFO,
+            "güncelleme sürüm hakkında tanılama") { BuildConfigInfo.version(this) },
+    ).filter { Features.MARTI_AUTOMATION || !it.automation }
 
     /** Yazı alanı: her değişiklik anında kaydedilir, ayrı Kaydet düğmesi yoktur. */
     private fun onText(e: EditText, save: (String) -> Unit) {
@@ -472,10 +509,15 @@ class MainActivity : Activity() {
     }
     private fun flt(s: String) = s.trim().replace(',', '.').toFloatOrNull()
     private fun textField(value: String, phone: Boolean = false) = EditText(this).apply {
-        setText(value); setTextColor(fg); setHintTextColor(dim); textSize = 14.5f
+        setText(value); setTextColor(fg); setHintTextColor(Ui.FAINT); textSize = 14.5f
         if (phone) inputType = InputType.TYPE_CLASS_PHONE
         background = Ui.shape(this@MainActivity, Ui.SURFACE2, Ui.R_FIELD)
-        setPadding(dp(18), dp(12), dp(18), dp(12))
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+    }
+    /** Gizli anahtar alanı: kayıtlıysa son 4 hanesi görünür. */
+    private fun secretField(saved: String, hintEmpty: String) = textField("").apply {
+        hint = if (saved.isNotBlank()) "••••••" + saved.takeLast(4) else hintEmpty
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
     }
 
     @Deprecated("Deprecated in Java")
@@ -486,64 +528,111 @@ class MainActivity : Activity() {
 
     private fun buildSettingsTab(col: LinearLayout) {
         val pages = settingsPages()
-        if (settingsPage !in pages.indices) { buildSettingsList(col, pages); return }
-        col.addView(button("‹  Ayarlar", card) { settingsPage = -1; showTab(3) })
-        col.addView(tv(pages[settingsPage].title, 22f, true).apply { setPadding(0, dp(14), 0, 0) })
-        if (prefs.safeMode) col.addView(tv("Güvenli mod açık: otomatik işlemler çalışmaz, buradaki otomasyon ayarları kapalı görünür. Kapatınca eski ayarların geri gelir.", 13f, false, Ui.WARNING).apply { setPadding(0, dp(8), 0, 0) })
-        when (settingsPage) {
-            0 -> pageSetup(col)
-            1 -> pageOffers(col)
-            2 -> pagePassenger(col)
-            3 -> pageCalls(col)
-            4 -> pageCover(col)
-            5 -> pageSound(col)
-            6 -> pageRoute(col)
-            7 -> pageRecords(col)
+        val page = pages.firstOrNull { it.id == settingsPage }
+        if (page == null) { settingsPage = -1; buildSettingsList(col, pages); return }
+
+        // Geri satırı: düz yazı + ince ok (düğme kutusu değil)
+        val back = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), dp(12), dp(8))
+            background = Ui.pressable(this@MainActivity, bgDark, Ui.R_FIELD)
+            setOnClickListener { settingsPage = -1; showTab(3) }
+            addView(android.widget.ImageView(this@MainActivity).apply { setImageDrawable(Ico(Ico.Kind.BACK, dim, 2f)) },
+                LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(4) })
+            addView(tv("Ayarlar", 14f, false, dim).apply { typeface = Ui.MEDIUM })
+        }
+        col.addView(back, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        col.addView(tv(page.title, 22f).apply { typeface = Ui.MEDIUM; setPadding(0, dp(8), 0, 0) })
+        col.addView(tv(page.group, 12.5f, false, dim).apply { setPadding(0, dp(2), 0, 0) })
+        if (prefs.safeMode) col.addView(tv("Güvenli mod açık: otomatik işlemler çalışmaz, buradaki otomasyon ayarları kapalı görünür. Kapatınca eski ayarların geri gelir.", 13f, false, Ui.WARNING).apply { setPadding(0, dp(10), 0, 0) })
+        when (page.id) {
+            P.SETUP -> pageSetup(col)
+            P.EVAL -> pageEval(col)
+            P.ACCEPT -> pageAccept(col)
+            P.ARRIVE -> pageArrive(col)
+            P.ROUTE -> pageRoute(col)
+            P.CALLS -> pageCalls(col)
+            P.AI -> pageAi(col)
+            P.COVER -> pageCover(col)
+            P.SOUND -> pageSound(col)
+            P.RECORDS -> pageRecords(col)
+            P.UPLOAD -> pageUpload(col)
+            P.BACKUP -> pageBackup(col)
             else -> pageAbout(col)
         }
-        col.addView(tv("Her değişiklik anında kaydedilir.", 12f, false, dim).apply { setPadding(0, dp(18), 0, 0) })
+        col.addView(tv("Her değişiklik anında kaydedilir.", 12f, false, Ui.FAINT).apply { setPadding(0, dp(20), 0, 0) })
     }
 
     private fun buildSettingsList(col: LinearLayout, pages: List<SetPage>) {
         val search = textField(settingsQuery).apply { hint = "Ayarlarda ara (örn. arama, perde, kabul)"; setSingleLine(true) }
-        col.addView(search)
+        col.addView(search, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
 
         val safe = cardBox(); col.addView(safe)
         safe.addView(sw("Güvenli mod", prefs.safeMode) {
             prefs.safeMode = it; MartiAccessibilityService.instance?.applyPrefs(); showTab(3)
-        })
-        safe.addView(tv("Açıkken asistan kendiliğinden hiçbir şey yapmaz: kabul, arama, mesaj, Adresteyim, WhatsApp ve yapay zekâ cevabı durur. Sadece okur ve söyler. Ayarların silinmez.", 13f, false, dim))
+        }.apply { setPadding(0, dp(4), 0, dp(4)) })
+        safe.addView(tv("Açıkken asistan kendiliğinden hiçbir şey yapmaz: kabul, arama, mesaj, Adresteyim, WhatsApp ve yapay zekâ cevabı durur. Sadece okur ve söyler. Ayarların silinmez.", 12.5f, false, dim))
 
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(list)
         fun fill() {
             list.removeAllViews()
             val q = settingsQuery.trim().lowercase(tr)
-            var shown = 0
-            pages.forEachIndexed { i, p ->
-                if (q.isNotEmpty() && !p.title.lowercase(tr).contains(q) && !p.keys.contains(q)) return@forEachIndexed
-                if (!Features.MARTI_AUTOMATION && (i == 2 || i == 3 || i == 6)) return@forEachIndexed
-                shown++
-                val row = cardBox().apply {
-                    isClickable = true; isFocusable = true; minimumHeight = dp(56)
-                    setOnClickListener { settingsPage = i; showTab(3) }
-                }
-                row.addView(tv(p.title + "  ›", 16.5f, true))
-                row.addView(tv(p.summary(), 13f, false, dim))
-                list.addView(row)
+            val shown = pages.filter { p ->
+                q.isEmpty() || p.title.lowercase(tr).contains(q) || p.group.lowercase(tr).contains(q) || p.keys.contains(q)
             }
-            if (shown == 0) list.addView(tv("Bu aramaya uyan başlık yok.", 13f, false, dim).apply { setPadding(0, dp(14), 0, 0) })
+            // Gruplar: her grup tek bir yuvarlak kutu, satırlar ince çizgiyle ayrılır
+            shown.groupBy { it.group }.forEach { (group, items) ->
+                list.addView(tv(group, 12.5f, false, dim).apply {
+                    typeface = Ui.MEDIUM; letterSpacing = 0.02f; setPadding(dp(4), dp(22), 0, dp(8))
+                })
+                val box = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = Ui.shape(this@MainActivity, Ui.SURFACE, Ui.R_CARD)
+                    clipToOutline = true
+                }
+                items.forEachIndexed { k, p ->
+                    if (k > 0) box.addView(View(this).apply { setBackgroundColor(Ui.BORDER) },
+                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply { marginStart = dp(54) })
+                    box.addView(settingsRow(p))
+                }
+                list.addView(box)
+            }
+            if (shown.isEmpty()) list.addView(tv("Bu aramaya uyan ayar yok.", 13f, false, dim).apply { setPadding(dp(4), dp(18), 0, 0) })
         }
         fill()
         onText(search) { settingsQuery = it; fill() }
     }
 
+    /** Ayar listesi satırı: soluk çizgi simge + başlık + kısa özet + ok. */
+    private fun settingsRow(p: SetPage): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(64)
+            setPadding(dp(16), dp(12), dp(12), dp(12))
+            background = Ui.pressable(this@MainActivity, Ui.SURFACE, 0f)
+            isClickable = true; isFocusable = true
+            setOnClickListener { settingsPage = p.id; showTab(3) }
+        }
+        row.addView(android.widget.ImageView(this).apply { setImageDrawable(Ico(p.icon, dim, 1.7f)) },
+            LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(16) })
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(tv(p.title, 15.5f).apply { typeface = Ui.MEDIUM })
+        texts.addView(tv(p.summary(), 12.5f, false, dim).apply { maxLines = 2; setPadding(0, dp(2), 0, 0) })
+        row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(android.widget.ImageView(this).apply { setImageDrawable(Ico(Ico.Kind.CHEVRON, Ui.FAINT, 1.8f)) },
+            LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(8) })
+        return row
+    }
+
     private fun pageSetup(col: LinearLayout) {
+        col.addView(section("Gerekli"))
         col.addView(button("1) Erişilebilirlik: Asistan'ı aç", card) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             toast("Yüklü uygulamalar → TAG Asistan → Aç")
         })
         col.addView(button("2) İzinleri ver (konum, arama, rehber, SMS, mikrofon, bildirim)", card) { askPermissions() })
+        col.addView(section("Önerilen"))
         col.addView(button("Üstte göster izni" + (if (Settings.canDrawOverlays(this)) " (verildi)" else ""), card) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
@@ -554,70 +643,86 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             }
         })
-        
     }
 
-    private fun pageOffers(col: LinearLayout) {
-        col.addView(section("Kabul"))
+    private fun pageEval(col: LinearLayout) {
+        col.addView(tv("Net = ücret/km − yakıt/km − paket/km (paket çıkana kadar)", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
+        val cost = prefs.fuelTlPerKm + prefs.packageTlPerKm
+        val gross = cardBox(); col.addView(gross)
+        gross.addView(cap("Şu an bir teklifin olması gereken"))
+        gross.addView(tv("Makul: en az ${(prefs.minNetPerKm + cost).roundToInt()} TL/km\nKârlı: en az ${(prefs.goodNetPerKm + cost).roundToInt()} TL/km", 17f).apply { typeface = Ui.MEDIUM })
+        gross.addView(tv("Yakıt ₺${f2(prefs.fuelTlPerKm)}/km" +
+            (if (prefs.packageTlPerKm > 0f) " + paket ₺${f2(prefs.packageTlPerKm)}/km" else "") +
+            " dahil. Tüketim, yakıt fiyatı ya da paket değişince kendiliğinden güncellenir.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
+        col.addView(section("Kâr eşikleri (net TL/km)"))
+        col.addView(label("Makul iş: en az"))
+        col.addView(num(prefs.minNetPerKm).also { e -> onText(e) { t -> flt(t)?.let { prefs.minNetPerKm = it } } })
+        col.addView(label("Kârlı iş: en az"))
+        col.addView(num(prefs.goodNetPerKm).also { e -> onText(e) { t -> flt(t)?.let { prefs.goodNetPerKm = it } } })
+        col.addView(section("Mesafe"))
+        col.addView(label("Yolcu en fazla kaç km uzakta"))
+        col.addView(num(prefs.maxPickupKm).also { e -> onText(e) { t -> flt(t)?.let { prefs.maxPickupKm = it } } })
+    }
+
+    private fun pageAccept(col: LinearLayout) {
+        col.addView(section("Teklif gelince"))
         col.addView(sw("Talep bildirimi gelince teklifi öne getir (ekran kapalıysa uyandırır)", prefs.openOfferNotification) { prefs.openOfferNotification = it })
         if (Features.MARTI_AUTOMATION) {
+            col.addView(section("Otomatik kabul"))
             col.addView(swConfirm("Kârlı ve makul işleri otomatik kabul et (vardiya açıkken)", prefs.autoAccept,
                 "Otomatik kabul, Martı'nın kabul butonuna senin yerine basar. Martı bunu fark ederse hesabın askıya alınabilir. Kabulden önce ${prefs.acceptDelaySec.roundToInt()} sn beklenir ve sesli söylenir; perdede GEÇ'e ya da baloncuğa dokunursan iptal olur. Sen ekrana dokunuyorsan ya da teklif değişirse basmaz. Açılsın mı?"
             ) { prefs.autoAccept = it })
             col.addView(sw("Yolculuk sürerken gelen sıradaki işleri de otomatik kabul et", prefs.autoAcceptQueued) { prefs.autoAcceptQueued = it })
         }
-        col.addView(section("Kâr eşikleri (net TL/km)"))
-        col.addView(tv("Net = ücret/km − yakıt/km − paket/km (paket çıkana kadar)", 13f, false, dim))
-        val cost = prefs.fuelTlPerKm + prefs.packageTlPerKm
-        val gross = cardBox(); col.addView(gross)
-        gross.addView(cap("ŞU AN BİR TEKLİFİN OLMASI GEREKEN"))
-        gross.addView(tv("Makul: en az ${(prefs.minNetPerKm + cost).roundToInt()} TL/km\nKârlı: en az ${(prefs.goodNetPerKm + cost).roundToInt()} TL/km", 18f, true))
-        gross.addView(tv("Yakıt ₺${f2(prefs.fuelTlPerKm)}/km" +
-            (if (prefs.packageTlPerKm > 0f) " + paket ₺${f2(prefs.packageTlPerKm)}/km" else "") +
-            " dahil. Tüketim, yakıt fiyatı ya da paket değişince kendiliğinden güncellenir.", 12f, false, dim))
-        col.addView(label("Makul iş: en az"))
-        col.addView(num(prefs.minNetPerKm).also { e -> onText(e) { t -> flt(t)?.let { prefs.minNetPerKm = it } } })
-        col.addView(label("Kârlı iş: en az"))
-        col.addView(num(prefs.goodNetPerKm).also { e -> onText(e) { t -> flt(t)?.let { prefs.goodNetPerKm = it } } })
-        col.addView(label("Yolcu en fazla kaç km uzakta"))
-        col.addView(num(prefs.maxPickupKm).also { e -> onText(e) { t -> flt(t)?.let { prefs.maxPickupKm = it } } })
     }
 
-    private fun pagePassenger(col: LinearLayout) {
-        col.addView(section("Yolcuya varınca"))
+    private fun pageArrive(col: LinearLayout) {
+        col.addView(section("Adresteyim"))
         col.addView(sw("Yolcuya yaklaşınca Adresteyim'e otomatik bas", prefs.autoArrive) { prefs.autoArrive = it })
         col.addView(label("Kaç metre kala (50–500)"))
         col.addView(num(prefs.arriveMeters).also { e -> onText(e) { t -> flt(t)?.let { prefs.arriveMeters = it.coerceIn(50f, 500f) } } })
+        col.addView(section("Kod ve fotoğraflar"))
         col.addView(sw("Kodu sesle al (mikrofon)", prefs.voiceCode) { prefs.voiceCode = it })
         col.addView(sw("Selfie'yi perdeden çıkmadan çek (kamera penceresi + otomatik çekim)", prefs.autoSelfie) { prefs.autoSelfie = it })
         col.addView(sw("Araç fotoğrafını perdeden çek (arka kamera, Çek'e basınca çekilir, onaylar otomatik)", prefs.autoCarPhoto) { prefs.autoCarPhoto = it })
+    }
 
-        col.addView(section("Mesaj ve arama"))
+    private fun pageCalls(col: LinearLayout) {
+        col.addView(section("Yolcuyu arama ve mesaj"))
         col.addView(chooser("İş kabul edilince", listOf("Sadece ara", "Mesaj at + hemen ara", "Sadece mesaj at", "Hiçbir şey yapma", "Mesaj at, cevap gelmezse ara"),
             { prefs.acceptMode }) { prefs.acceptMode = it })
         col.addView(chooser("Yaklaşınca (Adresteyim'den sonra)", listOf("Hemen ara", "\"Adrese geldim\" yaz + hemen ara", "Önce yaz, cevap gelmezse ara", "Arama yapma"),
             { prefs.arriveMode }) { prefs.arriveMode = it })
         col.addView(label("\"Cevap gelmezse ara\" seçiliyse (kabulde ve yaklaşınca): kaç saniye beklesin (15–300)"))
         col.addView(num(prefs.arriveReplyWaitSec).also { e -> onText(e) { t -> flt(t)?.let { prefs.arriveReplyWaitSec = it.coerceIn(15f, 300f) } } })
-        // Aynı ayar "Gelen aramalar" sayfasında da durur; yolcu araması burada arandığı için buraya da kondu
-        col.addView(chooser("Arama sesi nereden gelsin",
+
+        col.addView(section("Arama sesi"))
+        col.addView(chooser("Giden ve cevaplanan aramalarda ses",
             listOf("Telefon hoparlörü", "Bluetooth (kulaklık / araç)", "Dokunma (Android Auto / telefonun seçtiği)"),
             { prefs.callRoute }) { prefs.callRoute = it })
+
+        col.addView(section("Gelen aramalar"))
+        col.addView(tv("Vardiya açıkken: aşağıdaki Martı hattından gelen arama (yolcu uygulamadan arayınca) ve yolcunun sohbete yazdığı numara 3 sn sonra hoparlörde cevaplanır. Başka 0850 numaraları Martı sayılmaz. Rehberindeki biri ararsa reddedilir ve SMS gider; bilinmeyen numaralar SMS'siz reddedilir.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(sw("Gelen aramaları yönet", prefs.callGuard) { prefs.callGuard = it })
+        col.addView(label("Martı hattı (yolcu uygulamadan arayınca gelen numara)"))
+        col.addView(textField(prefs.martiLine, phone = true).also { e ->
+            onText(e) { t -> t.filter { it.isDigit() }.takeIf { it.length >= 10 }?.let { prefs.martiLine = it } } })
+        col.addView(label("Rehberdekilere giden SMS"))
+        col.addView(textField(prefs.busySms).also { e -> onText(e) { t -> t.trim().takeIf { it.length > 5 }?.let { prefs.busySms = it } } })
+
+        col.addView(section("WhatsApp"))
         col.addView(sw("Yolcu sohbete numara yazarsa WhatsApp'tan konum iste (numaran yolcuya görünür)", prefs.whatsappAuto) { prefs.whatsappAuto = it })
         col.addView(label("WhatsApp mesajı"))
         col.addView(textField(prefs.whatsappText).also { e -> onText(e) { t -> t.trim().takeIf { it.length > 5 }?.let { prefs.whatsappText = it } } })
+    }
 
-        col.addView(section("Yapay zekâ (Gemini)"))
+    private fun pageAi(col: LinearLayout) {
+        col.addView(section("Yolcu mesajları"))
         col.addView(sw("Yolcu mesajlarına otomatik cevap (Neredesiniz, yapay zekâ)", prefs.aiReplies) { prefs.aiReplies = it })
-        col.addView(tv("aistudio.google.com → Get API key ile ücretsiz anahtar al ve buraya yapıştır. Yolcunun mesajı Google'a gönderilir; adı ve numarası gönderilmez.", 13f, false, dim))
+        col.addView(section("Gemini anahtarı"))
+        col.addView(tv("aistudio.google.com → Get API key ile ücretsiz anahtar al ve buraya yapıştır. Yolcunun mesajı Google'a gönderilir; adı ve numarası gönderilmez. Raporlardaki yapay zekâ yorumu da bu anahtarı kullanır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
         col.addView(label("API anahtarı" + (if (prefs.geminiKey.isNotBlank()) " (kayıtlı)" else "")))
-        val keyE = EditText(this).apply {
-            hint = if (prefs.geminiKey.isNotBlank()) "••••••" + prefs.geminiKey.takeLast(4) else "AIza..."
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setTextColor(fg); setHintTextColor(dim); textSize = 14.5f
-            background = Ui.shape(this@MainActivity, Ui.SURFACE2, Ui.R_FIELD)
-            setPadding(dp(18), dp(12), dp(18), dp(12))
-        }
+        val keyE = secretField(prefs.geminiKey, "AIza...")
         col.addView(keyE)
         onText(keyE) { t -> t.trim().takeIf { it.length >= 20 }?.let { prefs.geminiKey = it } }
         col.addView(chooser("Model", Gemini.FREE_MODELS, { Gemini.FREE_MODELS.indexOf(prefs.geminiModel) }) { prefs.geminiModel = Gemini.FREE_MODELS[it] }
@@ -653,23 +758,10 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun pageCalls(col: LinearLayout) {
-        col.addView(tv("Vardiya açıkken: aşağıdaki Martı hattından gelen arama (yolcu uygulamadan arayınca) ve yolcunun sohbete yazdığı numara 3 sn sonra hoparlörde cevaplanır. Başka 0850 numaraları Martı sayılmaz. Rehberindeki biri ararsa reddedilir ve SMS gider; bilinmeyen numaralar SMS'siz reddedilir.", 13f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
-        col.addView(sw("Gelen aramaları yönet", prefs.callGuard) { prefs.callGuard = it })
-        col.addView(label("Martı hattı (yolcu uygulamadan arayınca gelen numara)"))
-        col.addView(textField(prefs.martiLine, phone = true).also { e ->
-            onText(e) { t -> t.filter { it.isDigit() }.takeIf { it.length >= 10 }?.let { prefs.martiLine = it } } })
-        col.addView(label("Rehberdekilere giden SMS"))
-        col.addView(textField(prefs.busySms).also { e -> onText(e) { t -> t.trim().takeIf { it.length > 5 }?.let { prefs.busySms = it } } })
-        col.addView(chooser("Arama sesi (giden ve cevaplanan aramalar)",
-            listOf("Telefon hoparlörü", "Bluetooth (kulaklık / araç)", "Dokunma (Android Auto / telefonun seçtiği)"),
-            { prefs.callRoute }) { prefs.callRoute = it })
-    }
-
     private fun pageCover(col: LinearLayout) {
         if (Features.MARTI_AUTOMATION) {
             col.addView(section("Perde"))
-            col.addView(tv("Vardiya açıkken Martı'nın ve arama ekranının üstünü kilit ekranı gibi görünen bir ekranla örter. Kabul, yol tarifi, arama, kod ve bitir perdeden yapılır. Yukarı kaydırınca Martı görünür, yana kaydırınca Haritalar açılır; baloncuğa dokununca perde geri gelir. Selfie ekranında perde kendiliğinden kalkar.", 13f, false, dim))
+            col.addView(tv("Vardiya açıkken Martı'nın ve arama ekranının üstünü kilit ekranı gibi görünen bir ekranla örter. Kabul, yol tarifi, arama, kod ve bitir perdeden yapılır. Yukarı kaydırınca Martı görünür, yana kaydırınca Haritalar açılır; baloncuğa dokununca perde geri gelir. Selfie ekranında perde kendiliğinden kalkar.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
             col.addView(sw("Perde modu", prefs.cover) {
                 prefs.cover = it; MartiAccessibilityService.instance?.applyPrefs()
             })
@@ -695,8 +787,10 @@ class MainActivity : Activity() {
     }
 
     private fun pageSound(col: LinearLayout) {
+        col.addView(section("Ne okunsun"))
         col.addView(sw("Teklifleri sesli söyle", prefs.speakOffers) { prefs.speakOffers = it })
         col.addView(sw("Yolcu mesajlarını sesli oku", prefs.speakChat) { prefs.speakChat = it })
+        col.addView(section("Konuşma"))
         col.addView(label("Konuşma hızı (1,0 normal · 1,4 hızlı)"))
         col.addView(num(prefs.speechRate).also { e -> onText(e) { t -> flt(t)?.let { prefs.speechRate = it.coerceIn(0.6f, 2.5f) } } })
         col.addView(button("Sesi dene", card) {
@@ -709,8 +803,10 @@ class MainActivity : Activity() {
     }
 
     private fun pageRoute(col: LinearLayout) {
+        col.addView(section("Otomatik adımlar"))
         col.addView(sw("Kabulden sonra Yol Tarifi'ne bas", prefs.autoRoute) { prefs.autoRoute = it })
         col.addView(sw("Haritalar'da Başla'ya bas", prefs.autoStartNav) { prefs.autoStartNav = it })
+        col.addView(section("Rota tercihi"))
         col.addView(sw("Kendi rota planım: ücretli yollardan kaçın, yaka değişirken 15 Temmuz/FSM", prefs.ownRoute) { prefs.ownRoute = it })
         col.addView(chooser("Köprü", listOf("Kısa olanı seç", "Hep FSM", "Hep 15 Temmuz"), { prefs.bridgeChoice }) { prefs.bridgeChoice = it })
         col.addView(tv(
@@ -720,31 +816,13 @@ class MainActivity : Activity() {
     }
 
     private fun pageRecords(col: LinearLayout) {
-        col.addView(tv("Martı, Haritalar, arama ekranı ve banka bildirimlerinde olanları telefona kaydeder. Banka uygulamasının ekranı kaydedilmez. Zip dosyaları ${PublicFiles.WHERE}/Debug, raporlar ${PublicFiles.WHERE}/Raporlar klasöründe durur.", 13f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
+        col.addView(tv("Martı, Haritalar, arama ekranı ve banka bildirimlerinde olanları telefona kaydeder. Banka uygulamasının ekranı kaydedilmez. Zip dosyaları ${PublicFiles.WHERE}/Debug, raporlar ${PublicFiles.WHERE}/Raporlar klasöründe durur.", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
+        col.addView(section("Kayıt"))
         col.addView(sw("Kayıt tutucu", prefs.recorder) { prefs.recorder = it })
         col.addView(sw("Ekran görüntüsü de al", prefs.screenshots) { prefs.screenshots = it })
         col.addView(tv("Kayıt: ${Recorder.sizeKb(this)} KB · ${Recorder.shotCount(this)} görüntü", 13f, false, dim))
+        col.addView(section("Dosyalar"))
         col.addView(button("Kayıtları paylaş (zip)", blue) { shareZip() })
-        // Kaydı gizli GitHub deposuna yükle (Claude oradan okur)
-        col.addView(tv("Claude'a gönder: kayıt, aşağıdaki GİZLİ GitHub deposuna yüklenir; gönderilince telefondaki kayıt temizlenir. Depo herkese açık olmamalı (kayıtta yolcu adresleri ve mesajları var). Anahtar sadece bu telefonda durur.", 13f, false, dim).apply { setPadding(0, dp(14), 0, 0) })
-        col.addView(label("Depo (kullanıcı/depo)"))
-        col.addView(textField(prefs.uploadRepo).also { e -> onText(e) { t -> prefs.uploadRepo = t } })
-        col.addView(label("Erişim anahtarı" + (if (prefs.uploadToken.isNotBlank()) " (kayıtlı)" else "")))
-        val tokE = EditText(this).apply {
-            hint = if (prefs.uploadToken.isNotBlank()) "••••••" + prefs.uploadToken.takeLast(4) else "github_pat_..."
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setTextColor(fg); setHintTextColor(dim); textSize = 14.5f
-            background = Ui.shape(this@MainActivity, Ui.SURFACE2, Ui.R_FIELD)
-            setPadding(dp(18), dp(12), dp(18), dp(12))
-        }
-        col.addView(tokE)
-        onText(tokE) { t -> t.trim().takeIf { it.length >= 20 }?.let { prefs.uploadToken = it } }
-        col.addView(sw("Vardiya bitince kaydı otomatik gönder", prefs.uploadOnShiftEnd) { prefs.uploadOnShiftEnd = it })
-        col.addView(button("Kaydı Claude'a gönder", blue) {
-            tokE.text.toString().trim().takeIf { it.length >= 20 }?.let { prefs.uploadToken = it }
-            toast("Gönderiliyor…")
-            Uploader.upload(this) { ok, msg -> toast(msg); if (ok && !isFinishing) showTab(3) }
-        })
         col.addView(button("Asistan klasörünü aç", card) { openAsistanFolder() })
         col.addView(button("Kayıtları temizle", card) {
             AlertDialog.Builder(this).setMessage("Kayıt tutucu dosyaları silinsin mi? (Raporlar ve işler silinmez)")
@@ -753,15 +831,37 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun pageAbout(col: LinearLayout) {
-        col.addView(tv("TAG Asistan ${BuildConfigInfo.version(this)}", 15f).apply { setPadding(0, dp(10), 0, 0) })
-        col.addView(button("Güncellemeleri kontrol et", card) { checkUpdate(true) })
-        col.addView(section("Yedek"))
-        col.addView(tv("Ayarlar ve bütün geçmiş (işler, vardiyalar, harcamalar) tek dosyaya yedeklenir: ${PublicFiles.WHERE}/${Backup.FOLDER}. Uygulamayı silip yeniden kurarsan \"Yedekten geri yükle\" ile geri gelir. Dosyada anahtarların da var; kimseyle paylaşma.", 13f, false, dim))
+    private fun pageUpload(col: LinearLayout) {
+        // Kaydı gizli GitHub deposuna yükle (Claude oradan okur)
+        col.addView(tv("Kayıt, aşağıdaki GİZLİ GitHub deposuna yüklenir; gönderilince telefondaki kayıt temizlenir. Depo herkese açık olmamalı (kayıtta yolcu adresleri ve mesajları var). Anahtar sadece bu telefonda durur.", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
+        col.addView(section("Bağlantı"))
+        col.addView(label("Depo (kullanıcı/depo)"))
+        col.addView(textField(prefs.uploadRepo).also { e -> onText(e) { t -> prefs.uploadRepo = t } })
+        col.addView(label("Erişim anahtarı" + (if (prefs.uploadToken.isNotBlank()) " (kayıtlı)" else "")))
+        val tokE = secretField(prefs.uploadToken, "github_pat_...")
+        col.addView(tokE)
+        onText(tokE) { t -> t.trim().takeIf { it.length >= 20 }?.let { prefs.uploadToken = it } }
+        col.addView(section("Gönderim"))
+        col.addView(sw("Vardiya bitince kaydı otomatik gönder", prefs.uploadOnShiftEnd) { prefs.uploadOnShiftEnd = it })
+        col.addView(button("Kaydı Claude'a gönder", blue) {
+            tokE.text.toString().trim().takeIf { it.length >= 20 }?.let { prefs.uploadToken = it }
+            toast("Gönderiliyor…")
+            Uploader.upload(this) { ok, msg -> toast(msg); if (ok && !isFinishing) showTab(3) }
+        })
+    }
+
+    private fun pageBackup(col: LinearLayout) {
+        col.addView(tv("Ayarlar ve bütün geçmiş (işler, vardiyalar, harcamalar) tek dosyaya yedeklenir: ${PublicFiles.WHERE}/${Backup.FOLDER}. Uygulamayı silip yeniden kurarsan \"Yedekten geri yükle\" ile geri gelir. Dosyada anahtarların da var; kimseyle paylaşma.", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
         col.addView(button("Yedekle", blue) { backupNow() })
         col.addView(button("Yedekten geri yükle", card) { pickBackup() })
-        col.addView(section("Son görülen uygulamalar"))
-        col.addView(tv(prefs.lastPackages.ifBlank { "-" }, 12f, false, dim))
+    }
+
+    private fun pageAbout(col: LinearLayout) {
+        col.addView(section("Sürüm"))
+        col.addView(tv("TAG Asistan ${BuildConfigInfo.version(this)}", 15f).apply { setPadding(0, dp(10), 0, 0) })
+        col.addView(button("Güncellemeleri kontrol et", card) { checkUpdate(true) })
+        col.addView(section("Tanılama · son görülen uygulamalar"))
+        col.addView(tv(prefs.lastPackages.ifBlank { "-" }, 12f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
     }
 
 
@@ -1032,14 +1132,14 @@ class MainActivity : Activity() {
         if (bold) setTypeface(typeface, Typeface.BOLD)
     }
 
-    private fun cap(s: String) = tv(s, 11f, true, dim).apply {
-        typeface = Ui.MEDIUM; letterSpacing = 0.12f; isAllCaps = true; setPadding(0, 0, 0, dp(6))
+    private fun cap(s: String) = tv(s, 11f, false, dim).apply {
+        typeface = Ui.MEDIUM; letterSpacing = 0.08f; isAllCaps = true; setPadding(0, 0, 0, dp(6))
     }
 
     private fun section(s: String) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(0, dp(26), 0, dp(4))
-        addView(tv(s, 12f, true, Ui.ACCENT).apply { typeface = Ui.MEDIUM; letterSpacing = 0.1f; isAllCaps = true })
+        setPadding(0, dp(24), 0, dp(2))
+        addView(tv(s, 12.5f, false, dim).apply { typeface = Ui.MEDIUM; letterSpacing = 0.02f })
         addView(View(this@MainActivity).apply { setBackgroundColor(Ui.BORDER) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply { topMargin = dp(8) })
     }
@@ -1047,25 +1147,27 @@ class MainActivity : Activity() {
 
     private fun cardBox() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(20), dp(16), dp(20), dp(18))
+        setPadding(dp(18), dp(16), dp(18), dp(18))
         background = Ui.shape(this@MainActivity, Ui.SURFACE, Ui.R_CARD)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(12) }
     }
 
+    /** [card] = ikincil (koyu yüzey); başka her renk = ana düğme (açık nötr). Renkli zemin kullanılmaz. */
     private fun tint(b: Button, color: Int) {
-        b.background = if (color == card) Ui.pressable(this, Ui.SURFACE2, Ui.R_PILL)
-        else Ui.pressable(this, color, Ui.R_PILL)
-        b.setTextColor(if (color == card) fg else Color.WHITE)
+        val primary = color != card
+        b.background = if (primary) Ui.pressable(this, Ui.PRIMARY, Ui.R_PILL, ripple = Ui.withAlpha(Color.BLACK, 30))
+        else Ui.pressable(this, Ui.SURFACE2, Ui.R_PILL)
+        b.setTextColor(if (primary) Ui.ON_PRIMARY else fg)
     }
 
     private fun button(s: String, color: Int, onClick: () -> Unit) = Button(this).apply {
-        text = s; isAllCaps = false; textSize = 15f
+        text = s; isAllCaps = false; textSize = 14.5f
         typeface = Ui.MEDIUM
         stateListAnimator = null
-        minHeight = dp(52)
-        setPadding(dp(22), dp(12), dp(22), dp(12))
+        minHeight = dp(50); minimumHeight = dp(50)
+        setPadding(dp(20), dp(12), dp(20), dp(12))
         tint(this, color)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1079,13 +1181,14 @@ class MainActivity : Activity() {
     private fun chooser(title: String, options: List<String>, get: () -> Int, set: (Int) -> Unit): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.pressable(this@MainActivity, Ui.SURFACE2, Ui.R_PILL)
-            setPadding(dp(22), dp(10), dp(22), dp(12))
+            background = Ui.pressable(this@MainActivity, Ui.SURFACE2, Ui.R_FIELD)
+            setPadding(dp(16), dp(10), dp(16), dp(12))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = dp(10) }
         }
-        val valueTv = tv(options.getOrNull(get()) ?: (if (title == "Model") prefs.geminiModel else options.first()), 15f, true).apply { typeface = Ui.MEDIUM }
+        val valueTv = tv(options.getOrNull(get()) ?: (if (title == "Model") prefs.geminiModel else options.first()), 15f).apply { typeface = Ui.MEDIUM }
         box.addView(tv(title, 12f, false, dim))
+        valueTv.setPadding(0, dp(2), 0, 0)
         box.addView(valueTv)
         box.setOnClickListener {
             AlertDialog.Builder(this).setTitle(title)
@@ -1098,7 +1201,7 @@ class MainActivity : Activity() {
 
     private fun styleSwitch(sw: Switch) {
         val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-        sw.thumbTintList = android.content.res.ColorStateList(states, intArrayOf(Color.WHITE, Ui.MUTED))
+        sw.thumbTintList = android.content.res.ColorStateList(states, intArrayOf(Ui.FG, Ui.MUTED))
         sw.trackTintList = android.content.res.ColorStateList(states, intArrayOf(Ui.ACCENT, Ui.BORDER))
         sw.textSize = 14.5f; sw.setTextColor(fg)
         sw.setPadding(0, dp(12), 0, dp(12))
@@ -1129,9 +1232,9 @@ class MainActivity : Activity() {
     private fun num(value: Float?) = EditText(this).apply {
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         if (value != null) setText(value.toString().replace('.', ','))
-        setTextColor(fg); setHintTextColor(dim)
+        setTextColor(fg); setHintTextColor(Ui.FAINT)
         textSize = 15.5f
         background = Ui.shape(this@MainActivity, Ui.SURFACE2, Ui.R_FIELD)
-        setPadding(dp(18), dp(12), dp(18), dp(12))
+        setPadding(dp(16), dp(12), dp(16), dp(12))
     }
 }

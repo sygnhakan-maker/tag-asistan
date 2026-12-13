@@ -10,25 +10,32 @@ import android.graphics.drawable.RippleDrawable
 
 /** Kurumsal tema: renkler, yazı tipleri ve ortak çizimler (uygulama ve perde aynı dili konuşur). */
 object Ui {
-    // Zemin ve yüzeyler (gece mavisi; kutular kenarlıksız ve tam yuvarlak, ana ekran widget'ları gibi)
-    val BG = Color.rgb(10, 12, 24)
-    val SURFACE = Color.rgb(23, 28, 51)
-    val SURFACE2 = Color.rgb(34, 41, 72)
-    val BORDER = Color.rgb(48, 57, 92)
+    // Zemin ve yüzeyler: nötr grafit tonları (mavi/mor ton yok, göze batmaz)
+    val BG = Color.rgb(14, 16, 20)
+    val SURFACE = Color.rgb(24, 27, 33)
+    val SURFACE2 = Color.rgb(34, 38, 46)
+    val BORDER = Color.rgb(44, 49, 58)
 
     // Ortak köşe yarıçapları (dp)
-    const val R_CARD = 28f     // bilgi kutuları
-    const val R_PILL = 26f     // düğmeler ve seçim kutuları (hap biçimi)
-    const val R_FIELD = 20f    // yazı alanları
-    val FG = Color.rgb(232, 236, 242)
-    val MUTED = Color.rgb(138, 149, 167)
-    val FAINT = Color.rgb(92, 104, 122)
+    const val R_CARD = 20f     // bilgi kutuları
+    const val R_PILL = 14f     // düğmeler ve seçim kutuları
+    const val R_FIELD = 12f    // yazı alanları
+    val FG = Color.rgb(230, 232, 236)
+    val MUTED = Color.rgb(150, 157, 168)
+    val FAINT = Color.rgb(104, 111, 122)
 
-    // Vurgu ve durum renkleri (doygunluğu düşük, resmi)
-    val ACCENT = Color.rgb(47, 111, 235)
-    val SUCCESS = Color.rgb(31, 157, 98)
-    val DANGER = Color.rgb(214, 64, 69)
-    val WARNING = Color.rgb(214, 160, 42)
+    // Ana düğme: açık nötr zemin + koyu yazı (renkli değil, sadece kontrastla öne çıkar)
+    val PRIMARY = Color.rgb(226, 229, 234)
+    val ON_PRIMARY = Color.rgb(20, 22, 27)
+
+    // Vurgu: soluk çelik mavisi; yalnız seçili sekme, anahtar ve ince işaretlerde
+    val ACCENT = Color.rgb(132, 160, 196)
+
+    // Durum renkleri: düşük doygunluk. Düğme zemini olarak DEĞİL, yalnız küçük simge,
+    // nokta ya da kısa yazıda kullanılır.
+    val SUCCESS = Color.rgb(116, 186, 148)
+    val DANGER = Color.rgb(214, 128, 128)
+    val WARNING = Color.rgb(208, 178, 112)
 
     val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     val REGULAR: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -46,8 +53,8 @@ object Ui {
     }
 
     /** Dokununca hafif parlayan arka plan. */
-    fun pressable(ctx: Context, fill: Int, radiusDp: Float, stroke: Int = 0): Drawable =
-        RippleDrawable(ColorStateList.valueOf(withAlpha(Color.WHITE, 40)), shape(ctx, fill, radiusDp, stroke),
+    fun pressable(ctx: Context, fill: Int, radiusDp: Float, stroke: Int = 0, ripple: Int = withAlpha(Color.WHITE, 26)): Drawable =
+        RippleDrawable(ColorStateList.valueOf(ripple), shape(ctx, fill, radiusDp, stroke),
             shape(ctx, Color.WHITE, radiusDp))
 
     fun icon(ctx: Context, kind: Ico.Kind, color: Int, sizeDp: Float, stroke: Float = 1.9f) =

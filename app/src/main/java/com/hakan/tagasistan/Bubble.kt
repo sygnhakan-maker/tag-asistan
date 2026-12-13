@@ -21,11 +21,12 @@ import kotlin.math.abs
 class Bubble(private val ctx: Context, private val onTap: () -> Unit, private val onLongPress: () -> Unit = {}) {
 
     enum class Mode(val color: Int) {
-        IDLE(Color.rgb(120, 120, 130)),
-        GOOD(Color.rgb(27, 160, 70)),
-        OK(Color.rgb(230, 170, 20)),
-        BAD(Color.rgb(205, 40, 40)),
-        BUSY(Color.rgb(40, 110, 220)),
+        // Soluk tonlar: baloncuk dışarıdan bakınca göze batmasın
+        IDLE(Color.rgb(96, 102, 112)),
+        GOOD(Ui.SUCCESS),
+        OK(Ui.WARNING),
+        BAD(Ui.DANGER),
+        BUSY(Ui.ACCENT),
     }
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -36,7 +37,7 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit, private va
 
     private val view = TextView(ctx).apply {
         gravity = Gravity.CENTER
-        setTextColor(Color.WHITE)
+        setTextColor(Ui.FG)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         textSize = 11.5f
         letterSpacing = 0.04f
@@ -107,8 +108,8 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit, private va
     /** Halka rengini değiştirir. [hint] gösterilmez (gizlilik); geriye dönük uyumluluk için duruyor. */
     @Suppress("UNUSED_PARAMETER")
     fun setMode(mode: Mode, hint: String = "") {
-        bg.setColor(Color.rgb(16, 22, 32))
-        val w = if (mode == Mode.IDLE) 2f else 5f
+        bg.setColor(Color.argb(230, 24, 27, 33))
+        val w = if (mode == Mode.IDLE) 1.5f else 2.5f
         bg.setStroke((w * density).toInt(), mode.color)
     }
 }

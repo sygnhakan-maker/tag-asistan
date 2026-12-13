@@ -14,6 +14,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
+import android.text.style.ImageSpan
 import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.Gravity
@@ -95,17 +96,17 @@ class Cover(
         const val FB_OK = 1
         const val FB_FAIL = 2
 
-        // Kutular yarı saydam koyu: duvar kâğıdı altından belli olur, yazı beyaz + gölgeli kalır
-        private val CARD = Color.argb(118, 0x08, 0x0B, 0x16)
-        private val EDGE = Color.argb(38, 255, 255, 255)
-        private val KEY = Color.rgb(0x2A, 0x32, 0x58)
-        private val PILL = Color.argb(128, 0x08, 0x0B, 0x16)
-        private val BTN_GREEN = Color.rgb(0x15, 0x78, 0x4A)
-        private val BTN_RED = Color.rgb(0xB0, 0x34, 0x3A)
-        private val BTN_AMBER = Color.rgb(0x8A, 0x68, 0x14)
-        private val SOFT_GREEN = Color.rgb(0x5F, 0xD9, 0xA0)
-        private val SOFT_AMBER = Color.rgb(0xE8, 0xC5, 0x6A)
-        private val SOFT_RED = Color.rgb(0xFF, 0x8A, 0x8E)
+        // Kutular yarı saydam nötr koyu: duvar kâğıdı altından belli olur, yazı beyaz + gölgeli kalır.
+        // Düğmeler renkli değil: hepsi saydam beyaz cam; ana düğme biraz daha belirgin.
+        // Durum (yeşil/sarı/kırmızı) yalnız düğmenin içindeki küçük simgede ve kısa yazıda görünür.
+        private val CARD = Color.argb(122, 0x0C, 0x0E, 0x12)
+        private val EDGE = Color.argb(26, 255, 255, 255)
+        private val KEY = Color.argb(30, 255, 255, 255)
+        private val KEY_PRIMARY = Color.argb(58, 255, 255, 255)
+        private val PILL = Color.argb(122, 0x0C, 0x0E, 0x12)
+        private val SOFT_GREEN = Color.rgb(0x9C, 0xD3, 0xB4)
+        private val SOFT_AMBER = Color.rgb(0xDD, 0xC3, 0x8C)
+        private val SOFT_RED = Color.rgb(0xE8, 0xA3, 0xA3)
     }
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -165,10 +166,10 @@ class Cover(
 
     private val fbHide = Runnable { fbTv.visibility = View.GONE }
 
-    /** Basılan düğmenin sonucu: yapılıyor (sarı) / tamam (yeşil) / olmadı (kırmızı). */
+    /** Basılan düğmenin sonucu: yapılıyor (beyaz) / tamam (soluk yeşil) / olmadı (soluk kırmızı). */
     fun feedback(text: String, kind: Int, holdMs: Long = 4000) {
         fbTv.text = text
-        fbTv.setTextColor(when (kind) { FB_OK -> SOFT_GREEN; FB_FAIL -> SOFT_RED; else -> SOFT_AMBER })
+        fbTv.setTextColor(when (kind) { FB_OK -> SOFT_GREEN; FB_FAIL -> SOFT_RED; else -> FG })
         fbTv.visibility = View.VISIBLE
         h.removeCallbacks(fbHide)
         h.postDelayed(fbHide, holdMs)
@@ -195,13 +196,15 @@ class Cover(
         else -> c
     }
 
-    /** Durum rengini beyaz yazılı düğme zeminine çevirir. */
-    private fun fillFor(c: Int): Int = when (c) {
-        0, GRAY -> KEY
-        GREEN -> BTN_GREEN
-        YELLOW -> BTN_AMBER
-        RED -> BTN_RED
-        else -> c
+    /** Düğme zemini: durum rengi ne olursa olsun nötr cam; yalnız ana düğme biraz daha açık. */
+    private fun fillFor(primary: Boolean): Int = if (primary) KEY_PRIMARY else KEY
+
+    /** Düğme simgesinin rengi: durum renginin soluk tonu, nötrse beyaz. */
+    private fun iconTint(c: Int): Int = when (c) {
+        GREEN -> SOFT_GREEN
+        YELLOW -> SOFT_AMBER
+        RED -> SOFT_RED
+        else -> FG
     }
 
     private fun money(v: Double) = "₺" + String.format(tr, "%,d", Math.round(v))
@@ -253,18 +256,14 @@ class Cover(
 
     private class CardViews(val box: LinearLayout, val label: TextView, val note: TextView)
 
-    /** Bildirim görünümlü kart: mavi yuvarlak simge + kaynak adı + kısa not. */
+    /** Bildirim görünümlü kart: soluk çizgi simge + kaynak adı + kısa not. */
     private fun card(icon: Ico.Kind, label: String): CardViews {
-        val dot = ImageView(ctx).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.ACCENT) }
-            setImageDrawable(Ico(icon, Color.WHITE, 2.4f))
-            val p = dp(4); setPadding(p, p, p, p)
-        }
+        val dot = ImageView(ctx).apply { setImageDrawable(Ico(icon, DIM, 2f)) }
         val labelTv = tv(13f, DIM, Ui.MEDIUM).apply { text = label; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         val noteTv = tv(13f, FAINT).apply { maxLines = 1; gravity = Gravity.END }
         val head = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(dot, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(8) })
+            addView(dot, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) })
             addView(labelTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(noteTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
         }
@@ -292,7 +291,7 @@ class Cover(
     private val linesTv = bodyTv()
     private val projTv = tv(15f, FG, Ui.MEDIUM).apply { setPadding(0, dp(8), 0, 0) }
     private val payTv = tv(15f, FG, Ui.MEDIUM).apply { setPadding(0, dp(8), 0, 0) }
-    private val noteTv = tv(14f, SOFT_AMBER, Ui.MEDIUM).apply { setPadding(0, dp(8), 0, 0) }
+    private val noteTv = tv(14f, SOFT_AMBER, Ui.REGULAR).apply { setPadding(0, dp(8), 0, 0) }
     private val actionRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(14), 0, 0) }
     private val cardBtnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, 0) }
     private val mainCard: LinearLayout = mainC.box.apply {
@@ -327,9 +326,9 @@ class Cover(
         digitBoxes.forEach { addView(it, LinearLayout.LayoutParams(dp(48), dp(48)).apply { setMargins(dp(7), 0, dp(7), 0) }) }
     }
     private val keyBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    private val sendTv = tv(16.5f, Color.WHITE, Ui.MEDIUM).apply {
+    private val sendTv = tv(16f, FG, Ui.MEDIUM).apply {
         text = "Gönder"; gravity = Gravity.CENTER
-        background = Ui.pressable(ctx, BTN_GREEN, 28f)
+        background = Ui.pressable(ctx, KEY_PRIMARY, 28f, EDGE)
         setOnClickListener { guarded { sendCode() } }
     }
     private val codeCard: LinearLayout = codeC.box.apply {
@@ -392,10 +391,10 @@ class Cover(
         setOnClickListener { guarded(onPeek) }
     }
     /** Düğme geri bildirimi: alt satırın hemen üstünde, her durumda görünür. */
-    private val fbTv = tv(14.5f, SOFT_AMBER, Ui.MEDIUM, shadow = true).apply {
+    private val fbTv = tv(14.5f, FG, Ui.MEDIUM, shadow = true).apply {
         gravity = Gravity.CENTER; maxLines = 2
         setPadding(dp(14), dp(9), dp(14), dp(9))
-        background = GradientDrawable().apply { setColor(Color.argb(150, 0x08, 0x0B, 0x16)); setStroke(dp(1), EDGE); cornerRadius = dpf(20f) }
+        background = GradientDrawable().apply { setColor(Color.argb(160, 0x0C, 0x0E, 0x12)); setStroke(dp(1), EDGE); cornerRadius = dpf(20f) }
         visibility = View.GONE
     }
     private val bottomRow = LinearLayout(ctx).apply {
@@ -420,7 +419,7 @@ class Cover(
 
     // Selfie: ortası şeffaf pencere, altta kamera görünür (yüzünü görürsün), üst ve alt koyu bant
     private val selfieTitle = tv(18f, FG, Ui.MEDIUM).apply { gravity = Gravity.CENTER }
-    private val selfieInfo = tv(14.5f, SOFT_AMBER).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
+    private val selfieInfo = tv(14.5f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
     private val selfieBtns = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
     private var selfieActions: List<Btn> = emptyList()
     private val selfieLayer = LinearLayout(ctx).apply {
@@ -428,13 +427,13 @@ class Cover(
         visibility = View.GONE
         val top = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(235, 8, 11, 16))
+            setBackgroundColor(Color.argb(235, 0x0C, 0x0E, 0x12))
             setPadding(dp(16), dp(48), dp(16), dp(14))
             addView(selfieTitle); addView(selfieInfo)
         }
         val bottom = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(235, 8, 11, 16))
+            setBackgroundColor(Color.argb(235, 0x0C, 0x0E, 0x12))
             setPadding(dp(16), dp(14), dp(16), dp(30))
             addView(selfieBtns, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(60)))
         }
@@ -445,13 +444,23 @@ class Cover(
     var selfieOpen = false
         private set
 
-    /** Tam yuvarlak köşeli büyük düğme (kart ve selfie). */
-    private fun roundButton(label: String, fill: Int, maxSp: Int = 16, onTap: () -> Unit) = tv(maxSp.toFloat(), Color.WHITE, Ui.MEDIUM).apply {
-        text = label; gravity = Gravity.CENTER
+    /**
+     * Tam yuvarlak köşeli büyük düğme (kart ve selfie). Zemin nötr cam; [icon] verilirse yazının
+     * hemen soluna küçük, durum renginde ([color]) çizilir. Düğmenin kendisi renklenmez.
+     */
+    private fun roundButton(label: String, primary: Boolean, icon: Ico.Kind? = null, color: Int = 0,
+                            maxSp: Int = 16, onTap: () -> Unit) = tv(maxSp.toFloat(), FG, Ui.MEDIUM).apply {
+        text = if (icon == null) label else SpannableString("\u00A0\u00A0$label").apply {
+            val d = Ui.icon(ctx, icon, iconTint(color), 18f, 2f)
+            val align = if (Build.VERSION.SDK_INT >= 29) ImageSpan.ALIGN_CENTER else ImageSpan.ALIGN_BOTTOM
+            setSpan(ImageSpan(d, align), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        contentDescription = label
+        gravity = Gravity.CENTER
         maxLines = 1; setSingleLine(true)
         setPadding(dp(8), 0, dp(8), 0)
         setAutoSizeTextTypeUniformWithConfiguration(11, maxSp, 1, TypedValue.COMPLEX_UNIT_SP)
-        background = Ui.pressable(ctx, fill, 30f)
+        background = Ui.pressable(ctx, fillFor(primary), 30f, EDGE)
         setOnClickListener { v -> press(v, label, onTap) }
     }
 
@@ -464,7 +473,7 @@ class Cover(
             selfieOpen = true
             selfieBtns.removeAllViews()
             buttons.forEachIndexed { i, b ->
-                val v = roundButton(b.label, fillFor(b.color)) { selfieActions.getOrNull(i)?.action?.invoke() }
+                val v = roundButton(b.label, b.color == GREEN, b.icon, b.color) { selfieActions.getOrNull(i)?.action?.invoke() }
                 selfieBtns.addView(v, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
             }
             root.setBackgroundColor(Color.TRANSPARENT)
@@ -758,7 +767,7 @@ class Cover(
         if (b == null) { p.visibility = View.INVISIBLE; return }
         p.text = ""
         p.contentDescription = b.label
-        val tint = when (b.color) { GREEN -> SOFT_GREEN; YELLOW -> SOFT_AMBER; else -> FG }
+        val tint = iconTint(b.color)
         p.setCompoundDrawablesRelative(b.icon?.let { Ui.icon(ctx, it, tint, 26f, 2f) }, null, null, null)
         p.visibility = View.VISIBLE
     }
@@ -774,10 +783,9 @@ class Cover(
         var actions = 0
         s.shortcuts.forEachIndexed { i, b ->
             if (i == leftIdx || i == rightIdx) return@forEachIndexed
-            // Asıl düğme (serviste yeşil işaretli: Adresteyim / Kod / Bitir) mavi ve geniş
+            // Asıl düğme (serviste yeşil işaretli: Adresteyim / Kod / Bitir) biraz daha açık ve geniş
             val primary = b.color == GREEN
-            val fill = if (primary) Ui.ACCENT else fillFor(b.color)
-            val v = roundButton(b.label, fill) { shortcutActions.getOrNull(i)?.action?.invoke() }
+            val v = roundButton(b.label, primary, b.icon, b.color) { shortcutActions.getOrNull(i)?.action?.invoke() }
             actionRow.addView(v, LinearLayout.LayoutParams(0, dp(56), if (primary) 1.5f else 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
             actions++
         }
@@ -786,7 +794,7 @@ class Cover(
         cardBtnRow.removeAllViews()
         s.cardButtons.forEachIndexed { i, b ->
             val accept = offer && b.color == GREEN
-            val v = roundButton(b.label, fillFor(b.color), if (offer) 18 else 16) { cardActions.getOrNull(i)?.action?.invoke() }
+            val v = roundButton(b.label, b.color == GREEN, b.icon, b.color, if (offer) 18 else 16) { cardActions.getOrNull(i)?.action?.invoke() }
             cardBtnRow.addView(v, LinearLayout.LayoutParams(0, dp(if (offer) 60 else 56), if (accept) 2f else 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
         }
         show(cardBtnRow, s.cardButtons.isNotEmpty())
@@ -847,8 +855,8 @@ class Cover(
             val active = i == code.length && code.length < 4
             t.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(if (ch != null) Color.argb(80, 47, 111, 235) else Color.TRANSPARENT)
-                setStroke(dp(2).coerceAtLeast(1), if (ch != null) Ui.ACCENT else if (active) FG else FAINT)
+                setColor(if (ch != null) KEY_PRIMARY else Color.TRANSPARENT)
+                setStroke(dp(1).coerceAtLeast(1), if (ch != null || active) FG else FAINT)
             }
         }
         sendTv.alpha = if (code.length == 4 && !codeSent) 1f else 0.45f
@@ -867,7 +875,7 @@ class Cover(
             row.forEach { k ->
                 val v = when (k) {
                     "Sil" -> tv(15f, FG, Ui.MEDIUM).apply { text = k; gravity = Gravity.CENTER }
-                    "Vazgeç" -> tv(14f, SOFT_RED, Ui.MEDIUM).apply { text = k; gravity = Gravity.CENTER; maxLines = 1 }
+                    "Vazgeç" -> tv(14f, DIM, Ui.MEDIUM).apply { text = k; gravity = Gravity.CENTER; maxLines = 1 }
                     else -> tv(28f, FG, Ui.REGULAR).apply { text = k; gravity = Gravity.CENTER }
                 }
                 v.background = Ui.pressable(ctx, KEY, 36f)

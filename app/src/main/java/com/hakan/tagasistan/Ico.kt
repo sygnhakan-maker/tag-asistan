@@ -18,6 +18,7 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
         WHEEL, CHART, FUEL, SLIDERS, PHONE, NAV, KEYPAD, PIN, CHECK, CLOSE, SPEAKER, PLAY, STOP,
         CASH, DOWNLOAD, SHARE, TRASH, IMAGE, SHIELD, BELL, CLOCK, ROUTE, DOT,
         SUN, MOON, CLOUD, PARTLY, RAIN, SNOW, FOG, STORM, BACKSPACE, UP, LOCK, CUP,
+        SPARK, FILE, INFO, CHEVRON, BACK,
     }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -225,6 +226,25 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
                 cloud(c, -3f)
                 poly(c, false, 13f, 15.5f, 10.5f, 19f, 13.5f, 19f, 11f, 22.5f)
             }
+            Kind.SPARK -> {
+                // Yapay zekâ: dört köşeli yıldız
+                val p = Path()
+                p.moveTo(12f, 3.5f); p.quadTo(13f, 11f, 20.5f, 12f); p.quadTo(13f, 13f, 12f, 20.5f)
+                p.quadTo(11f, 13f, 3.5f, 12f); p.quadTo(11f, 11f, 12f, 3.5f); p.close()
+                c.drawPath(p, stroke)
+            }
+            Kind.FILE -> {
+                poly(c, true, 6f, 3.5f, 14f, 3.5f, 18.5f, 8f, 18.5f, 20.5f, 6f, 20.5f)
+                poly(c, false, 14f, 3.5f, 14f, 8f, 18.5f, 8f)
+                line(c, 9f, 12.5f, 15.5f, 12.5f); line(c, 9f, 16.5f, 15.5f, 16.5f)
+            }
+            Kind.INFO -> {
+                c.drawCircle(12f, 12f, 8.5f, stroke)
+                line(c, 12f, 11f, 12f, 16.5f)
+                c.drawCircle(12f, 7.8f, 1.1f, fill)
+            }
+            Kind.CHEVRON -> poly(c, false, 9.5f, 6f, 15.5f, 12f, 9.5f, 18f)
+            Kind.BACK -> poly(c, false, 14.5f, 6f, 8.5f, 12f, 14.5f, 18f)
             Kind.BACKSPACE -> {
                 poly(c, true, 8.5f, 5.5f, 20.5f, 5.5f, 20.5f, 18.5f, 8.5f, 18.5f, 3f, 12f)
                 line(c, 11.5f, 9.5f, 16.5f, 14.5f); line(c, 16.5f, 9.5f, 11.5f, 14.5f)
