@@ -593,11 +593,11 @@ class MainActivity : Activity() {
         col.addView(sw("Araç fotoğrafını perdeden çek (arka kamera, Çek'e basınca çekilir, onaylar otomatik)", prefs.autoCarPhoto) { prefs.autoCarPhoto = it })
 
         col.addView(section("Mesaj ve arama"))
-        col.addView(chooser("İş kabul edilince", listOf("Sadece ara", "Mesaj at + hemen ara", "Sadece mesaj at", "Hiçbir şey yapma"),
+        col.addView(chooser("İş kabul edilince", listOf("Sadece ara", "Mesaj at + hemen ara", "Sadece mesaj at", "Hiçbir şey yapma", "Mesaj at, cevap gelmezse ara"),
             { prefs.acceptMode }) { prefs.acceptMode = it })
         col.addView(chooser("Yaklaşınca (Adresteyim'den sonra)", listOf("Hemen ara", "\"Adrese geldim\" yaz + hemen ara", "Önce yaz, cevap gelmezse ara", "Arama yapma"),
             { prefs.arriveMode }) { prefs.arriveMode = it })
-        col.addView(label("\"Önce yaz\" seçiliyse: kaç saniye cevap gelmezse arasın (15–300)"))
+        col.addView(label("\"Cevap gelmezse ara\" seçiliyse (kabulde ve yaklaşınca): kaç saniye beklesin (15–300)"))
         col.addView(num(prefs.arriveReplyWaitSec).also { e -> onText(e) { t -> flt(t)?.let { prefs.arriveReplyWaitSec = it.coerceIn(15f, 300f) } } })
         col.addView(sw("Yolcu sohbete numara yazarsa WhatsApp'tan konum iste (numaran yolcuya görünür)", prefs.whatsappAuto) { prefs.whatsappAuto = it })
         col.addView(label("WhatsApp mesajı"))

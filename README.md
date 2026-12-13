@@ -1,5 +1,7 @@
 # TAG Asistan
 
+> **v0.9.5** · Yolcuyla iletişim: "İş kabul edilince" seçeneklerine "Mesaj at, cevap gelmezse ara" eklendi (bekleme süresi yaklaşınca seçeneğiyle ortak). Sesle kod: kod kartı açıkken 3 dakika boyunca dinlemeyi sürdürür; eskiden yaklaşık 10 saniyede üç hakkı bitirip bırakıyordu, yolcu kodu ondan sonra söylüyordu. Kod kartındaki düğme durumunu yazar: kod dördüncü hanede kendiliğinden gönderilir, Yolculuğu Başlat'a asistan basar.
+>
 > **v0.9.4** · Android Auto bağlıyken navigasyon kendiliğinden başlar: rota önizlemesi araç ekranında açıldığı için oradaki Başlat'a asistan basamıyordu; artık Yol Tarifi'nden 5 saniye sonra telefonda önizleme yoksa navigasyon adrese doğrudan başlatılır. Müsait/Meşgul durumu artık doğru okunur: Martı Müsait'ken alttaki yazıyı 10 saniyede bir değiştiriyor ("Yolcu aranıyor", "Çevrimiçisin", "Sana uygun yolculuk aranıyor"); asistan yalnız ilkini tanıdığı için perdede durum kendiliğinden Meşgul'e dönüyordu. Haritalar'ın rotayı göstermesi için bekleme 40 saniyeye çıkarıldı (kayıtta 20 sn sürdü).
 >
 > **v0.9.3** · Yol tarifinde sabır: Martı'da Yol Tarifi'ne basınca Haritalar rotayı 10-15 saniyeden geç gösterebiliyor; asistan artık Haritalar'da 25 saniye bekler, erken "açılmadı" demez ve düğmeye yeniden basmaz. Yine açılmazsa önce Haritalar'a bir kez daha bakar, sonra adrese doğrudan navigasyon açar. Yedek navigasyon başladığı halde "navigasyon başlamadı" denmesi düzeltildi. Biten rotanın varış ekranı yeni rota sanılmaz.

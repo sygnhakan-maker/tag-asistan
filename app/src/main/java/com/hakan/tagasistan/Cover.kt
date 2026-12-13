@@ -823,7 +823,8 @@ class Cover(
 
     fun showCode(digits: String) {
         code = digits.take(4)
-        codeSent = false
+        // Sesle gelen kodu servis kendisi gönderir: düğme ikinci kez göndermesin
+        codeSent = code.length == 4
         refreshDigits()
     }
 
@@ -851,6 +852,12 @@ class Cover(
             }
         }
         sendTv.alpha = if (code.length == 4 && !codeSent) 1f else 0.45f
+        // Dördüncü hanede kod kendiliğinden gönderilir; düğmeye basmak gerekmez
+        sendTv.text = when {
+            codeSent -> "Gönderildi · Martı'ya giriliyor…"
+            code.length == 4 -> "Gönder"
+            else -> "4. hanede kendiliğinden gönderilir"
+        }
     }
 
     private fun buildKeypad() {
@@ -875,7 +882,7 @@ class Cover(
     private fun sendCode() {
         if (code.length != 4 || codeSent) return
         codeSent = true
-        sendTv.alpha = 0.45f
+        refreshDigits()
         val c = code
         onCodeDone?.invoke(c)
     }

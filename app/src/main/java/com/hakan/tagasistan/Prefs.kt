@@ -123,7 +123,7 @@ class Prefs(private val context: Context) {
     var messageFirst: Boolean get() = b("messageFirst", true); set(v) = putB("messageFirst", v)
     /** Yolcu mesajlarını sesli oku. */
     var speakChat: Boolean get() = b("speakChat", true); set(v) = putB("speakChat", v)
-    /** Varıştaki mesaja kaç saniye cevap gelmezse aransın. */
+    /** "Önce yaz, cevap gelmezse ara" (kabulde ve varışta): mesaja kaç saniye cevap gelmezse aransın. */
     var arriveReplyWaitSec: Float get() = f("arriveReplyWaitSec", 60f); set(v) = putF("arriveReplyWaitSec", v)
     /** Yolcu sohbete numara yazınca WhatsApp'tan konum iste. */
     var whatsappAuto: Boolean get() = auto("whatsappAuto", true); set(v) = putB("whatsappAuto", v)
@@ -135,7 +135,7 @@ class Prefs(private val context: Context) {
     var busySms: String
         get() = str("busySms", "Şu an araç kullanıyorum, seni sonra arayayım. Acil bir şey varsa mesaj at.")
         set(v) = putS("busySms", v)
-    /** Kabulde: 0 sadece ara, 1 mesaj + ara, 2 sadece mesaj, 3 hiçbiri. */
+    /** Kabulde: 0 sadece ara, 1 mesaj + ara, 2 sadece mesaj, 3 hiçbiri, 4 önce yaz, cevap yoksa ara. */
     var acceptMode: Int get() = if (safeMode) 3 else sp.getInt("acceptMode", if (safeDefaults) 3 else 1); set(v) = sp.edit().putInt("acceptMode", v).apply()
     /** Yaklaşınca (Adresteyim'den sonra): 0 hemen ara, 1 "Adrese geldim" + ara, 2 önce yaz, cevap yoksa ara, 3 aramadan sadece Adresteyim. */
     var arriveMode: Int get() = if (safeMode) 3 else sp.getInt("arriveMode", if (safeDefaults) 3 else 0); set(v) = sp.edit().putInt("arriveMode", v).apply()

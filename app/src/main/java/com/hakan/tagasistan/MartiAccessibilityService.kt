@@ -158,6 +158,10 @@ class MartiAccessibilityService : AccessibilityService() {
     private var chatOpenTry = 0
     private var pendingMsgs = ArrayDeque<Pair<String, String?>>()
     private val arriveReplyCheck = Runnable { onArriveReplyTimeout() }
+    private val acceptReplyCheck = Runnable { onAcceptReplyTimeout() }
+    /** Kabul mesajının gönderildiği an ("önce yaz, cevap gelmezse ara"). */
+    private var acceptMsgAt = 0L
+    private var acceptReplyTries = 0
     private var lastRouteLeg: Tracker.Phase? = null
     private var lastRouteAt = 0L
     private var lastDismissAt = 0L
@@ -988,6 +992,7 @@ class MartiAccessibilityService : AccessibilityService() {
         Tracker.onPickedUp(this)
         pickedUpAt = System.currentTimeMillis()
         h.removeCallbacks(arriveReplyCheck)
+        h.removeCallbacks(acceptReplyCheck)
         passengerCallActive = false
         codeWanted = false
         voice?.cancel()
@@ -1071,6 +1076,7 @@ class MartiAccessibilityService : AccessibilityService() {
         cover?.closeCode()
         Nav.reset()
         h.removeCallbacks(arriveReplyCheck)
+        h.removeCallbacks(acceptReplyCheck)
         callAttempts = 0; passengerCallActive = false; pickupOverride = false
         navCheck = null; tollWatchUntil = 0L
         routeRun = null; pickupNavAt = 0L; noAutoCall = false; nearSaid = false
@@ -1228,7 +1234,15 @@ class MartiAccessibilityService : AccessibilityService() {
             })
         }
         val mode = prefs.acceptMode
-        if (mode == 1 || mode == 2) steps += messageSteps({ acceptMessage() }, "Yoldayım, geliyorum.")
+        if (mode == 1 || mode == 2 || mode == 4) steps += messageSteps({ acceptMessage() }, "Yoldayım, geliyorum.")
+        // Önce yaz, cevap gelmezse ara (yaklaşınca seçeneğindeki düzenin aynısı)
+        if (mode == 4) steps += Step("Cevap bekle", act = {
+            acceptMsgAt = System.currentTimeMillis()
+            acceptReplyTries = 0
+            h.removeCallbacks(acceptReplyCheck)
+            h.postDelayed(acceptReplyCheck, replyWaitMs())
+            Recorder.log(this, "YOLCULUK", "Kabul mesajına ${replyWaitMs() / 1000} sn cevap beklenecek, gelmezse aranacak")
+        })
         if (mode == 0 || mode == 1) {
             // Önceki iş az önce bittiyse yolcu hâlâ araçta olabilir: yeni yolcu, araç hareket edene kadar
             // (en geç bitişten 90 sn sonra) aranmaz.
@@ -1240,7 +1254,7 @@ class MartiAccessibilityService : AccessibilityService() {
             }, readyMs = 95_000, optional = true)
             steps += passengerCallSteps("kabul")
         }
-        if (mode == 2 || mode == 3) steps += sheetSteps(optional = true)
+        if (mode == 2 || mode == 3 || mode == 4) steps += sheetSteps(optional = true)
         runner.start(Flow(FLOW_NEXT, 2, steps, onFail = { s ->
             passengerCallActive = false
             Recorder.log(this, "ASISTAN", "Kabul sonrası akış durdu: $s")
@@ -1872,7 +1886,8 @@ class MartiAccessibilityService : AccessibilityService() {
                 steps += messageSteps({ "Adrese geldim, sizi bekliyorum." }, "Adrese geldim.")
                 steps += Step("Cevap bekle", act = {
                     h.removeCallbacks(arriveReplyCheck)
-                    h.postDelayed(arriveReplyCheck, (prefs.arriveReplyWaitSec * 1000).toLong().coerceIn(15_000L, 300_000L))
+        h.removeCallbacks(acceptReplyCheck)
+                    h.postDelayed(arriveReplyCheck, replyWaitMs())
                 })
                 steps += sheetSteps(optional = true)
             }
@@ -1926,7 +1941,7 @@ class MartiAccessibilityService : AccessibilityService() {
             cover?.showCode(code)
             submitCode(code)
         }, {
-            cover?.setCodeStatus("Anlaşılmadı, tuşlarla girin")
+            cover?.setCodeStatus("Dinleme durdu, tuşlarla girin")
         })
     }
 
@@ -2089,10 +2104,11 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun clearConversation() {
         chatLog.clear(); seenMsgs.clear(); sentTexts.clear()
         lastPassengerMsgAt = 0L; chatHintAt = 0L; chatReadPending = false
-        arrivedAt = 0L; callAttempts = 0; passengerCallActive = false
+        arrivedAt = 0L; acceptMsgAt = 0L; callAttempts = 0; passengerCallActive = false
         passengerPhones.clear(); waLocationPhone = null; pickupOverride = false
         pendingMsgs.clear()
         h.removeCallbacks(arriveReplyCheck)
+        h.removeCallbacks(acceptReplyCheck)
     }
 
     private fun addChat(who: String, text: String) {
@@ -2250,6 +2266,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun onPassengerMessage(text: String, via: String) {
         lastPassengerMsgAt = System.currentTimeMillis()
         h.removeCallbacks(arriveReplyCheck)
+        h.removeCallbacks(acceptReplyCheck)
         addChat("Yolcu", text)
         Recorder.log(this, "SOHBET", "Yolcu ($via): $text")
         val phone = Chat.phoneIn(text)
@@ -2347,6 +2364,25 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     // ------------------------------------------------------------------ v0.6.5: varışta arama (3 deneme)
+
+    private fun replyWaitMs() = (prefs.arriveReplyWaitSec * 1000).toLong().coerceIn(15_000L, 300_000L)
+
+    /** Kabulde gönderilen mesaja cevap gelmedi: yolcuyu ara (başka iş sürüyorsa bitmesini bekler). */
+    private fun onAcceptReplyTimeout() {
+        if (phase != Tracker.Phase.PICKUP || arrived || arriveStarted || acceptMsgAt == 0L) return
+        if (lastPassengerMsgAt > acceptMsgAt) return
+        if (noAutoCall) { Recorder.log(this, "ARAMA", "Yolcu kabul mesajına yazmadı ama otomatik arama bu işte kapalı"); return }
+        val now = System.currentTimeMillis()
+        // Önceki yolcu hâlâ araçta olabilir (iş az önce bitti, araç duruyor) ya da başka işlem / görüşme sürüyor: biraz sonra
+        val loc = Tracker.lastLocation
+        val moving = loc != null && loc.hasSpeed() && loc.speed > 2.5f && now - loc.time < 10_000
+        val prevInCar = now - lastEndedAt < 90_000 && !moving
+        if ((runner.busy || inCall() || prevInCar) && acceptReplyTries++ < 24) {
+            h.postDelayed(acceptReplyCheck, 5000); return
+        }
+        Recorder.log(this, "YOLCULUK", "Yolcu kabul mesajına ${prefs.arriveReplyWaitSec.roundToInt()} sn içinde yazmadı, aranıyor")
+        startPassengerCall(1, "kabul mesajına cevap yok")
+    }
 
     private fun onArriveReplyTimeout() {
         if (phase != Tracker.Phase.PICKUP || !arrived) return
