@@ -2636,7 +2636,8 @@ class MartiAccessibilityService : AccessibilityService() {
         if (reason == null) {
             Recorder.log(this, "YOLCULUK", "İptalden vazgeçildi")
             // Martı'da iptal ekranı açık kaldıysa kapat
-            martiRoot()?.let { r ->
+            val r = martiRoot()
+            if (r != null) {
                 val t = textsOf(r)
                 if (MartiScreen.isCancelConfirm(t)) clickByText(r, "Vazgeç", exact = true)
                 else if (MartiScreen.isCancelReasons(t)) clickByText(r, "İptal Etmek İstemiyorum", exact = true)
