@@ -1190,16 +1190,11 @@ class MartiAccessibilityService : AccessibilityService() {
         else if (c != null && mk != null && Nav.mapsAt > navStartedAt + 2500) {
             navCheck = null
             if (mk > c.km * 1.6 + 3.0) {
-                Recorder.log(this, "HARITA", "Haritalar ${fmtKm(mk)} km gösteriyor, Martı ${fmtKm(c.km)} km: konum yanlış, " +
-                    "adres yazısıyla yeniden açılıyor: ${Nav.queryOf(c.addr)}")
-                Nav.distrust(c.drop)
-                speaker?.say("Rota adresle uyuşmuyor, yeniden açılıyor.")
-                navStartedAt = now
-                lastRouteAt = now
-                mapsStartUntil = now + 20_000
-                tollWatchUntil = if (prefs.ownRoute) now + 90_000 else 0L
-                Nav.startNavigation(this, null, c.addr, avoidTolls = prefs.ownRoute)
-                return
+                // Rota yeniden AÇILMAZ: adres yazısıyla arama başka bir yere götürebiliyor
+                // (13.12 16:57: "Sahrayı Cedit, İnönü Cd. 12B" yerine Ataşehir Yeni Sahra'daki İnönü Cd. 12B açıldı).
+                Recorder.log(this, "HARITA", "Haritalar ${fmtKm(mk)} km gösteriyor, Martı ${fmtKm(c.km)} km: rota şüpheli (uyarı verildi)")
+                speaker?.say("Dikkat, rota Martı'nın mesafesiyle uyuşmuyor. Adresi kontrol et.")
+                sayStatus("Rota şüpheli: Haritalar ${fmtKm(mk)} km, Martı ${fmtKm(c.km)} km")
             }
         }
         if (now < tollWatchUntil && texts.any {

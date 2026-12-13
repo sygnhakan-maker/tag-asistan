@@ -137,7 +137,9 @@ object Nav {
         if (!MartiScreen.isDistrict(parts[0])) return clean + (if (clean.contains("İstanbul", true)) "" else ", İstanbul")
         val district = MartiScreen.districtName(parts[0])
         val rest = parts.drop(1).filter { !it.contains("/") && !it.matches(Regex("""\d{5}.*""")) && !it.equals("Türkiye", true) }
-        val body = (rest.ifEmpty { parts.drop(1) } + district).joinToString(", ")
+        // Posta kodu aynı adlı sokakları ayırır ("34734 K..." → 34734 = Sahrayıcedit)
+        val zip = parts.firstNotNullOfOrNull { Regex("""^(\d{5})\b""").find(it)?.groupValues?.get(1) }
+        val body = (rest.ifEmpty { parts.drop(1) } + listOfNotNull(zip?.let { "$it $district" } ?: district)).joinToString(", ")
         return body + (if (body.contains("İstanbul", true)) "" else ", İstanbul")
     }
 
