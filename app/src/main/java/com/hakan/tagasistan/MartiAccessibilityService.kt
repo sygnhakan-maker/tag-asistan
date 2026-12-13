@@ -161,6 +161,8 @@ class MartiAccessibilityService : AccessibilityService() {
     private var pendingNav: PendingNav? = null
     /** Haritalar son görüldüğünde navigasyon ya da rota önizlemesi açıktı (bilinmiyorsa açık sayılır). */
     private var mapsNavOpen = true
+    /** Bu ana kadar yeni navigasyon başlamış görünürse asistana (Martı + perde) geri dönülür. */
+    private var returnAfterNavUntil = 0L
     private var lastMapsNavAt = 0L
     private var navStartedAt = 0L
     private var backToMapsPending = false
@@ -285,6 +287,16 @@ class MartiAccessibilityService : AccessibilityService() {
                         Recorder.log(this, "HARITA", "Yolcunun konumu için Yol tarifi'ne basıldı")
                     }
                     if (now < mapsStartUntil && topPackage() == MAPS) tryStartNav(root)
+                    // Yeni navigasyon başladı (rota okundu): perde açıksa asistana geri dön
+                    if (now < returnAfterNavUntil && navOn && Nav.mapsAt > navStartedAt + 2500) {
+                        returnAfterNavUntil = 0L
+                        if (prefs.cover && KeepAwakeService.running) h.postDelayed({
+                            if (pendingNav == null && topPackage() == MAPS) {
+                                Recorder.log(this, "HARITA", "Navigasyon başladı, asistana dönülüyor")
+                                bringMarti()
+                            }
+                        }, 1200)
+                    }
                     checkArriveByMaps()
                 }
             }
@@ -2264,6 +2276,7 @@ class MartiAccessibilityService : AccessibilityService() {
         navStartedAt = now
         mapsStartUntil = now + 20_000
         staleStartLogged = false
+        returnAfterNavUntil = now + 25_000
         return Nav.startNavigation(this, p.target, p.addr, p.avoidTolls)
     }
 
