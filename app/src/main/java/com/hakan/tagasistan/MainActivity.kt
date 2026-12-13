@@ -796,7 +796,7 @@ class MainActivity : Activity() {
         col.addView(sw("Konuşma yerine bildirim sesi çal (araçtaki yolcu duymasın)", prefs.discreet) {
             prefs.discreet = it; showTab(3)
         })
-        col.addView(tv("Açıkken asistan hiçbir şey söylemez: iş, ücret, ödeme ve uyarılar yerine telefonun sıradan bildirim sesi çalar. Bir şey olmadıysa (düğme bulunamadı, rota açılmadı) ses iki kez çalar. Bilgiler perdede ve araç ekranında yazılı görünür. Para gelince kasa sesi de çalmaz.", 13f, false, dim))
+        col.addView(tv("Açıkken asistan hiçbir şey söylemez ve ses çıkarmaz. Yalnız iki ses var: yeni iş gelince telefonun sıradan bildirim sesi, ödeme gelince (Enpara'dan para ya da Nakit ödendi) kasa sesi. Diğer her şey perdede ve araç ekranında yazılı görünür.", 13f, false, dim))
         col.addView(button("Bildirim sesini dene", card) { Tones.play(this) })
         col.addView(section("Ne okunsun (gizli mod kapalıyken)"))
         col.addView(sw("Teklifleri sesli söyle", prefs.speakOffers) { prefs.speakOffers = it })

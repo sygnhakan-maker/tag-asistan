@@ -111,6 +111,7 @@ class MartiAccessibilityService : AccessibilityService() {
         var aborted = false
         var needClose = false      // Haritalar'da kapatılacak eski rota var
         var pressedAt = 0L         // Martı'da Yol Tarifi'ne basıldı
+        var peeked = false         // rota beklenirken Haritalar bir kez öne alınıp bakıldı
         var hedef = ""             // Haritalar'ın yazdığı tam varış adresi
         var martiKm: Double? = null
         var martiAddr = ""
@@ -157,6 +158,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private var chatTypeAttempt = 0
     private var chatOpenTry = 0
     private var pendingMsgs = ArrayDeque<Pair<String, String?>>()
+    private var codeSubmittedAt = 0L
     private val arriveReplyCheck = Runnable { onArriveReplyTimeout() }
     private val acceptReplyCheck = Runnable { onAcceptReplyTimeout() }
     /** Kabul mesajının gönderildiği an ("önce yaz, cevap gelmezse ara"). */
@@ -257,6 +259,9 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun onFlowEnd(name: String, ok: Boolean, why: String) {
+        // Akış sürerken bekleyen yolcu mesajı / cevap hemen sırayla işlensin (14.12 kaydı: yapay zekâ cevabı
+        // sohbet okunurken hazırlandı, ancak 6 dk sonra sürücü baloncuğa basınca gönderildi)
+        h.postDelayed({ drainPending() }, 700)
         if (tapLabel.isBlank() || name != tapFlow) return
         val label = tapLabel
         tapLabel = ""; tapFlow = null
@@ -500,8 +505,11 @@ class MartiAccessibilityService : AccessibilityService() {
             val raw = listOf(title, text, big, sub).filter { it.isNotBlank() }.distinct().joinToString(" · ")
             Expenses.fromBankNotification(this, pkg, raw)?.let { msg ->
                 CarNotify.post(this, CarNotify.ID_PAY, msg, important = true)
-                if (prefs.discreet) speaker?.say(msg)   // gizli mod: kasa sesi yok, sıradan bildirim sesi
-                else if (msg.contains("geldi")) {
+                if (prefs.discreet) {
+                    // Gizli mod: tutar söylenmez; para geldiyse yalnız kasa sesi
+                    if (msg.contains("geldi")) Sounds.cashRegister(this)
+                    speaker?.say(msg)
+                } else if (msg.contains("geldi")) {
                     // Para geldi: önce yazar kasa sesi, ardından tutar
                     Sounds.cashRegister(this)
                     h.postDelayed({ speaker?.say(msg) }, 1400)
@@ -525,7 +533,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val isRequest = title.contains("Yolculuk Talebi", true) || text.contains("yolculuk talebi", true)
         if (isMarti && isRequest && KeepAwakeService.running) {
             wakeScreen()
-            if (isLocked()) speaker?.say("Yeni talep var. Telefonun kilidini aç.")
+            if (isLocked()) speaker?.say("Yeni talep var. Telefonun kilidini aç.", chime = true)
         }
 
         if (isMarti && Features.MARTI_AUTOMATION && prefs.openOfferNotification && isRequest) {
@@ -625,7 +633,8 @@ class MartiAccessibilityService : AccessibilityService() {
         val auto = why == null
         if (!auto && prefs.autoAccept) Recorder.log(this, "ASISTAN", "Otomatik kabul yapılmadı: $why")
 
-        if (prefs.speakOffers) speaker?.say(v.speech(queuedNow) + if (auto) " Kabul ediyorum." else "")
+        if (prefs.speakOffers) speaker?.say(v.speech(queuedNow) + if (auto) " Kabul ediyorum." else "", chime = true)
+        else if (prefs.discreet) Tones.play(this, 1)
         // Araç ekranına kısa kart: zarar işler için uyarı çıkarılmaz (sessizce güncellenir)
         CarNotify.post(this, CarNotify.ID_JOB, (if (queuedNow) "Sıradaki teklif · " else "Teklif · ") + v.summary() +
             if (auto) " · kabul ediliyor" else "", important = v.level != Verdict.Level.BAD)
@@ -764,6 +773,12 @@ class MartiAccessibilityService : AccessibilityService() {
         }
 
     private fun tripFareOf(t: List<String>): Double? {
+        // Yolcunun ödediği: "Yolcudan Alınacak Tutar | ₺230" (bonus akaryakıt bakiyesi olarak ayrıca yüklenir).
+        // 14.12 kaydı: puan satırının altındaki "₺50 Uzak eşleşme bonusu" ücret sanılmış, nakit ₺50 yazılmıştı.
+        for (label in listOf("Yolcudan Alınacak", "Toplam Yolculuk Tutarı")) {
+            val j = t.indexOfFirst { it.contains(label, true) }
+            if (j >= 0) (moneyIn(t[j]) ?: t.getOrNull(j + 1)?.let { moneyIn(it) })?.let { return it }
+        }
         val i = t.indexOfFirst { it.contains("★") && it.contains("(") }
         if (i < 0) return null
         return moneyIn(t[i]) ?: t.getOrNull(i + 1)?.let { moneyIn(it) }
@@ -1213,15 +1228,18 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun tidyLog(s: String) = Recorder.log(this, "TOPARLA", s)
 
     /** Mesaj gönderildi / okundu: sohbeti kapatıp ana panele döner. */
-    private fun closeChatStep(why: String) = Step("Sohbeti kapat",
+    private fun closeChatStep(why: String): Step {
+        var logged = false   // ilk Geri klavyeyi kapatabilir; kayda bir kez yazılır
+        return Step("Sohbeti kapat",
         act = {
             if (martiTop() && MartiScreen.isChat(mt())) {
-                tidyLog("Sohbet kapatıldı ($why)")
+                if (!logged) { logged = true; tidyLog("Sohbet kapatıldı ($why)") }
                 ourClickAt = System.currentTimeMillis()
                 performGlobalAction(GLOBAL_ACTION_BACK)
             }
         },
-        done = { !martiTop() || !MartiScreen.isChat(mt()) }, doneMs = 2500, tries = 2, optional = true)
+        done = { !martiTop() || !MartiScreen.isChat(mt()) }, doneMs = 2500, tries = 3, optional = true)
+    }
 
     /** Navigasyon sürüyor mu (yolculuk varken son 10 dk içinde Haritalar'da rota görüldü). */
     private fun navActive() = phase != Tracker.Phase.NONE && System.currentTimeMillis() - lastMapsNavAt < 10 * 60_000
@@ -1764,6 +1782,14 @@ class MartiAccessibilityService : AccessibilityService() {
                     if (!rr.fallback && !rr.aborted && statusNote != "Haritalar rotayı hazırlıyor") sayStatus("Haritalar rotayı hazırlıyor")
                     // v0.9.8: adrese göre yedek rota yok (14.12 kaydı: "Yol tarifi" yazısı adres sanıldı,
                     // karşı yakaya rota açıldı). Yalnız Martı'nın açtığı rota kullanılır.
+                    // 14.12 01:36 kaydı: bekleme sırasında Martı öne geldi (baloncuk), rota Haritalar'da arkada açıldı,
+                    // asistan 40 sn boşuna bekledi. 12 sn'de Haritalar öne gelmediyse bir kez öne alıp bakılır.
+                    val waited = System.currentTimeMillis() - rr.pressedAt
+                    if (!rr.fallback && rr.pressedAt > 0 && waited > 12_000 && !rr.peeked && topPackage() != MAPS) {
+                        rr.peeked = true
+                        routeLog("Haritalar 12 sn'de öne gelmedi, öne alınıp bakılıyor")
+                        launch(MAPS, "Haritalar")
+                    }
                     rr.fallback || routeShown()
                 },
                 act = {
@@ -2063,6 +2089,9 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Perdeden ya da sesle gelen kod. */
     private fun submitCode(code: String) {
         if (code.length != 4) return
+        codeSubmittedAt = System.currentTimeMillis()
+        h.removeCallbacks(arriveReplyCheck)
+        h.removeCallbacks(acceptReplyCheck)
         voice?.cancel()
         cover?.setCodeStatus("Martı'ya giriliyor…")
         codeAttempt = 0
@@ -2333,6 +2362,13 @@ class MartiAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun drainPending() {
+        if (phase == Tracker.Phase.NONE || runner.busy) return
+        val m = pendingMsgs.removeFirstOrNull()
+        if (m != null) sendChat(m.first, m.second)
+        else if (chatReadPending) startChatRead()
+    }
+
     private fun requestChatRead() {
         chatHintAt = System.currentTimeMillis()
         chatReadPending = true
@@ -2494,6 +2530,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Kabulde gönderilen mesaja cevap gelmedi: yolcuyu ara (başka iş sürüyorsa bitmesini bekler). */
     private fun onAcceptReplyTimeout() {
+        if (codeSubmittedAt > acceptMsgAt) return
         if (phase != Tracker.Phase.PICKUP || arrived || arriveStarted || acceptMsgAt == 0L) return
         if (lastPassengerMsgAt > acceptMsgAt) return
         if (noAutoCall) { Recorder.log(this, "ARAMA", "Yolcu kabul mesajına yazmadı ama otomatik arama bu işte kapalı"); return }
@@ -2511,6 +2548,8 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun onArriveReplyTimeout() {
         if (phase != Tracker.Phase.PICKUP || !arrived) return
+        // Kod girildiyse yolcu araçta (14.12 01:52 kaydı: kod girildikten 5 sn sonra yolcu arandı)
+        if (codeSubmittedAt > arrivedAt) { Recorder.log(this, "ARAMA", "Kod girildi, yolcu aranmadı"); return }
         if (lastPassengerMsgAt > arrivedAt) return
         if (noAutoCall) { Recorder.log(this, "ARAMA", "Yolcu yazmadı ama otomatik arama bu işte kapalı"); return }
         Recorder.log(this, "YOLCULUK", "Yolcu ${prefs.arriveReplyWaitSec.roundToInt()} sn içinde yazmadı, aranıyor")
@@ -3527,6 +3566,7 @@ class MartiAccessibilityService : AccessibilityService() {
         lastUserTouchAt = System.currentTimeMillis()
         Payments.setCash(this, job, on, fare)
         if (on && Tracker.activeJob()?.first == job) Tracker.jobPut("payMethod", "Nakit")
+        if (on) Sounds.cashRegister(this)
         speaker?.say(if (on) "Nakit alındı." else "Nakit işareti kaldırıldı.")
         refreshCover()
     }

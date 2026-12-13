@@ -127,12 +127,19 @@ class Speaker(
     /**
      * [onDone]: konuşma bitince (ya da kesilince) çağrılır.
      * [always]: gizli modda da konuş (ör. selfie geri sayımı).
+     * [chime]: gizli modda bildirim sesi çal. Gizli modda yalnız yeni iş gelince çalar; geri kalan her şey sessizdir
+     * (yazı perdede ve araç ekranında görünür). Ödeme için kasa sesi ayrıca çalınır.
      */
-    fun say(text: String, onDone: (() -> Unit)? = null, always: Boolean = false) {
+    fun say(text: String, onDone: (() -> Unit)? = null, always: Boolean = false, chime: Boolean = false) {
         if (!always && quiet()) {
             lastQuiet = text
-            Recorder.log(appCtx, "SES", "Gizli mod (bildirim sesi): $text")
-            Tones.play(appCtx, if (Tones.isWarning(text)) 2 else 1, onDone)
+            if (chime) {
+                Recorder.log(appCtx, "SES", "Gizli mod (bildirim sesi): $text")
+                Tones.play(appCtx, 1, onDone)
+            } else {
+                Recorder.log(appCtx, "SES", "Gizli mod (sessiz): $text")
+                onDone?.let { main.post(it) }
+            }
             return
         }
         if (!ready) {
