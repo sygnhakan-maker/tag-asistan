@@ -2,10 +2,12 @@ package com.hakan.tagasistan
 
 /**
  * Adım adım iş akışı. Her adım:
- *   1) [Step.ready] doğru olana kadar bekler (en çok [Step.readyMs])
+ *   1) [Step.ready] doğru olana kadar bekler (en çok [Step.readyMs]); [Step.settleMs] verilmişse
+ *      o kadar süre KESİNTİSİZ doğru kalmasını bekler (ekran oturmadan düğmeye basılmasın)
  *   2) [Step.act] bir kez çalışır
  *   3) [Step.done] doğru olana kadar bekler (en çok [Step.doneMs]); olmazsa [Step.tries] kadar yeniden dener
- * Bir adım tutmazsa: [Step.optional] ise sonraki adıma geçer, değilse akış durur ve [onFail] çağrılır.
+ * Bir adım tutmazsa: [Step.optional] ise [Step.onSkip] çağrılıp sonraki adıma geçilir, değilse akış durur
+ * ve [onFail] çağrılır.
  * Aynı anda tek akış çalışır; yenisi başlayınca eskisi durur (öncelik daha yüksekse).
  */
 class Flow(
@@ -25,6 +27,8 @@ class Step(
     val doneMs: Long = 4_000,
     val tries: Int = 2,
     val optional: Boolean = false,
+    val settleMs: Long = 0,
+    val onSkip: (why: String) -> Unit = {},
 )
 
 class FlowRunner(
@@ -37,6 +41,7 @@ class FlowRunner(
     private var stage = 0          // 0 = hazır bekle, 1 = bitti mi bekle
     private var stageStart = 0L
     private var triesLeft = 0
+    private var readySince = 0L    // ready() ne zamandan beri kesintisiz doğru (0 = değil)
     private var gen = 0
 
     val current: String? get() = flow?.name
@@ -76,6 +81,7 @@ class FlowRunner(
             return
         }
         stage = 0
+        readySince = 0L
         triesLeft = s.tries
         stageStart = clock()
         schedule(0)
@@ -92,13 +98,16 @@ class FlowRunner(
         val now = clock()
         try {
             if (stage == 0) {
-                if (s.ready()) {
+                val ok = s.ready()
+                if (ok && readySince == 0L) readySince = now
+                if (!ok) readySince = 0L
+                if (ok && now - readySince >= s.settleMs) {
                     s.act()
                     stage = 1
                     stageStart = now
                     triesLeft--
                     schedule(STEP_MS)
-                } else if (now - stageStart > s.readyMs) {
+                } else if (now - stageStart > s.readyMs + s.settleMs) {
                     fail(f, s, "hazır olmadı")
                 } else schedule(STEP_MS)
             } else {
@@ -123,6 +132,8 @@ class FlowRunner(
     private fun fail(f: Flow, s: Step, why: String) {
         if (s.optional) {
             log("Adım atlandı (${f.name}): ${s.name} · $why")
+            try { s.onSkip(why) } catch (_: Exception) {}
+            if (flow !== f) return   // onSkip akışı durdurdu ya da yenisini başlattı
             idx++
             enter()
             return

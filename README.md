@@ -1,5 +1,7 @@
 # TAG Asistan
 
+> **v0.9.0** · Yol tarifi hep Martı'dan alınır (tam adres): önce Haritalar'daki eski rota kapatılır ve kapandığı görülür, Martı'da Yol Tarifi'ne basılır, önizlemeden adres ve ücretli geçiş okunur (ücretliyse ücretsiz rotaya çevrilir, yaka değişiyorsa önce köprü), Başla'ya basılır, navigasyonun başladığı görülünce asistana dönülür. Adımlar ekran oturmadan ilerlemez; pasif düğmeye basılmış sayılmaz.
+>
 > **v0.7.7** · Kilit ekranı görünümlü perde (saat, hava durumu, yağmur saatleri, alış/varış adresi), adım adım kontrol edilen iş akışları, yolcuya yaklaşınca otomatik Adresteyim + hoparlörden arama, sesle 4 haneli kod, Haritalar'da doğrudan yeni rota, sıradaki işe otomatik geçiş, Enpara gelen para/harcama takibi (nakit/havale ayrımı).
 >
 > **v0.4** · Vardiya (GPS km), anlık/günlük/haftalık/aylık rapor, saat önerileri, yakıt ve Martı paketi amorti takibi, sade "Asistan" baloncuğu, uygulama içi güncelleme.

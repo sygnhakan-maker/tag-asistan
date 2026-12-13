@@ -16,7 +16,11 @@ class MapsLinkActivity : Activity() {
         val data = intent.data
         Recorder.log(this, "HARITA", "Bağlantı yakalandı: ${intent.action} ${data?.scheme}")
         val ll = data?.let { coords(it) }
-        if (ll != null) {
+        // Asistan yol tarifini Martı'dan alırken bağlantı olduğu gibi Haritalar'a gider: önizleme açılır,
+        // tam adres ve ücretli geçiş oradan okunur.
+        val raw = MartiAccessibilityService.instance?.wantsRawLink() == true
+        if (ll != null && raw) MartiAccessibilityService.instance?.onMapsLink(ll.first, ll.second)
+        if (ll != null && !raw) {
             MartiAccessibilityService.instance?.onMapsLink(ll.first, ll.second)
             // Kendi rota planımız açıksa (ücretli yollardan kaçın / köprü üzerinden) navigasyonu servis açar
             if (MartiAccessibilityService.instance?.navigateToLink(ll.first, ll.second) == true) { finish(); return }

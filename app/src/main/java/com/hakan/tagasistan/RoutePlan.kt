@@ -23,10 +23,12 @@ object RoutePlan {
     val FSM = Bridge("Fatih Sultan Mehmet Köprüsü", 41.0865, 29.0430, 41.0960, 29.0880)
 
     /** Boğaz'ın orta hattı (güneyden kuzeye): enlem → boylam. */
+    // 13.12 20:23 kaydı: eski çizgi Salacak–Şemsipaşa arasında Üsküdar kıyısına yapışıktı, Harem sahil
+    // yolundaki nokta "Avrupa" sayılıp Üsküdar içi işe köprü rotası açıldı. Çizgi suyun ortasına çekildi.
     private val strait = listOf(
-        41.005 to 28.990, 41.020 to 29.005, 41.035 to 29.020, 41.048 to 29.035,
-        41.065 to 29.045, 41.080 to 29.055, 41.092 to 29.062, 41.110 to 29.068,
-        41.130 to 29.070, 41.160 to 29.080, 41.185 to 29.100, 41.220 to 29.125,
+        41.005 to 28.993, 41.020 to 28.995, 41.027 to 29.000, 41.035 to 29.008, 41.048 to 29.037,
+        41.065 to 29.051, 41.080 to 29.057, 41.092 to 29.061, 41.110 to 29.066,
+        41.130 to 29.078, 41.160 to 29.080, 41.185 to 29.100, 41.220 to 29.125,
     )
 
     /** Konum Anadolu yakasında mı? */
@@ -77,6 +79,23 @@ object RoutePlan {
     )
 
     private fun norm(s: String) = s.uppercase(java.util.Locale("tr", "TR")).replace('İ', 'I')
+
+    /**
+     * Posta kodundan yaka: İstanbul'da 34000–34599 Avrupa, 34660–34999 Anadolu.
+     * Haritalar'ın yazdığı tam adreste hep bulunur ("Ak Sk. No:7, Cumhuriyet, 34699 Üsküdar/İstanbul").
+     */
+    fun isAsiaByZip(addr: String?): Boolean? {
+        if (addr.isNullOrBlank()) return null
+        val zip = Regex("""(?<!\d)34(\d{3})(?!\d)""").find(addr)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        return when (zip) {
+            in 0..599 -> false
+            in 660..999 -> true
+            else -> null
+        }
+    }
+
+    /** Yazıdan yaka: önce posta kodu, yoksa ilçe adı. null = anlaşılamadı. */
+    fun sideOf(addr: String?): Boolean? = isAsiaByZip(addr) ?: isAsiaByAddress(addr)
 
     fun isAsiaByAddress(addr: String?): Boolean? {
         if (addr.isNullOrBlank()) return null
