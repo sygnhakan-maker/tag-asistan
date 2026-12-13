@@ -777,10 +777,12 @@ class MartiAccessibilityService : AccessibilityService() {
 
         if (texts.any { it.contains("meşgule çekildi", true) }) available = false
         if (photoRunning()) return   // selfie / araç fotoğrafı akışı ekranı kendisi yürütüyor
-        // Durum Martı'nın ana ekranından okunur: Müsait'ken "Yolcu aranıyor" paneli vardır, Meşgul'de yoktur.
-        // Böylece Martı'dan elle değiştirilen durum perdeye de yansır.
+        // Durum Martı'nın ana ekranından okunur: Müsait'ken alttaki TAG başlığının altında dönen bir yazı vardır
+        // ("Yolcu aranıyor" → "Yol arkadaşı aranıyor" → "Çevrimiçisin" → "Sana uygun yolculuk aranıyor", 10 sn'de bir),
+        // Meşgul'de başlık yalnız "TAG"tır. 13.12 22:48 kaydı: yalnız ilk iki yazı tanındığı için durum
+        // 20-30 sn'de bir Müsait/Meşgul diye değişiyordu.
         if (MartiScreen.isHome(texts) && phase == Tracker.Phase.NONE && !runner.isRunning(FLOW_STATUS)) {
-            val searching = texts.any { it.contains("Yolcu aranıyor", true) || it.contains("Yol arkadaşı aranıyor", true) }
+            val searching = MartiScreen.isSearching(texts)
             if (searching && available != true) {
                 available = true
                 Recorder.log(this, "ASISTAN", "Durum Martı ekranından okundu: Müsait")
@@ -1551,7 +1553,7 @@ class MartiAccessibilityService : AccessibilityService() {
     /**
      * Yol tarifi adımları (hepsi ekranda gördüğüyle ilerler, sabit süreyle değil):
      *  1) Haritalar'da açık rota varsa kapat, kapandığını gör
-     *  2) Martı'da doğru yolcunun panelini gör, Yol Tarifi'ne bas; Haritalar'da rota görünene kadar 25 sn bekle,
+     *  2) Martı'da doğru yolcunun panelini gör, Yol Tarifi'ne bas; Haritalar'da rota görünene kadar 40 sn bekle,
      *     görünmezse Martı'nın yazdığı adrese doğrudan navigasyon aç (sürücü rotasız kalmaz)
      *  3) Haritalar'da önizlemeyi bekle, tam adresi ve ücretli geçişi oku, karar ver
      *  4) Başla'ya bas, navigasyonun başladığını gör, asistana dön
@@ -1602,7 +1604,7 @@ class MartiAccessibilityService : AccessibilityService() {
             // 13.12 22:08–22:32 kayıtları: Martı'nın düğmesi Haritalar'ı öne getiriyor ama Haritalar rotayı / navigasyonu
             // 10-15 saniyeden geç gösteriyor; o arada ana ekranı (ya da biten rotanın varış ekranı) duruyor. Asistan
             // 6-7 sn sonra "açılmadı" deyip ayrılıyordu, navigasyon arkada sonradan başlıyordu. Artık düğmeye bir kez
-            // basılır ve Haritalar'da 25 sn beklenir; yeniden basılmaz (her basış beklemeyi baştan başlatır).
+            // basılır ve Haritalar'da 40 sn beklenir; yeniden basılmaz (her basış beklemeyi baştan başlatır).
             // O da olmazsa Martı'nın yazdığı adrese doğrudan navigasyon açılır.
             st("Yol Tarifi'ne bas",
                 ready = { martiTop() && sheetForRoute() && routeButtonEnabled() },
@@ -1619,8 +1621,9 @@ class MartiAccessibilityService : AccessibilityService() {
                     if (!rr.fallback) routeLog("Haritalar rotayı gösterdi · basıştan " +
                         "${(System.currentTimeMillis() - rr.pressedAt) / 1000} sn sonra")
                 },
-                readyMs = 25_000, fatal = false,
-                onMiss = { rr.fallback = true; routeMiss(rr, "25 sn beklendi") }),
+                // 13.12 22:51 kaydı: navigasyon basıştan 20 sn sonra göründü
+                readyMs = 40_000, fatal = false,
+                onMiss = { rr.fallback = true; routeMiss(rr, "40 sn beklendi") }),
             // Bekleme sırasında başka uygulama öne geldiyse rota arkada açılmış olabilir: yedeğe geçmeden bir bak
             st("Haritalar'a son bakış",
                 act = { if (rr.fallback && rr.pressedAt > 0 && topPackage() != MAPS) launch(MAPS, "Haritalar") },

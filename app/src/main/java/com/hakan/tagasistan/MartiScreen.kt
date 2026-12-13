@@ -108,9 +108,18 @@ object MartiScreen {
 
     fun isIdle(t: List<String>) =
         t.any {
-            it.contains("Yolcu aranıyor", true) || it.contains("Yol arkadaşı aranıyor", true) ||
-                it.contains("Değerlendirilmemiş", true)
+            SEARCHING.any { k -> it.contains(k, true) } || it.contains("Değerlendirilmemiş", true)
         } || (t.any { it.equals("Müsait", true) } && t.any { it.equals("Meşgul", true) })
+
+    /**
+     * Ana ekranda Müsait (yolcu aranıyor): alttaki "TAG" başlığının altında dönen bir durum yazısı vardır
+     * ("TAG\nÇevrimiçisin\nNereye?\nİstanbul, İstanbul"). Meşgul'de başlık yalnız "TAG"tır.
+     */
+    fun isSearching(t: List<String>) = t.any { s ->
+        SEARCHING.any { k -> s.contains(k, true) } || (s.startsWith("TAG\n") && s.contains("Nereye?", true))
+    }
+
+    private val SEARCHING = listOf("Yolcu aranıyor", "Yol arkadaşı aranıyor", "Çevrimiçisin", "yolculuk aranıyor")
 
     /** Martı'nın seviye rozetleri (açılış ekranında tek başına yazar). */
     private val LEVELS = setOf("BRONZ", "GÜMÜŞ", "GUMUS", "ALTIN", "PLATİN", "PLATIN", "ELMAS", "TAG SÜRÜCÜ")

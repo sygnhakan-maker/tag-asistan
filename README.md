@@ -1,5 +1,7 @@
 # TAG Asistan
 
+> **v0.9.4** · Müsait/Meşgul durumu artık doğru okunur: Martı Müsait'ken alttaki yazıyı 10 saniyede bir değiştiriyor ("Yolcu aranıyor", "Çevrimiçisin", "Sana uygun yolculuk aranıyor"); asistan yalnız ilkini tanıdığı için perdede durum kendiliğinden Meşgul'e dönüyordu. Haritalar'ın rotayı göstermesi için bekleme 40 saniyeye çıkarıldı (kayıtta 20 sn sürdü).
+>
 > **v0.9.3** · Yol tarifinde sabır: Martı'da Yol Tarifi'ne basınca Haritalar rotayı 10-15 saniyeden geç gösterebiliyor; asistan artık Haritalar'da 25 saniye bekler, erken "açılmadı" demez ve düğmeye yeniden basmaz. Yine açılmazsa önce Haritalar'a bir kez daha bakar, sonra adrese doğrudan navigasyon açar. Yedek navigasyon başladığı halde "navigasyon başlamadı" denmesi düzeltildi. Biten rotanın varış ekranı yeni rota sanılmaz.
 >
 > **v0.9.2** · Yol tarifi sağlamlaştırıldı: Martı'da Yol Tarifi'ne basıldığında Haritalar rotayı göstermezse (ana ekranında kalırsa) asistan bırakmaz; düğmeye bir kez daha basar, yine açılmazsa Martı'nın yazdığı adrese doğrudan navigasyon açar ve "adresi kontrol et" der. "Martı'dan sen aç" ancak hiçbiri tutmazsa söylenir. Mesajdan sonra arama için sohbet kapatılıp yeniden açılmaz. Güncelleme dosyası yayın sırasında bulunamazsa indirme yeniden denenir.
