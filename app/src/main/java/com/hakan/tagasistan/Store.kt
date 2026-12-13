@@ -38,7 +38,13 @@ object Store {
 
     @Synchronized
     fun writeObj(ctx: Context, name: String, o: JSONObject) {
-        try { file(ctx, name).writeText(o.toString()) } catch (_: Exception) {}
+        // Önce geçici dosyaya yaz, sonra adını değiştir: yazarken kapanırsa eski dosya bozulmaz.
+        try {
+            val target = file(ctx, name)
+            val tmp = File(target.parentFile, target.name + ".tmp")
+            tmp.writeText(o.toString())
+            if (!tmp.renameTo(target)) { target.writeText(o.toString()); tmp.delete() }
+        } catch (_: Exception) {}
     }
 
     fun delete(ctx: Context, name: String) { file(ctx, name).delete() }

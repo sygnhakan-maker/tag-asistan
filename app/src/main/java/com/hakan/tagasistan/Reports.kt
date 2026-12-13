@@ -67,10 +67,23 @@ object Reports {
 
     fun period(ctx: Context, title: String, from: Long, to: Long = Long.MAX_VALUE): Totals {
         val p = Prefs(ctx)
-        val shifts = Store.readAll(ctx, Store.SHIFTS).filter { it.optLong("start") in from until to }.toMutableList()
-        if (Tracker.shiftActive && Tracker.shiftStart in from until to) {
-            shifts += JSONObject().put("start", Tracker.shiftStart).put("end", System.currentTimeMillis())
+        val allShifts = Store.readAll(ctx, Store.SHIFTS).toMutableList()
+        if (Tracker.shiftActive) {
+            allShifts += JSONObject().put("start", Tracker.shiftStart).put("end", System.currentTimeMillis())
                 .put("empty", Tracker.emptyKm).put("pickup", Tracker.pickupKm).put("trip", Tracker.tripKm)
+        }
+        // Gece yarısını geçen vardiya iki güne bölünür: süre ve km, o güne düşen pay kadar sayılır.
+        val shifts = allShifts.mapNotNull { s ->
+            val st = s.optLong("start"); val en = s.optLong("end").coerceAtLeast(st)
+            val a = maxOf(st, from); val b = minOf(en, to)
+            if (en > st) {
+                if (b <= a) return@mapNotNull null
+                val part = (b - a).toDouble() / (en - st).toDouble()
+                JSONObject().put("start", a).put("end", b)
+                    .put("empty", s.optDouble("empty", 0.0) * part)
+                    .put("pickup", s.optDouble("pickup", 0.0) * part)
+                    .put("trip", s.optDouble("trip", 0.0) * part)
+            } else if (st in from until to) s else null
         }
         val jobs = Store.readAll(ctx, Store.JOBS).filter { it.optLong("accepted") in from until to }
         val done = jobs.filter { it.optString("status") != "iptal" }
