@@ -66,7 +66,8 @@ object Expenses {
             BankParser.Type.OUT_CARD -> {
                 if (amount == null) { Recorder.log(ctx, "BANKA", "Harcama, tutar okunamadı: $raw"); return null }
                 val note = tx.party ?: raw.take(120)
-                if (!Tracker.shiftActive) {
+                // Yakıt vardiyadan hemen önce/sonra da alınır: vardiya kapalı olsa da kaydedilir
+                if (!Tracker.shiftActive && categorize(note) != "Yakıt") {
                     Recorder.log(ctx, "BANKA", "Vardiya kapalı, harcama kaydedilmedi: ₺$amount · $note")
                     return null
                 }

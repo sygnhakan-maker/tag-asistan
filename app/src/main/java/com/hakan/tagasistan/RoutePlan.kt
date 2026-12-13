@@ -76,10 +76,13 @@ object RoutePlan {
         "PENDİK", "TUZLA", "SANCAKTEPE", "SULTANBEYLİ", "ŞİLE", "ADALAR",
     )
 
+    private fun norm(s: String) = s.uppercase(java.util.Locale("tr", "TR")).replace('İ', 'I')
+
     fun isAsiaByAddress(addr: String?): Boolean? {
         if (addr.isNullOrBlank()) return null
-        val u = addr.uppercase(java.util.Locale("tr", "TR"))
-        if (asiaDistricts.any { u.contains(it) }) return true
-        return if (u.contains("İSTANBUL")) false else null
+        // Martı noktasız yazabiliyor ("ATAŞEHIR"): İ/I/ı farkı yok sayılır, ilçe adı tam kelime olmalı
+        val words = norm(addr).split(Regex("[^A-ZÇĞÖŞÜ]+")).filter { it.isNotEmpty() }.toSet()
+        if (asiaDistricts.any { norm(it) in words }) return true
+        return if ("ISTANBUL" in words) false else null
     }
 }

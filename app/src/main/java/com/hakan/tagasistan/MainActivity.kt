@@ -252,8 +252,16 @@ class MainActivity : Activity() {
         pkgShort?.text = prefs.pkgSummary()
     }
 
-    private fun toggleShift() {
+    private fun toggleShift(force: Boolean = false) {
         val i = Intent(this, KeepAwakeService::class.java)
+        if (KeepAwakeService.running && !force && Tracker.phase != Tracker.Phase.NONE) {
+            // İş sürerken vardiya biterse o işin km'si ve kazancı eksik yazılır
+            AlertDialog.Builder(this).setTitle("Süren bir yolculuk var")
+                .setMessage("Vardiyayı şimdi bitirirsen bu işin km ve kazancı eksik hesaplanır. Yolculuk bitince bitirmen daha doğru.")
+                .setPositiveButton("Vazgeç", null)
+                .setNegativeButton("Yine de bitir") { _, _ -> toggleShift(force = true) }.show()
+            return
+        }
         if (KeepAwakeService.running) {
             startService(i.setAction(KeepAwakeService.ACTION_STOP))
             h.postDelayed({
@@ -711,7 +719,7 @@ class MainActivity : Activity() {
         col.addView(tv("Kayıt: ${Recorder.sizeKb(this)} KB · ${Recorder.shotCount(this)} görüntü", 13f, false, dim))
         col.addView(button("Kayıtları paylaş (zip)", blue) { shareZip() })
         // Kaydı gizli GitHub deposuna yükle (Claude oradan okur)
-        col.addView(tv("Claude'a gönder: kayıt, aşağıdaki GİZLİ GitHub deposuna yüklenir. Depo herkese açık olmamalı (kayıtta yolcu adresleri ve mesajları var). Anahtar sadece bu telefonda durur.", 13f, false, dim).apply { setPadding(0, dp(14), 0, 0) })
+        col.addView(tv("Claude'a gönder: kayıt, aşağıdaki GİZLİ GitHub deposuna yüklenir; gönderilince telefondaki kayıt temizlenir. Depo herkese açık olmamalı (kayıtta yolcu adresleri ve mesajları var). Anahtar sadece bu telefonda durur.", 13f, false, dim).apply { setPadding(0, dp(14), 0, 0) })
         col.addView(label("Depo (kullanıcı/depo)"))
         col.addView(textField(prefs.uploadRepo).also { e -> onText(e) { t -> prefs.uploadRepo = t } })
         col.addView(label("Erişim anahtarı" + (if (prefs.uploadToken.isNotBlank()) " (kayıtlı)" else "")))
@@ -728,7 +736,7 @@ class MainActivity : Activity() {
         col.addView(button("Kaydı Claude'a gönder", blue) {
             tokE.text.toString().trim().takeIf { it.length >= 20 }?.let { prefs.uploadToken = it }
             toast("Gönderiliyor…")
-            Uploader.upload(this) { _, msg -> toast(msg) }
+            Uploader.upload(this) { ok, msg -> toast(msg); if (ok && !isFinishing) showTab(3) }
         })
         col.addView(button("Asistan klasörünü aç", card) { openAsistanFolder() })
         col.addView(button("Kayıtları temizle", card) {
@@ -760,7 +768,17 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private var updateForced = false
+
     private fun doUpdate() {
+        if (Tracker.phase != Tracker.Phase.NONE && !updateForced) {
+            // Kurulum asistanı yeniden başlatır: yolculuk ortasında yapılmasın (13.12 16:35'te iş kaydı bozuldu)
+            AlertDialog.Builder(this).setTitle("Süren bir yolculuk var")
+                .setMessage("Güncelleme kurulurken asistan kapanıp açılır. Yolculuk bitince güncellemen daha güvenli.")
+                .setPositiveButton("Sonra", null)
+                .setNegativeButton("Yine de güncelle") { _, _ -> updateForced = true; doUpdate() }.show()
+            return
+        }
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
             toast("Bir kere izin ver: 'Bu kaynaktan izin ver'i aç, geri dön ve tekrar dokun")
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
@@ -808,22 +826,33 @@ class MainActivity : Activity() {
     }
 
     private fun installPendingUpdate() {
+        if (Tracker.phase != Tracker.Phase.NONE && !updateForced) {
+            toast("Yolculuk bitince kurulacak (uygulamayı yeniden açman yeter)")
+            return
+        }
         if (Updater.installPending(this)) updateBtn.text = "Kurulum açılıyor…"
     }
 
     // ------------------------------------------------------------ ortak
 
     private fun shareZip() {
-        val zip = Recorder.exportZip(this)
-        if (zip == null) { toast("Zip oluşturulamadı"); return }
-        val uri = ShareProvider.uriFor(zip)
-        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-            type = "application/zip"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, zip.name)
-            clipData = ClipData.newRawUri(zip.name, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, "Kayıtları gönder"))
+        toast("Zip hazırlanıyor…")
+        // Büyük kayıtta zip uzun sürer: ekranı dondurmamak için arka planda hazırlanır
+        Thread {
+            val zip = Recorder.exportZip(this)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (zip == null) { toast("Zip oluşturulamadı"); return@runOnUiThread }
+                val uri = ShareProvider.uriFor(zip)
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, zip.name)
+                    clipData = ClipData.newRawUri(zip.name, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }, "Kayıtları gönder"))
+            }
+        }.start()
     }
 
     @Deprecated("Deprecated in Java")

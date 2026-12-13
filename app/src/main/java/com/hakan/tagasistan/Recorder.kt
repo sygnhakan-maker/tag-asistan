@@ -22,7 +22,9 @@ import java.util.zip.ZipOutputStream
  *    asistanın kararları ve yaptığı her şey
  *  - agac klasörü: ekrandaki öğelerin listesi (yazı, kimlik, konum, tıklanabilir mi)
  *  - goruntu klasörü: önemli anlarda ekran görüntüsü (banka uygulamaları hariç)
- * Hiçbir şey internete gönderilmez; sadece "Kayıtları paylaş" ile dışarı çıkar.
+ * Kayıt telefondan sadece iki yolla çıkar: "Kayıtları paylaş" ve (ayarlanmışsa) gizli GitHub deposuna
+ * yükleme ([Uploader]). Yükleme başarılı olunca telefondaki kayıt temizlenir; her gönderim sadece yenileri taşır.
+ * Vardiya kapalıyken ve iş yokken Martı dışındaki uygulamaların (Haritalar, arama) ekranı kaydedilmez.
  */
 object Recorder {
     private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
@@ -44,11 +46,21 @@ object Recorder {
 
     private fun enabled(ctx: Context) = Prefs(ctx).recorder
 
+    /** SimpleDateFormat iş parçacığı güvenli değil; kayıt birden çok iş parçacığından yazılır. */
+    @Synchronized private fun stamp(): String = timeFmt.format(Date())
+    @Synchronized private fun fileStamp(): String = fileFmt.format(Date())
+
+    /** Vardiya kapalı ve iş yokken sadece Martı ekranı kaydedilir (kişisel Haritalar kullanımı kayda girmesin). */
+    private fun skipScreen(ctx: Context, pkg: String): Boolean =
+        !Tracker.shiftActive && Tracker.phase == Tracker.Phase.NONE && !Prefs(ctx).matchesPackage(pkg)
+
     // Kayıtta kişisel bilgi kalmasın: IBAN, telefon numarası, hesap bakiyesi, kart sonu.
     private val ibanRe = Regex("""TR\d{2}(?:\s?\d{4}){5}\s?\d{2}""", RegexOption.IGNORE_CASE)
     private val phoneRe = Regex("""(?<![\d.,])(?:\+90|0)?\s?\(?[58]\d{2}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?![\d.,])""")
     private val balanceRe = Regex("""(bakiye(?:si|niz)?\s*:?\s*)[\d.,]+""", RegexOption.IGNORE_CASE)
     private val cardRe = Regex("""(\d{4})(\s*ile biten)""", RegexOption.IGNORE_CASE)
+    private val mailRe = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
+    private val plateRe = Regex("""\b(?:0[1-9]|[1-7]\d|8[01])[A-Z]{1,3}\d{2,4}\b""")
 
     fun mask(s: String): String = s
         .replace(ibanRe, "TR** **** (gizlendi)")
@@ -58,11 +70,13 @@ object Recorder {
         }
         .replace(balanceRe) { it.groupValues[1] + "***" }
         .replace(cardRe) { "****" + it.groupValues[2] }
+        .replace(mailRe, "(e-posta gizlendi)")
+        .replace(plateRe, "(plaka gizlendi)")
 
     /** Her şey için tek satır. */
     fun log(ctx: Context, tag: String, msg: String) {
         if (!enabled(ctx) && tag != "ASISTAN") return
-        val line = "[${timeFmt.format(Date())}] [$tag] ${mask(msg)}\n"
+        val line = "[${stamp()}] [$tag] ${mask(msg)}\n"
         io.execute {
             try {
                 val f = logFile(ctx)
@@ -78,7 +92,7 @@ object Recorder {
 
     /** Ekrandaki yazılar (aynısı tekrar gelirse yazmaz). */
     fun texts(ctx: Context, pkg: String, texts: List<String>) {
-        if (texts.isEmpty()) return
+        if (texts.isEmpty() || skipScreen(ctx, pkg)) return
         val body = texts.joinToString(" | ")
         if (body == lastTextLine) return
         lastTextLine = body
@@ -87,7 +101,7 @@ object Recorder {
 
     /** Ekran öğelerinin ayrıntılı dökümü; aynı paket+sebep için 5 sn'de bir. */
     fun tree(ctx: Context, root: AccessibilityNodeInfo?, pkg: String, reason: String) {
-        if (root == null || !enabled(ctx)) return
+        if (root == null || !enabled(ctx) || skipScreen(ctx, pkg)) return
         val key = "$pkg|$reason"
         val now = System.currentTimeMillis()
         if (now - (lastTreeAt[key] ?: 0L) < 5000) return
@@ -95,7 +109,7 @@ object Recorder {
         val sb = StringBuilder()
         sb.append("# $pkg · $reason · ${Date()}\n")
         dump(root, sb, 0)
-        val name = "${fileFmt.format(Date())}_${safe(reason)}.txt"
+        val name = "${fileStamp()}_${safe(reason)}.txt"
         io.execute {
             try { File(treeDir(ctx), name).writeText(mask(sb.toString())) } catch (_: Exception) {}
         }
@@ -133,7 +147,7 @@ object Recorder {
         val p = Prefs(service)
         if (!p.recorder || !p.screenshots) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        if (isBank(pkg)) return
+        if (isBank(pkg) || skipScreen(service, pkg)) return
         val now = System.currentTimeMillis()
         if (now - lastShotAt < 2500) return
         val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
@@ -141,7 +155,7 @@ object Recorder {
         if (shotsToday >= MAX_SHOTS_PER_DAY) return
         lastShotAt = now
         shotsToday++
-        val name = "${fileFmt.format(Date())}_${safe(reason)}.jpg"
+        val name = "${fileStamp()}_${safe(reason)}.jpg"
         try {
             service.takeScreenshot(
                 Display.DEFAULT_DISPLAY, io,
@@ -183,8 +197,11 @@ object Recorder {
 
     private fun safe(s: String) = s.replace(Regex("[^A-Za-z0-9]+"), "_").take(30)
 
-    /** Bütün kaydı tek bir zip dosyasına koyar. */
-    fun exportZip(ctx: Context): File? {
+    /**
+     * Bütün kaydı tek bir zip dosyasına koyar. [publicCopy]: bir kopyası Belgeler/Asistan/Debug'a da yazılsın mı
+     * (otomatik yüklemede yazılmaz; klasörde en yeni 5 zip tutulur).
+     */
+    fun exportZip(ctx: Context, publicCopy: Boolean = true): File? {
         val out = File(ctx.cacheDir, "TagAsistan_kayit_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}.zip")
         return try {
             ctx.cacheDir.listFiles { f -> f.name.startsWith("TagAsistan_kayit_") }?.forEach { it.delete() }
@@ -209,12 +226,15 @@ object Recorder {
                 }
             }
             // Kolay paylaşmak için bir kopyası Belgeler/Asistan/Debug klasörüne de yazılır.
-            PublicFiles.save(ctx, PublicFiles.DEBUG, out.name, "application/zip") { o ->
-                out.inputStream().use { it.copyTo(o) }
+            if (publicCopy) {
+                PublicFiles.save(ctx, PublicFiles.DEBUG, out.name, "application/zip") { o ->
+                    out.inputStream().use { it.copyTo(o) }
+                }
+                PublicFiles.prune(ctx, PublicFiles.DEBUG, "TagAsistan_kayit_", 5)
             }
             out
-        } catch (e: Exception) {
-            log(ctx, "ASISTAN", "zip hatası: ${e.message}")
+        } catch (e: Throwable) {
+            log(ctx, "ASISTAN", "zip hatası: ${e.message ?: e.javaClass.simpleName}")
             null
         }
     }

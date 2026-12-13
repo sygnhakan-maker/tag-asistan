@@ -40,15 +40,49 @@ object Tracker {
 
     // ------------------------------------------------------------ vardiya
 
+    /** Canlı kayıt bu kadar süredir güncellenmediyse vardiya yarım kalmış sayılır ve son kayıt anında kapatılır. */
+    private const val STALE_MS = 3 * 3_600_000L
+
     fun restore(ctx: Context) {
         if (shiftActive) return
         val o = Store.readObj(ctx, Store.LIVE)
-        if (o.optLong("start", 0L) > 0L) {
-            shiftStart = o.optLong("start")
-            emptyKm = o.optDouble("empty", 0.0); pickupKm = o.optDouble("pickup", 0.0)
-            tripKm = o.optDouble("trip", 0.0); shiftJobs = o.optInt("jobs", 0)
-            shiftGross = o.optDouble("gross", 0.0); shiftBonus = o.optDouble("bonus", 0.0)
+        if (o.optLong("start", 0L) <= 0L) return
+        shiftStart = o.optLong("start")
+        emptyKm = o.optDouble("empty", 0.0); pickupKm = o.optDouble("pickup", 0.0)
+        tripKm = o.optDouble("trip", 0.0); shiftJobs = o.optInt("jobs", 0)
+        shiftGross = o.optDouble("gross", 0.0); shiftBonus = o.optDouble("bonus", 0.0)
+        // Süren iş de geri yüklenir: uygulama iş ortasında kapanırsa (güncelleme, çökme) iş kaybolmasın.
+        val j = o.optJSONObject("job")
+        val ph = try { Phase.valueOf(o.optString("phase", "NONE")) } catch (_: Exception) { Phase.NONE }
+        if (j != null && ph != Phase.NONE) {
+            job = j; phase = ph
+            jobKmAtStart = o.optDouble("jobKmAtStart", shiftKm)
+            jobKmAtPickup = o.optDouble("jobKmAtPickup", shiftKm)
         }
+        // Telefon vardiya açıkken kapandıysa eski vardiya günler sonra devam etmesin.
+        val saved = o.optLong("saved", 0L)
+        val now = System.currentTimeMillis()
+        if (saved > 0L && now - saved > STALE_MS) {
+            Recorder.log(ctx, "VARDİYA", "Yarım kalmış vardiya son kayıt anında kapatıldı")
+            if (phase != Phase.NONE) onJobEnded(ctx, cancelled = phase == Phase.PICKUP, endedAt = saved)
+            closeShift(ctx, saved)
+        } else if (phase != Phase.NONE) {
+            Recorder.log(ctx, "YOLCULUK", "Süren iş geri yüklendi (${if (phase == Phase.PICKUP) "yolcuya gidiş" else "yolcuyla"})")
+        }
+    }
+
+    /** Vardiyayı [end] anında kapatıp dosyaya yazar; vardiya kaydını döner. */
+    private fun closeShift(ctx: Context, end: Long): JSONObject {
+        val o = JSONObject()
+            .put("start", shiftStart).put("end", end.coerceAtLeast(shiftStart))
+            .put("empty", emptyKm).put("pickup", pickupKm).put("trip", tripKm)
+            .put("jobs", shiftJobs).put("gross", shiftGross).put("bonus", shiftBonus)
+        Store.append(ctx, Store.SHIFTS, o)
+        Store.delete(ctx, Store.LIVE)
+        // Önce kapat, sonra özet çıkar: yoksa rapor biten vardiyayı bir de "süren vardiya" olarak sayar.
+        shiftStart = 0L
+        lastLoc = null
+        return o
     }
 
     fun startShift(ctx: Context) {
@@ -64,30 +98,32 @@ object Tracker {
     /** Vardiyayı bitirir, kaydeder ve özet metni döner. */
     fun endShift(ctx: Context): String {
         if (!shiftActive) return ""
-        val end = System.currentTimeMillis()
-        val o = JSONObject()
-            .put("start", shiftStart).put("end", end)
-            .put("empty", emptyKm).put("pickup", pickupKm).put("trip", tripKm)
-            .put("jobs", shiftJobs).put("gross", shiftGross).put("bonus", shiftBonus)
-        Store.append(ctx, Store.SHIFTS, o)
-        Store.delete(ctx, Store.LIVE)
+        val o = closeShift(ctx, System.currentTimeMillis())
         val summary = Reports.shiftText(ctx, o)
         Recorder.log(ctx, "VARDİYA", "Bitti · " + summary.replace("\n", " · "))
-        shiftStart = 0L
-        lastLoc = null
         Reports.updateExpectedKm(ctx)
         Reports.autoSave(ctx, includeToday = true)
-        Prefs(ctx).let { p -> if (p.uploadOnShiftEnd && Uploader.ready(p)) Uploader.upload(ctx) }
+        Prefs(ctx).let { p -> if (p.uploadOnShiftEnd && Uploader.ready(p)) Uploader.upload(ctx, auto = true) }
         return summary
     }
 
     private fun saveLive(ctx: Context, force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastSaveAt < 30_000) return
+        if (!shiftActive) return
         lastSaveAt = now
-        Store.writeObj(ctx, Store.LIVE, JSONObject()
+        val o = JSONObject()
             .put("start", shiftStart).put("empty", emptyKm).put("pickup", pickupKm)
-            .put("trip", tripKm).put("jobs", shiftJobs).put("gross", shiftGross).put("bonus", shiftBonus))
+            .put("trip", tripKm).put("jobs", shiftJobs).put("gross", shiftGross).put("bonus", shiftBonus)
+            .put("saved", now).put("phase", phase.name)
+        val j = job
+        if (j != null && phase != Phase.NONE) {
+            try {
+                o.put("job", JSONObject(j.toString()))
+                    .put("jobKmAtStart", jobKmAtStart).put("jobKmAtPickup", jobKmAtPickup)
+            } catch (_: Exception) {}
+        }
+        Store.writeObj(ctx, Store.LIVE, o)
     }
 
     // ------------------------------------------------------------ GPS
@@ -164,6 +200,7 @@ object Tracker {
         phase = Phase.DROPOFF
         jobKmAtPickup = shiftKm
         job?.put("pickedUp", System.currentTimeMillis())
+        saveLive(ctx, true)
     }
 
     /**
@@ -171,10 +208,10 @@ object Tracker {
      * (teklif okunamadıysa ya da farklıysa bununla düzeltilir).
      * Martı paketi bu işle çıktıysa true döner.
      */
-    fun onJobEnded(ctx: Context, cancelled: Boolean, fareTl: Double? = null): Boolean {
+    fun onJobEnded(ctx: Context, cancelled: Boolean, fareTl: Double? = null, endedAt: Long = 0L): Boolean {
         if (phase == Phase.NONE) return false
         val j = job
-        val now = System.currentTimeMillis()
+        val now = if (endedAt > 0L) endedAt else System.currentTimeMillis()
         var amortized = false
         if (j != null) {
             val pickupGps = (if (phase == Phase.DROPOFF) jobKmAtPickup else shiftKm) - jobKmAtStart
@@ -189,7 +226,12 @@ object Tracker {
                 shiftGross += fareTl - old
             }
             val gpsKm = pickupGps + tripGps
-            val km = if (gpsKm > 0.3 && shiftActive) gpsKm else j.optDouble("offerKm", 0.0)
+            // GPS ölçtüyse gerçek km; ölçmediyse biten işte teklif km'si, iptalde 0 (gidilmemiş yol zarar yazılmaz).
+            val km = when {
+                gpsKm > 0.3 -> gpsKm
+                cancelled -> gpsKm.coerceAtLeast(0.0)
+                else -> j.optDouble("offerKm", 0.0)
+            }
             val income = if (cancelled) 0.0 else j.optDouble("passenger", 0.0) + j.optDouble("bonus", 0.0)
             val net = income - km * prefs.fuelTlPerKm
             j.put("net", net)

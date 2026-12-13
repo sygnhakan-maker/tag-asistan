@@ -205,7 +205,15 @@ object Reports {
     fun autoSave(ctx: Context, includeToday: Boolean) {
         try {
             val sp = ctx.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE)
-            if (includeToday) export(ctx, today(ctx))
+            if (includeToday) {
+                // Vardiya gece yarısını geçtiyse başladığı günün raporu da yenilenir
+                val last = Store.readAll(ctx, Store.SHIFTS).maxOfOrNull { it.optLong("start") } ?: 0L
+                if (last in 1 until dayStart()) {
+                    val d = dayStart(last)
+                    export(ctx, period(ctx, "Günlük rapor (Z)", d, d + 24L * 3600 * 1000))
+                }
+                export(ctx, today(ctx))
+            }
             val thisWeek = weekStart()
             val lastWeek = thisWeek - 7L * 24 * 3600 * 1000
             if (sp.getLong("autoWeekSaved", 0L) < lastWeek && Store.readAll(ctx, Store.SHIFTS).any { it.optLong("start") in lastWeek until thisWeek }) {

@@ -1,6 +1,6 @@
 # TAG Asistan
 
-> **v0.6** · Kilit ekranı görünümlü perde (saat, hava durumu, yağmur saatleri, alış/varış adresi), adım adım kontrol edilen iş akışları, yolcuya yaklaşınca otomatik Adresteyim + hoparlörden arama, sesle 4 haneli kod, Haritalar'da doğrudan yeni rota, sıradaki işe otomatik geçiş, Enpara gelen para/harcama takibi (nakit/havale ayrımı).
+> **v0.7.7** · Kilit ekranı görünümlü perde (saat, hava durumu, yağmur saatleri, alış/varış adresi), adım adım kontrol edilen iş akışları, yolcuya yaklaşınca otomatik Adresteyim + hoparlörden arama, sesle 4 haneli kod, Haritalar'da doğrudan yeni rota, sıradaki işe otomatik geçiş, Enpara gelen para/harcama takibi (nakit/havale ayrımı).
 >
 > **v0.4** · Vardiya (GPS km), anlık/günlük/haftalık/aylık rapor, saat önerileri, yakıt ve Martı paketi amorti takibi, sade "Asistan" baloncuğu, uygulama içi güncelleme.
 >
@@ -41,11 +41,18 @@ Martı TAG Sürücü için kişisel yardımcı Android uygulaması.
 
 | Ayar | Değer |
 |---|---|
-| En az TL/km | 25 |
-| Çok iyi TL/km | 32 |
+| En az net TL/km | 15 |
+| Çok iyi net TL/km | 22 |
 | Yakıt TL/km | 5,2 (6,3 L/100 km × ~82,5 TL) |
 | Yolcuya en fazla | 4 km |
 
 ## Sürüm
 
 `main` dalına her gönderimde GitHub Actions APK'yı derleyip **son-surum** adıyla yayınlar.
+
+## Kayıtlar ve gizlilik
+
+Kayıt tutucu açıkken ekran yazıları telefonda saklanır. Ayarlar > Kayıtlar'da gizli bir GitHub deposu ve
+anahtar girilirse kayıt oraya yüklenir (elle ya da vardiya bitince); yükleme başarılı olunca telefondaki
+kayıt temizlenir. Telefon numarası, IBAN, bakiye, e-posta ve plaka kayda yazılmadan gizlenir; yine de
+kayıtta yolcu adresleri ve mesajlar bulunur, bu yüzden depo **gizli** olmalıdır.

@@ -102,9 +102,15 @@ object OfferParser {
     // "(₺50 Uzak eşleşme bonusu dahil)"
     private val bonus = Regex("""₺\s*([\d.]+)\s*[^|]*bonus""", RegexOption.IGNORE_CASE)
 
-    private fun toNumber(intPart: String, frac: String?): Double {
-        val whole = intPart.replace(".", "").toDouble()
-        return if (frac.isNullOrEmpty()) whole else whole + ("0.$frac").toDouble()
+    private val dotDecimal = Regex("""^(\d+)\.(\d{1,2})$""")
+
+    /** "1.250" → 1250, "312" + "50" → 312,5, "312.50" → 312,5. Okunamazsa null. */
+    private fun toNumber(intPart: String, frac: String?): Double? {
+        if (frac.isNullOrEmpty()) dotDecimal.find(intPart)?.let { m ->
+            return "${m.groupValues[1]}.${m.groupValues[2]}".toDoubleOrNull()
+        }
+        val whole = intPart.replace(".", "").toDoubleOrNull() ?: return null
+        return if (frac.isNullOrEmpty()) whole else whole + (("0.$frac").toDoubleOrNull() ?: 0.0)
     }
 
     // Martı v2.48.3 butonu süre çubuğuyla birlikte okunuyor: "-8%, Kabul et", "27%, Kabul et".
@@ -128,12 +134,12 @@ object OfferParser {
             fareOnly.find(t)?.let { m ->
                 if (m.groupValues[1].isNotEmpty()) toNumber(m.groupValues[1], m.groupValues[2])
                 else toNumber(m.groupValues[3], m.groupValues[4])
-            }
-        }?.takeIf { it in 20.0..10000.0 } ?: return null
+            }?.takeIf { it in 20.0..10000.0 }
+        } ?: return null
 
         val legs = texts.flatMap { t -> leg.findAll(t).toList() }.mapNotNull { m ->
             val mins = minutesOf(m.groupValues[1]) ?: return@mapNotNull null
-            val v = m.groupValues[2].replace(',', '.').toDouble()
+            val v = m.groupValues[2].replace(',', '.').toDoubleOrNull() ?: return@mapNotNull null
             val km = if (m.groupValues[3].equals("m", ignoreCase = true)) v / 1000.0 else v
             mins to km
         }

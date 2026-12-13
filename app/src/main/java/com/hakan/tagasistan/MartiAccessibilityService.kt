@@ -1201,8 +1201,10 @@ class MartiAccessibilityService : AccessibilityService() {
                 it.contains("Kalan ücretli geçiş", true) || (it.startsWith("Seçili rota", true) && it.contains("ücretli geçiş var", true))
             }) {
             tollWatchUntil = 0L
-            Recorder.log(this, "HARITA", "Haritalar ücretli geçişli rota seçti (kaçınma uygulanmadı)")
-            speaker?.say("Dikkat, bu rotada ücretli geçiş var.")
+            // Ücretli rotada Başla'ya asistan basmaz: sürücü rotayı kendi seçsin (13.12 16:13 kaydı)
+            mapsStartUntil = 0L
+            Recorder.log(this, "HARITA", "Haritalar ücretli geçişli rota seçti (kaçınma uygulanmadı), Başla'ya basılmayacak")
+            speaker?.say("Dikkat, bu rotada ücretli geçiş var. Rotayı kendin seç.")
         }
     }
 
@@ -1383,7 +1385,8 @@ class MartiAccessibilityService : AccessibilityService() {
                     cover?.setCodeStatus("Kod kabul edilmedi, tekrar girin")
                     h.postDelayed({ listenForCode() }, 1500)
                 } else {
-                    Recorder.log(this, "KOD", "Kod kabul edildi, yolculuk başladı")
+                    val started = MartiScreen.isTripSheet(t) && MartiScreen.hasFinishButton(t)
+                    Recorder.log(this, "KOD", if (started) "Kod kabul edildi, yolculuk başladı" else "Kod ekranı kapandı, yolculuğun başlaması bekleniyor")
                     codeWanted = false
                     cover?.closeCode()
                     // Martı ekranının yeniden görünmesini beklemeden varış aşamasına geç (13.12: rota 84 sn gecikti)
@@ -1395,6 +1398,16 @@ class MartiAccessibilityService : AccessibilityService() {
                             onPickedUp(r, prefs.martiPackage)
                         }
                     }, ms)
+                    // Kod ekranı kapandı ama yolculuk başlamadıysa (kod aslında girilmemiş) kartı yeniden aç
+                    h.postDelayed({
+                        val t3 = mt()
+                        if (phase == Tracker.Phase.PICKUP && !codeWanted && martiTop() &&
+                            (MartiScreen.isCodeScreen(t3) || MartiScreen.hasCodeButton(t3))) {
+                            Recorder.log(this, "KOD", "Yolculuk başlamadı, kod yeniden isteniyor")
+                            speaker?.say("Kod girilmemiş görünüyor, tekrar girin.")
+                            askCode()
+                        }
+                    }, 14_000)
                 }
             }),
         )

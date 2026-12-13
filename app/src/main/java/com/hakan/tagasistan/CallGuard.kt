@@ -39,6 +39,7 @@ class CallGuard(
     private var registered = false
     /** Numara (son 10 hane) → son meşgul SMS'i zamanı. Aynı kişiye 10 dk'da bir, saatte en çok 6 SMS. */
     private val smsSentAt = HashMap<String, Long>()
+    private val smsTimes = ArrayList<Long>()   // son bir saatte gönderilen bütün SMS'ler
     /** Son reddedilen aramalar (perdede gösterilir). */
     val rejected = ArrayDeque<String>()
     /** Gelen ve asistanın cevapladığı arama sürüyor mu? */
@@ -150,7 +151,8 @@ class CallGuard(
         val now = System.currentTimeMillis()
         val key = Chat.last10(number)
         smsSentAt.entries.removeAll { now - it.value > 3_600_000L }
-        if (now - (smsSentAt[key] ?: 0L) < 600_000L || smsSentAt.size >= 6) {
+        smsTimes.removeAll { now - it > 3_600_000L }
+        if (now - (smsSentAt[key] ?: 0L) < 600_000L || smsTimes.size >= 6) {
             Recorder.log(ctx, "ARAMA", "Meşgul SMS'i atlandı: kısa sürede tekrar / saatlik sınır"); return false
         }
         return try {
@@ -158,6 +160,7 @@ class CallGuard(
             else @Suppress("DEPRECATION") SmsManager.getDefault()
             sms.sendTextMessage(number, null, prefs.busySms, null, null)
             smsSentAt[key] = now
+            smsTimes += now
             Recorder.log(ctx, "ARAMA", "Meşgul SMS'i gönderildi")
             true
         } catch (e: Exception) {
