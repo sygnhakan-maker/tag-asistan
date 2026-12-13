@@ -447,9 +447,9 @@ class MainActivity : Activity() {
             if (isServiceEnabled()) "Asistan etkin" else "Asistan kapalı · önce buradan aç" },
         SetPage("Teklifler ve kabul", "teklif kabul otomatik eşik kâr makul km bildirim sıradaki") {
             "Otomatik kabul ${onOff(prefs.autoAccept)} · makul ${f1(prefs.minNetPerKm)} · kârlı ${f1(prefs.goodNetPerKm)} TL/km" },
-        SetPage("Yolcuyla iletişim", "yolcu mesaj arama adresteyim kod selfie whatsapp yapay zekâ gemini anahtar cevap") {
+        SetPage("Yolcuyla iletişim", "yolcu mesaj arama adresteyim kod selfie whatsapp yapay zekâ gemini anahtar cevap ses hoparlör bluetooth kulaklık android auto") {
             "Adresteyim ${onOff(prefs.autoArrive)} · WhatsApp ${onOff(prefs.whatsappAuto)} · yapay zekâ ${onOff(prefs.aiReplies)}" },
-        SetPage("Gelen aramalar", "arama çağrı gelen martı hattı 0850 sms rehber reddet") {
+        SetPage("Gelen aramalar", "arama çağrı gelen martı hattı 0850 sms rehber reddet ses hoparlör bluetooth kulaklık android auto") {
             "Arama yönetimi ${onOff(prefs.callGuard)} · Martı hattı ${prefs.martiLine}" },
         SetPage("Perde ve baloncuk", "perde kilit ekranı arka plan resim baloncuk balon") {
             "Perde ${onOff(prefs.cover)} · baloncuk ${onOff(prefs.bubble)}" },
@@ -599,6 +599,10 @@ class MainActivity : Activity() {
             { prefs.arriveMode }) { prefs.arriveMode = it })
         col.addView(label("\"Cevap gelmezse ara\" seçiliyse (kabulde ve yaklaşınca): kaç saniye beklesin (15–300)"))
         col.addView(num(prefs.arriveReplyWaitSec).also { e -> onText(e) { t -> flt(t)?.let { prefs.arriveReplyWaitSec = it.coerceIn(15f, 300f) } } })
+        // Aynı ayar "Gelen aramalar" sayfasında da durur; yolcu araması burada arandığı için buraya da kondu
+        col.addView(chooser("Arama sesi nereden gelsin",
+            listOf("Telefon hoparlörü", "Bluetooth (kulaklık / araç)", "Dokunma (Android Auto / telefonun seçtiği)"),
+            { prefs.callRoute }) { prefs.callRoute = it })
         col.addView(sw("Yolcu sohbete numara yazarsa WhatsApp'tan konum iste (numaran yolcuya görünür)", prefs.whatsappAuto) { prefs.whatsappAuto = it })
         col.addView(label("WhatsApp mesajı"))
         col.addView(textField(prefs.whatsappText).also { e -> onText(e) { t -> t.trim().takeIf { it.length > 5 }?.let { prefs.whatsappText = it } } })
