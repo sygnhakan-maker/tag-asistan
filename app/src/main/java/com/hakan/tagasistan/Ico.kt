@@ -17,7 +17,7 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
     enum class Kind {
         WHEEL, CHART, FUEL, SLIDERS, PHONE, NAV, KEYPAD, PIN, CHECK, CLOSE, SPEAKER, PLAY, STOP,
         CASH, DOWNLOAD, SHARE, TRASH, IMAGE, SHIELD, BELL, CLOCK, ROUTE, DOT,
-        SUN, MOON, CLOUD, PARTLY, RAIN, SNOW, FOG, STORM, BACKSPACE, UP,
+        SUN, MOON, CLOUD, PARTLY, RAIN, SNOW, FOG, STORM, BACKSPACE, UP, LOCK,
     }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -96,6 +96,12 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
             }
             Kind.NAV -> poly(c, true, 12f, 3f, 19.5f, 20.5f, 12f, 16.5f, 4.5f, 20.5f)
             Kind.UP -> { line(c, 12f, 19f, 12f, 5f); poly(c, false, 6f, 11f, 12f, 5f, 18f, 11f) }
+            Kind.LOCK -> {
+                c.drawRoundRect(RectF(5.5f, 10.5f, 18.5f, 20.5f), 2.2f, 2.2f, stroke)
+                c.drawArc(RectF(8f, 3.5f, 16f, 13.5f), 180f, 180f, false, stroke)
+                line(c, 8f, 8.5f, 8f, 10.5f); line(c, 16f, 8.5f, 16f, 10.5f)
+                c.drawCircle(12f, 15.5f, 1.3f, fill)
+            }
             Kind.KEYPAD -> {
                 for (r in 0..2) for (col in 0..2) c.drawCircle(6.5f + col * 5.5f, 5f + r * 5f, 1.5f, fill)
                 c.drawCircle(12f, 20f, 1.5f, fill)

@@ -2329,6 +2329,8 @@ class MartiAccessibilityService : AccessibilityService() {
             }
             val left = ((acceptAt - now) / 1000.0).let { if (it < 0) 0.0 else it }
             val note = if (pendingAccept != null) "Otomatik kabul: ${Math.ceil(left).toInt()} sn" else ""
+            val offerNet = v.netTl
+            val offerMin = v.offer.totalMin
             val pick = lastOfferLegs.getOrNull(0)
             val drop = lastOfferLegs.getOrNull(1)
             return Cover.State(
@@ -2336,13 +2338,14 @@ class MartiAccessibilityService : AccessibilityService() {
                 big = "₺${v.offer.fareTl.roundToInt()}",
                 bigColor = color,
                 lines = listOfNotNull(
-                    "${Verdict.fmtKm(v.offer.totalKm)} km · ${v.tlPerKm.roundToInt()} TL/km · ${v.label()}",
+                    "${Verdict.fmtKm(v.offer.totalKm)} km · ${v.tlPerKm.roundToInt()} TL/km",
                     pick?.let { "Alış: ${it.short}" + (v.offer.pickupKm?.let { k -> " · ${Verdict.fmtKm(k)} km" } ?: "") },
                     drop?.let { "Varış: ${it.short}" },
                 ),
-                note = note,
+                headNote = note,
+                verdict = v.label(), offerNet = offerNet, offerMin = offerMin,
                 cardButtons = listOf(
-                    Cover.Btn("Kabul", Ico.Kind.CHECK, Cover.GREEN) { userAccept() },
+                    Cover.Btn("Kabul et", Ico.Kind.CHECK, Cover.GREEN) { userAccept() },
                     Cover.Btn("Geç", Ico.Kind.CLOSE, Cover.GRAY) { userSkip() },
                 ),
                 today = today, extra = extra,
@@ -2365,8 +2368,9 @@ class MartiAccessibilityService : AccessibilityService() {
         val dropShort = MartiScreen.shortAddress(Nav.dropAddr)
         return when (phase) {
             Tracker.Phase.PICKUP -> Cover.State(
-                caption = "Yolcuya gidiliyor" + (if (who.isNotBlank()) " · $who" else ""),
-                big = listOfNotNull(etaText(), distanceText()).joinToString(" · ").ifBlank { "Yolda" },
+                caption = "Yolcuya gidiyorsun",
+                headNote = listOfNotNull(etaText(), distanceText()).joinToString(" · ").ifBlank { "Yolda" },
+                big = who.ifBlank { "Yolcu" },
                 lines = listOfNotNull(
                     pickupShort.ifBlank { null }?.let { "Alış: $it" },
                     dropShort.ifBlank { null }?.let { "Varış: $it" },
@@ -2387,14 +2391,15 @@ class MartiAccessibilityService : AccessibilityService() {
                 shortcuts = listOf(
                     Cover.Btn("Ara", Ico.Kind.PHONE) { startCallNow() },
                     Cover.Btn("Yol tarifi", Ico.Kind.NAV) { routeTo(Tracker.Phase.PICKUP) },
-                    Cover.Btn("Kod", Ico.Kind.KEYPAD, Cover.GREEN) { onCodeButton() },
+                    Cover.Btn(if (arrived) "Kod" else "Adresteyim", Ico.Kind.KEYPAD, Cover.GREEN) { onCodeButton() },
                     mapsBtn,
                 ),
                 today = today, extra = extra,
             )
             Tracker.Phase.DROPOFF -> Cover.State(
-                caption = "Yolcu araçta" + (if (who.isNotBlank()) " · $who" else ""),
-                big = listOfNotNull(etaText()?.let { "Varış $it" }, distanceText()).joinToString(" · ").ifBlank { "Yolda" },
+                caption = "Yolcu araçta",
+                headNote = listOfNotNull(etaText()?.let { "Varış $it" }, distanceText()).joinToString(" · ").ifBlank { "Yolda" },
+                big = who.ifBlank { "Yolculuk" },
                 lines = listOfNotNull(dropShort.ifBlank { null }?.let { "Varış: $it" },
                     tripFare?.let { "Tutar: ₺${it.roundToInt()}" }),
                 pay = activeJobId()?.let { payLine(it, tripFare).first } ?: "",
@@ -2414,8 +2419,9 @@ class MartiAccessibilityService : AccessibilityService() {
                 pay = recentEndedJob(now)?.let { "Son iş: " + payLine(it, lastEndedFare).first } ?: "",
                 payColor = recentEndedJob(now)?.let { payLine(it, lastEndedFare).second } ?: Cover.FG,
                 cardButtons = recentEndedJob(now)?.let { cashButtons(it, lastEndedFare) } ?: emptyList(),
-                caption = when (available) { true -> "Müsait"; false -> "Meşgul"; null -> "Durum" },
-                big = "",
+                caption = "Durum",
+                big = when (available) { true -> "Müsait"; false -> "Meşgul"; null -> "" },
+                idle = true,
                 lines = listOf(when (available) {
                     true -> "Teklif bekleniyor"
                     false -> "Teklif gelmez · düğmeye basınca Müsait"
@@ -2425,8 +2431,8 @@ class MartiAccessibilityService : AccessibilityService() {
                 shortcuts = listOf(
                     // Tek düğme: şu anki durumu gösterir, basınca diğerine geçer
                     when (available) {
-                        true -> Cover.Btn("Müsait", Ico.Kind.DOT, Cover.GREEN) { startSetAvailable(false) }
-                        false -> Cover.Btn("Meşgul", Ico.Kind.STOP, Cover.RED) { startSetAvailable(true) }
+                        true -> Cover.Btn("Meşgul ol", Ico.Kind.STOP) { startSetAvailable(false) }
+                        false -> Cover.Btn("Müsait ol", Ico.Kind.DOT) { startSetAvailable(true) }
                         null -> Cover.Btn("Müsait ol", Ico.Kind.DOT) { startSetAvailable(true) }
                     },
                     mapsBtn,
@@ -2479,6 +2485,7 @@ class MartiAccessibilityService : AccessibilityService() {
             todayAt = now
             todayCache = try {
                 val d = Reports.today(this)
+                cover?.totals = d
                 "Bugün ₺${d.net.roundToInt()} · ${d.jobsDone} iş"
             } catch (_: Exception) { "" }
         }
