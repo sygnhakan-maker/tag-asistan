@@ -22,6 +22,11 @@ class Prefs(private val context: Context) {
     /** Otomasyon ayarı: yeni kurulumda kapalı, eski kurulumda [old]. */
     private fun auto(k: String, old: Boolean) = sp.getBoolean(k, if (safeDefaults) false else old)
 
+    /** Martı'nın sürücüye verdiği hat. Yolcu uygulamadan arayınca çağrı bu numaradan gelir. */
+    var martiLine: String
+        get() = sp.getString("martiLine", Chat.MARTI_LINE) ?: Chat.MARTI_LINE
+        set(v) = sp.edit().putString("martiLine", v).apply()
+
     private fun f(k: String, d: Float) = sp.getFloat(k, d)
     private fun b(k: String, d: Boolean) = sp.getBoolean(k, d)
     private fun putF(k: String, v: Float) = sp.edit().putFloat(k, v).apply()

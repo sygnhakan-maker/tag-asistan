@@ -166,8 +166,7 @@ class MartiAccessibilityService : AccessibilityService() {
         voice = VoiceCode(this) { s -> cover?.setCodeStatus(s) }
         callGuard = CallGuard(this, prefs, { passengerPhones.toSet() },
             onAnswered = { pressSpeakerForce() },
-            onEvent = { line -> h.post { statusNote = line; scheduleCover(); h.postDelayed({ if (statusNote == line) sayStatus("") }, 20_000) } },
-            jobActive = { Tracker.phase != Tracker.Phase.NONE })
+            onEvent = { line -> h.post { statusNote = line; scheduleCover(); h.postDelayed({ if (statusNote == line) sayStatus("") }, 20_000) } })
         callGuard?.start()
         applyPrefs()
         Recorder.log(this, "ASISTAN", "Servis başladı · ${BuildConfigInfo.version(this)}")

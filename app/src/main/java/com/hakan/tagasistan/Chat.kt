@@ -34,10 +34,13 @@ object Chat {
     /** Herhangi bir numara biçimini karşılaştırmak için son 10 hane. */
     fun last10(n: String?): String = (n ?: "").filter { it.isDigit() }.takeLast(10)
 
-    /** Martı'nın 0850 hattı mı? */
-    fun isMartiLine(n: String?): Boolean {
-        val d = (n ?: "").filter { it.isDigit() }
-        return d.startsWith("850") || d.startsWith("0850") || d.startsWith("90850")
+    /** Martı'nın sürücüye verdiği hat: yolcu uygulamadan arayınca çağrı bu numaradan gelir. */
+    const val MARTI_LINE = "08503078247"
+
+    /** Arayan tam olarak Martı hattı mı? Başka 0850 numaraları (banka, çağrı merkezi) Martı sayılmaz. */
+    fun isMartiLine(n: String?, line: String = MARTI_LINE): Boolean {
+        val want = last10(line)
+        return want.length == 10 && last10(n) == want
     }
 
     private fun norm(s: String) = s.lowercase(java.util.Locale("tr", "TR"))

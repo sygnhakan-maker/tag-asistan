@@ -159,7 +159,8 @@ object OfferParser {
             val m = Regex("""(\+90|0)(\d{10})""").find(digits) ?: continue
             found += m.groupValues[2]
         }
-        val pick = found.firstOrNull { it.startsWith("850") } ?: found.firstOrNull() ?: return null
+        val pick = found.firstOrNull { it == Chat.last10(Chat.MARTI_LINE) }
+            ?: found.firstOrNull { it.startsWith("850") } ?: found.firstOrNull() ?: return null
         return "+90$pick"
     }
 

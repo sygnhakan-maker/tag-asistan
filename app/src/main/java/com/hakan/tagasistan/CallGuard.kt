@@ -20,7 +20,7 @@ import java.util.Locale
 
 /**
  * Vardiya açıkken gelen aramalar:
- *  - Martı (0850…) ya da yolcunun sohbete yazdığı numara → 3 sn sonra cevapla, hoparlör aç
+ *  - Martı hattı (ayarlardaki tam numara) ya da yolcunun sohbete yazdığı numara → 3 sn sonra cevapla, hoparlör aç
  *  - Rehberde kayıtlı → reddet + "araç kullanıyorum" SMS'i
  *  - Bilinmeyen → reddet (SMS yok)
  */
@@ -30,8 +30,6 @@ class CallGuard(
     private val passengerNumbers: () -> Set<String>,
     private val onAnswered: () -> Unit,
     private val onEvent: (String) -> Unit,
-    /** Şu an bir iş var mı? 0850 hattı sadece iş sırasında otomatik açılır. */
-    private val jobActive: () -> Boolean = { true },
 ) {
     enum class Kind { MARTI, PASSENGER, CONTACT, UNKNOWN }
 
@@ -76,7 +74,7 @@ class CallGuard(
     private fun has(p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
     fun classify(number: String): Kind {
-        if (Chat.isMartiLine(number)) return Kind.MARTI
+        if (Chat.isMartiLine(number, prefs.martiLine)) return Kind.MARTI
         val l10 = Chat.last10(number)
         if (l10.length == 10 && passengerNumbers().any { Chat.last10(it) == l10 }) return Kind.PASSENGER
         return if (contactName(number) != null) Kind.CONTACT else Kind.UNKNOWN
@@ -101,13 +99,8 @@ class CallGuard(
         val masked = "*** " + number.filter { it.isDigit() }.takeLast(2)
         Recorder.log(ctx, "ARAMA", "Gelen arama: $masked · ${kind.name}")
         when (kind) {
-            Kind.MARTI -> {
-                // 0850 ile başlayan her numara Martı değildir (banka, çağrı merkezi...).
-                // Sadece iş sürerken otomatik aç; iş yokken dokunma, telefon çalsın.
-                if (jobActive()) h.postDelayed({ answer(kind) }, 3000)
-                else remember("0850 hattı ($masked) arıyor · iş yok, sana bırakıldı")
-            }
-            Kind.PASSENGER -> h.postDelayed({ answer(kind) }, 3000)
+            // Martı hattı (tam numara) ya da yolcunun sohbete yazdığı numara: 3 sn sonra aç.
+            Kind.MARTI, Kind.PASSENGER -> h.postDelayed({ answer(kind) }, 3000)
             Kind.CONTACT -> {
                 val name = contactName(number) ?: "Rehberden biri"
                 reject()
