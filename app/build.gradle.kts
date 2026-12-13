@@ -11,8 +11,8 @@ android {
         applicationId = "com.hakan.tagasistan"
         minSdk = 26
         targetSdk = 34
-        versionCode = 43
-        versionName = "0.9.6"
+        versionCode = 44
+        versionName = "0.9.7"
     }
 
     // İmza anahtarı depoda durmaz: GitHub'daki gizli değerlerden (IMZA_ANAHTARI, IMZA_SIFRESI) derleme
@@ -50,4 +50,7 @@ android {
 dependencies {
     // Ekrandan yazı tanıma (telefonda, internetsiz) — Martı mesajı yazı olarak okunamazsa yedek
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Android Auto: panel (Car App Library) ve araç kartları (NotificationCompat)
+    implementation("androidx.car.app:app:1.4.0")
+    implementation("androidx.core:core-ktx:1.12.0")
 }

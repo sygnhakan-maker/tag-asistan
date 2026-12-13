@@ -106,5 +106,25 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Vardiya: sürüş sırasında ekranı açık tutar" />
         </service>
+
+        <!-- Android Auto: TAG Asistan paneli ve araç kartları -->
+        <service
+            android:name=".CarPanelService"
+            android:exported="true"
+            android:label="TAG Asistan">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.IOT" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name=".CarNotifyReceiver"
+            android:exported="false" />
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="1" />
     </application>
 </manifest>

@@ -159,6 +159,8 @@ class Prefs(private val context: Context) {
     // --- Ses ---
     var speakOffers: Boolean get() = b("speakOffers", true); set(v) = putB("speakOffers", v)
     var speechRate: Float get() = f("speechRate", 1.4f); set(v) = putF("speechRate", v)
+    /** Gizli mod: asistan konuşmaz, bildirim sesi çalar (araçtaki yolcu duymasın). */
+    var discreet: Boolean get() = b("discreet", true); set(v) = putB("discreet", v)
 
     // --- Ekran ---
     var bubble: Boolean get() = b("bubble", true); set(v) = putB("bubble", v)

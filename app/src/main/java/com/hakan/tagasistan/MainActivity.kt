@@ -443,7 +443,7 @@ class MainActivity : Activity() {
         const val SETUP = 0; const val EVAL = 1; const val ACCEPT = 2; const val ARRIVE = 3
         const val ROUTE = 4; const val CALLS = 5; const val AI = 6; const val COVER = 7
         const val SOUND = 8; const val RECORDS = 9; const val UPLOAD = 10; const val BACKUP = 11
-        const val ABOUT = 12
+        const val ABOUT = 12; const val CAR = 13
     }
 
     /** [automation]: yalnız kişisel Martı otomasyonları açıkken görünür. */
@@ -483,9 +483,13 @@ class MainActivity : Activity() {
         SetPage(P.COVER, "Ekran ve ses", "Perde ve baloncuk", Ico.Kind.LOCK,
             "perde kilit ekranı arka plan resim baloncuk balon") {
             "Perde ${onOff(prefs.cover)} · baloncuk ${onOff(prefs.bubble)}" },
-        SetPage(P.SOUND, "Ekran ve ses", "Sesli okuma", Ico.Kind.SPEAKER,
-            "ses konuşma hız sesli oku motor teklif mesaj") {
-            "Teklif okuma ${onOff(prefs.speakOffers)} · hız ${f1(prefs.speechRate)}" },
+        SetPage(P.SOUND, "Ekran ve ses", "Ses ve gizli mod", Ico.Kind.SPEAKER,
+            "ses konuşma hız sesli oku motor teklif mesaj gizli bildirim sesi yolcu duymasın") {
+            if (prefs.discreet) "Gizli mod açık · konuşma yerine bildirim sesi"
+            else "Teklif okuma ${onOff(prefs.speakOffers)} · hız ${f1(prefs.speechRate)}" },
+        SetPage(P.CAR, "Ekran ve ses", "Android Auto", Ico.Kind.WHEEL,
+            "android auto araç ekranı panel kart bildirim") {
+            "Araç: ${Car.label()} · panel ve kartlar (deneme)" },
 
         SetPage(P.RECORDS, "Veri ve sistem", "Kayıt tutucu", Ico.Kind.FILE,
             "kayıt zip debug ekran görüntüsü gizlilik klasör temizle paylaş") {
@@ -555,6 +559,7 @@ class MainActivity : Activity() {
             P.AI -> pageAi(col)
             P.COVER -> pageCover(col)
             P.SOUND -> pageSound(col)
+            P.CAR -> pageCar(col)
             P.RECORDS -> pageRecords(col)
             P.UPLOAD -> pageUpload(col)
             P.BACKUP -> pageBackup(col)
@@ -787,7 +792,13 @@ class MainActivity : Activity() {
     }
 
     private fun pageSound(col: LinearLayout) {
-        col.addView(section("Ne okunsun"))
+        col.addView(section("Gizli mod"))
+        col.addView(sw("Konuşma yerine bildirim sesi çal (araçtaki yolcu duymasın)", prefs.discreet) {
+            prefs.discreet = it; showTab(3)
+        })
+        col.addView(tv("Açıkken asistan hiçbir şey söylemez: iş, ücret, ödeme ve uyarılar yerine telefonun sıradan bildirim sesi çalar. Bir şey olmadıysa (düğme bulunamadı, rota açılmadı) ses iki kez çalar. Bilgiler perdede ve araç ekranında yazılı görünür. Para gelince kasa sesi de çalmaz.", 13f, false, dim))
+        col.addView(button("Bildirim sesini dene", card) { Tones.play(this) })
+        col.addView(section("Ne okunsun (gizli mod kapalıyken)"))
         col.addView(sw("Teklifleri sesli söyle", prefs.speakOffers) { prefs.speakOffers = it })
         col.addView(sw("Yolcu mesajlarını sesli oku", prefs.speakChat) { prefs.speakChat = it })
         col.addView(section("Konuşma"))
@@ -800,6 +811,30 @@ class MainActivity : Activity() {
             try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
             catch (_: Exception) { toast("Ayarlar → Genel yönetim → Metin okuma") }
         })
+    }
+
+    private fun pageCar(col: LinearLayout) {
+        Car.refresh(this)
+        col.addView(tv("Deneme aşaması. Telefon araca bağlıyken: ödeme gelince araç ekranında Haritalar ve müziğin yanında kısa bir kart çıkar; araçtaki uygulama listesinde \"TAG Asistan\" paneli mevcut işi, ödemeyi ve bugünü gösterir (şimdilik yalnız okunur, düğmesiz).", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
+        col.addView(section("Bir kerelik kurulum"))
+        col.addView(tv("Uygulama Play Store'dan kurulmadığı için Android Auto onu ancak şu ayar açıkken gösterir:\n" +
+            "1) Telefonda Ayarlar → Android Auto'yu aç.\n" +
+            "2) En alttaki Sürüm satırına 10 kez dokun, \"Geliştirici ayarları\"na izin ver.\n" +
+            "3) Sağ üst ⋮ → Geliştirici ayarları → \"Bilinmeyen kaynaklar\"ı aç.\n" +
+            "4) Android Auto ayarlarında Başlatıcıyı özelleştir → TAG Asistan'ı işaretle.\n" +
+            "5) Telefonu araçtan çıkarıp yeniden bağla.", 13.5f).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
+        col.addView(button("Android Auto ayarlarını aç", card) {
+            val i = packageManager.getLaunchIntentForPackage("com.google.android.projection.gearhead")
+            try { startActivity(i ?: Intent("com.google.android.projection.gearhead.SETTINGS")) }
+            catch (_: Exception) { toast("Ayarlar → Bağlı cihazlar → Android Auto") }
+        })
+        col.addView(section("Deneme"))
+        col.addView(tv("Araç bağlantısı: ${Car.label()}", 13.5f).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(button("Araç ekranına deneme kartı gönder", blue) {
+            CarNotify.post(this, CarNotify.ID_TEST, "Deneme: araç ekranında bu kartı görüyorsan kartlar çalışıyor.", important = true, force = true)
+            toast("Gönderildi. Araç ekranına bak; telefonda da bildirim olarak görünür.")
+        })
+        col.addView(tv("Kart çıkmazsa: Android Auto bildirim ayarında \"Bildirimleri göster\" açık mı, yukarıdaki kurulum yapıldı mı, bak. Sonucu (çıktı / çıkmadı, panel listede var / yok) bana söyle.", 12.5f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
     }
 
     private fun pageRoute(col: LinearLayout) {

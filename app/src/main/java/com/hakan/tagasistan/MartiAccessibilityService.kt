@@ -222,7 +222,7 @@ class MartiAccessibilityService : AccessibilityService() {
         runner.paused = { f -> flowPaused(f) }
         runner.onEnd = { name, ok, why -> onFlowEnd(name, ok, why) }
         Tracker.restore(this)
-        speaker = Speaker(this) { prefs.speechRate }
+        speaker = Speaker(this, { prefs.speechRate }, { prefs.discreet })
         bubble = Bubble(this, { onBubbleTap() }, { openApp() })
         cover = Cover(this, onPeek = { peek() }, onSwipe = { goMaps() })
         cover?.onPress = { label, action -> coverPress(label, action) }
@@ -499,7 +499,9 @@ class MartiAccessibilityService : AccessibilityService() {
         if (Recorder.isBank(pkg)) {
             val raw = listOf(title, text, big, sub).filter { it.isNotBlank() }.distinct().joinToString(" · ")
             Expenses.fromBankNotification(this, pkg, raw)?.let { msg ->
-                if (msg.contains("geldi")) {
+                CarNotify.post(this, CarNotify.ID_PAY, msg, important = true)
+                if (prefs.discreet) speaker?.say(msg)   // gizli mod: kasa sesi yok, sıradan bildirim sesi
+                else if (msg.contains("geldi")) {
                     // Para geldi: önce yazar kasa sesi, ardından tutar
                     Sounds.cashRegister(this)
                     h.postDelayed({ speaker?.say(msg) }, 1400)
@@ -862,6 +864,8 @@ class MartiAccessibilityService : AccessibilityService() {
             lastVerdict = null
             cancelAccept()
             Recorder.log(this, "YOLCULUK", "Sıradaki iş alındı · ${queued?.summary() ?: "teklif bilgisi yok"}")
+            // Martı sıradaki işi kabul edince zilini susturmuyor: bak, hâlâ çalıyorsa sustur
+            RingWatch.afterQueuedAccept(this)
             speaker?.say("Sıradaki iş alındı. Bu iş bitince ona geçeceğim.")
             if (backToMapsPending) h.postDelayed({ backToMaps() }, 2500)
         }
@@ -2620,7 +2624,7 @@ class MartiAccessibilityService : AccessibilityService() {
             if (car) { t -> MartiScreen.isCarPhotoRequest(t) } else { t -> MartiScreen.isSelfieRequest(t) }
         val wantFront = !car
         val countdown = {
-            speaker?.say("Üç. İki. Bir.") { selfieShootReady = true }
+            speaker?.say("Üç. İki. Bir.", { selfieShootReady = true }, always = true)
             var n = 3
             val tick = object : Runnable {
                 override fun run() {
@@ -3167,6 +3171,14 @@ class MartiAccessibilityService : AccessibilityService() {
             c.render(coverState(now, top))
         } else c.hide()
 
+        // Android Auto paneli: telefon araca bağlıyken perdenin özetini oraya da ver
+        if (now - Car.checkedAt > 30_000) Car.refresh(this)
+        if (Car.connected == true) {
+            CarPanel.publish(
+                if (shift) CarPanel.fromCover(coverState(now, top), todayLine(now)) else CarPanel.Info()
+            )
+        }
+
         // Baloncuk: perde kapalıyken görünür (basınca perde geri gelir)
         if (prefs.bubble && shift && !c.isShown) { bubble?.show(); if (phase == Tracker.Phase.NONE && !offerVisible) showIdle() }
         else bubble?.hide()
@@ -3550,6 +3562,7 @@ class MartiAccessibilityService : AccessibilityService() {
         cover?.hide()
         voice?.cancel()
         speaker?.shutdown()
+        RingWatch.release(this)
         super.onDestroy()
     }
 

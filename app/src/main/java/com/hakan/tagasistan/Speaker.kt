@@ -17,7 +17,13 @@ import java.util.Locale
  * Konuşurken müzik kısılır (ses odağı), asistanın sesi yükseltilir (ses güçlendirici +
  * medya sesi düşükse konuşma süresince %80'e çıkarılır), bitince her şey eski haline döner.
  */
-class Speaker(context: Context, private val rate: () -> Float = { 1.4f }) : TextToSpeech.OnInitListener {
+class Speaker(
+    context: Context,
+    private val rate: () -> Float = { 1.4f },
+    /** true = gizli mod: konuşma yerine bildirim sesi çalınır (yolcu duymasın). */
+    private val quiet: () -> Boolean = { false },
+) : TextToSpeech.OnInitListener {
+    private val appCtx = context.applicationContext
     private val tts = TextToSpeech(context.applicationContext, this)
     private val main = Handler(Looper.getMainLooper())
     private var ready = false
@@ -104,7 +110,7 @@ class Speaker(context: Context, private val rate: () -> Float = { 1.4f }) : Text
             override fun onStop(utteranceId: String?, interrupted: Boolean) { fire(utteranceId) }
         })
         ready = true
-        pending?.let { say(it.first, it.second) }
+        pending?.let { say(it.first, it.second, always = true) }
         pending = null
     }
 
@@ -114,8 +120,21 @@ class Speaker(context: Context, private val rate: () -> Float = { 1.4f }) : Text
         main.post(cb)
     }
 
-    /** [onDone]: konuşma bitince (ya da kesilince) çağrılır. */
-    fun say(text: String, onDone: (() -> Unit)? = null) {
+    /** Gizli modda konuşulmayan son metin (kayıt ve ekranda gösterim için). */
+    var lastQuiet: String = ""
+        private set
+
+    /**
+     * [onDone]: konuşma bitince (ya da kesilince) çağrılır.
+     * [always]: gizli modda da konuş (ör. selfie geri sayımı).
+     */
+    fun say(text: String, onDone: (() -> Unit)? = null, always: Boolean = false) {
+        if (!always && quiet()) {
+            lastQuiet = text
+            Recorder.log(appCtx, "SES", "Gizli mod (bildirim sesi): $text")
+            Tones.play(appCtx, if (Tones.isWarning(text)) 2 else 1, onDone)
+            return
+        }
         if (!ready) {
             pending = text to onDone
             if (onDone != null) main.postDelayed({ if (!ready) onDone() }, 3000)
