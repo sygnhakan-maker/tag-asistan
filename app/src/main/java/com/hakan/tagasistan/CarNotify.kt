@@ -16,7 +16,7 @@ import androidx.core.graphics.drawable.IconCompat
 /**
  * Android Auto ekranındaki kısa kartlar. Android Auto, telefondan gelen bildirimlerden yalnız
  * "mesaj" biçimindekileri (cevapla + okundu işaretli) araç ekranında gösterir; kartlar bu yüzden
- * "TAG Asistan" adlı birinden gelen mesaj gibi hazırlanır. Haritalar ve müzik açıkken üstte belirir.
+ * "Co-Pilot" adlı birinden gelen mesaj gibi hazırlanır. Haritalar ve müzik açıkken üstte belirir.
  *
  * Yalnız telefon araca bağlıyken ([Car.connected]) gönderilir; telefonda ayrıca kalabalık yapmaz.
  */
@@ -50,7 +50,7 @@ object CarNotify {
             channel(ctx)
             val app = ctx.applicationContext
             val me = Person.Builder().setName("Sen").setKey("sen").build()
-            val asistan = Person.Builder().setName("TAG Asistan").setKey("tag")
+            val asistan = Person.Builder().setName("Co-Pilot").setKey("tag")
                 .setIcon(IconCompat.createWithResource(app, R.drawable.ic_launcher)).build()
             val style = NotificationCompat.MessagingStyle(me)
                 .addMessage(text, System.currentTimeMillis(), asistan)
@@ -84,7 +84,7 @@ object CarNotify {
                 // Android Auto, araç uygulamalarının bildirimlerini yalnız CarAppExtender ile uzatılmışsa araç ekranına koyar.
                 .extend(CarAppExtender.Builder()
                     .setImportance(if (important) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_LOW)
-                    .setContentTitle("TAG Asistan")
+                    .setContentTitle("Co-Pilot")
                     .setContentText(text)
                     .setSmallIcon(android.R.drawable.ic_menu_compass)
                     .setContentIntent(open)

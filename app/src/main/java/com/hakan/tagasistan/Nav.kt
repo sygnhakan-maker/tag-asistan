@@ -11,7 +11,7 @@ import java.util.concurrent.Executors
 /**
  * Aktif işin alış ve varış noktaları, Haritalar'da navigasyon başlatma ve kalan mesafe.
  * Koordinat kaynakları (en iyiden kötüye):
- *  1) Martı'nın "Yol Tarifi" bağlantısı (geo:41.02,29.09) — TAG Asistan varsayılan seçilmişse yakalanır.
+ *  1) Martı'nın "Yol Tarifi" bağlantısı (geo:41.02,29.09) — Co-Pilot varsayılan seçilmişse yakalanır.
  *  2) Ekrandaki adresin telefonda konuma çevrilmesi (Geocoder).
  */
 object Nav {

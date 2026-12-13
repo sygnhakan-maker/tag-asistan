@@ -200,7 +200,7 @@ class Prefs(private val context: Context) {
     var lastCarPhotoAt: Long
         get() = sp.getLong("lastCarPhotoAt", 0L)
         set(v) = sp.edit().putLong("lastCarPhotoAt", v).apply()
-    /** Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geldi mi (varsayılan seçilmiş mi). */
+    /** Martı'nın Yol Tarifi bağlantısı Co-Pilot'a geldi mi (varsayılan seçilmiş mi). */
     var linkSeen: Boolean get() = b("linkSeen", false); set(v) = putB("linkSeen", v)
     /** Martı'dan başlayan yolcu aramalarını telefon hoparlörüne al (Android Auto yerine). */
     var callOnSpeaker: Boolean get() = b("callOnSpeaker", true); set(v) = putB("callOnSpeaker", v)

@@ -75,7 +75,7 @@ object Backup {
                 }
             }
         }
-        val s = settings ?: throw IllegalStateException("bu bir TAG Asistan yedeği değil")
+        val s = settings ?: throw IllegalStateException("bu bir Co-Pilot yedeği değil")
         applyPrefs(ctx, s)
         val dir = Store.dataDir(ctx)
         dir.listFiles()?.forEach { it.delete() }

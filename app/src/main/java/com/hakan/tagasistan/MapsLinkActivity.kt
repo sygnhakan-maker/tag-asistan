@@ -6,7 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 
 /**
- * Martı'nın "Yol Tarifi" bağlantısını yakalar (TAG Asistan "Her zaman" seçilmişse).
+ * Martı'nın "Yol Tarifi" bağlantısını yakalar (Co-Pilot "Her zaman" seçilmişse).
  * Bağlantıdaki konumu kaydeder ve Haritalar'da navigasyonu doğrudan o noktaya başlatır.
  * Böylece Haritalar'da önceki yolcunun rotası açık kalsa bile yeni rota onun yerine geçer.
  */

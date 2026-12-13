@@ -15,7 +15,7 @@ import kotlin.math.abs
 /**
  * Her uygulamanın üstünde duran, sürüklenebilir sade asistan baloncuğu.
  * Dokununca perde geri gelir, basılı tutunca uygulama açılır.
- * Üzerinde sadece "Asistan" yazar; rakam ya da uygulama adı göstermez.
+ * Üzerinde sadece "Co-Pilot" yazar; rakam ya da uygulama adı göstermez.
  * Durum, çevresindeki ışık halkasının renginden anlaşılır.
  */
 class Bubble(private val ctx: Context, private val onTap: () -> Unit, private val onLongPress: () -> Unit = {}) {
@@ -41,7 +41,7 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit, private va
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         textSize = 11.5f
         letterSpacing = 0.04f
-        text = "Asistan"
+        text = "Co-Pilot"
         background = bg
         elevation = 8 * density
         setShadowLayer(3f, 0f, 1f, Color.BLACK)

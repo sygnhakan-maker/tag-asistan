@@ -35,7 +35,7 @@
     </queries>
 
     <application
-        android:label="Asistan"
+        android:label="Co-Pilot"
         android:icon="@drawable/ic_launcher"
         android:theme="@android:style/Theme.Material.Light.DarkActionBar"
         android:allowBackup="false">
@@ -53,7 +53,7 @@
         <service
             android:name=".MartiAccessibilityService"
             android:exported="true"
-            android:label="TAG Asistan - teklif okuyucu"
+            android:label="Co-Pilot - teklif okuyucu"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -68,7 +68,7 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
-            android:label="TAG Asistan (rota)"
+            android:label="Co-Pilot (rota)"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -107,11 +107,11 @@
                 android:value="Vardiya: sürüş sırasında ekranı açık tutar" />
         </service>
 
-        <!-- Android Auto: TAG Asistan paneli ve araç kartları -->
+        <!-- Android Auto: Co-Pilot paneli ve araç kartları -->
         <service
             android:name=".CarPanelService"
             android:exported="true"
-            android:label="TAG Asistan">
+            android:label="Co-Pilot">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />
                 <category android:name="androidx.car.app.category.IOT" />

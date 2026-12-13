@@ -30,7 +30,7 @@ import java.util.Locale
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
- * Android Auto'daki TAG Asistan paneli: perdenin araç sürümü.
+ * Android Auto'daki Co-Pilot paneli: perdenin araç sürümü.
  * Solda perde kartına benzeyen büyük görsel (saat, durum, tutar), sağda kısa satırlar, altta en çok iki düğme
  * (perdedeki düğmelerin aynısı: Kabul et / Geç, Adresteyim, Yolcuyu ara, Bitir…).
  * Asistan servisi her perde çiziminde [publish] eder; panel açıksa kendini yeniler.
@@ -39,7 +39,7 @@ object CarPanel {
     class Line(val icon: Ico.Kind, val title: String, val text: String)
 
     class Info(
-        val caption: String = "TAG Asistan",
+        val caption: String = "Co-Pilot",
         val big: String = "Vardiya kapalı",
         val sub: String = "Telefonda vardiyayı başlatınca burada iş bilgileri görünür.",
         val lines: List<Line> = emptyList(),

@@ -210,7 +210,7 @@ object Recorder {
                 // Ayarların özeti
                 val p = Prefs(ctx)
                 val info = buildString {
-                    append("TAG Asistan ${BuildConfigInfo.version(ctx)}\n")
+                    append("Co-Pilot ${BuildConfigInfo.version(ctx)}\n")
                     append("Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n")
                     append("Martı paketi: ${p.martiPackage}\n")
                     append("Eşik (net TL/km): makul ${p.minNetPerKm} · kârlı ${p.goodNetPerKm} · yakıt ${p.fuelTlPerKm}/km (₺${p.fuelPrice}/L, ${p.consumption} L/100) · paket ${p.packageTlPerKm}/km · max yolcu km ${p.maxPickupKm}\n")

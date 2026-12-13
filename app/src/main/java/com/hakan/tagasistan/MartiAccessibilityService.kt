@@ -26,7 +26,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * TAG Asistan'ın beyni.
+ * Co-Pilot'un beyni.
  *  - Martı teklif ekranını okur, kârlı / makul / zarar diye söyler; güvenli otomatik kabul.
  *  - Yolculuğu baştan sona izler: kabul, Adresteyim, kod, yolcu alındı, bitti, iptal, sıradaki iş.
  *  - Martı'daki işleri adım adım akışlarla yapar ([FlowRunner]): her adım kontrol edilir,

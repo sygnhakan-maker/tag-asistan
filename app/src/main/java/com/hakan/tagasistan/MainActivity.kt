@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         }
         brand.addView(logo, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) })
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        names.addView(tv("TAG Asistan", 18f).apply { typeface = Ui.MEDIUM })
+        names.addView(tv("Co-Pilot", 18f).apply { typeface = Ui.MEDIUM })
         names.addView(tv("Sürücü asistanı · ${BuildConfigInfo.version(this)}", 12.5f, false, dim))
         brand.addView(names, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(brand)
@@ -632,9 +632,9 @@ class MainActivity : Activity() {
 
     private fun pageSetup(col: LinearLayout) {
         col.addView(section("Gerekli"))
-        col.addView(button("1) Erişilebilirlik: Asistan'ı aç", card) {
+        col.addView(button("1) Erişilebilirlik: Co-Pilot'u aç", card) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            toast("Yüklü uygulamalar → TAG Asistan → Aç")
+            toast("Yüklü uygulamalar → Co-Pilot → Aç")
         })
         col.addView(button("2) İzinleri ver (konum, arama, rehber, SMS, mikrofon, bildirim)", card) { askPermissions() })
         col.addView(section("Önerilen"))
@@ -786,7 +786,7 @@ class MainActivity : Activity() {
             })
         }
         col.addView(section("Baloncuk"))
-        col.addView(sw("Yüzen 'Asistan' baloncuğu (sadece vardiya açıkken)", prefs.bubble) {
+        col.addView(sw("Yüzen 'Co-Pilot' baloncuğu (sadece vardiya açıkken)", prefs.bubble) {
             prefs.bubble = it; MartiAccessibilityService.instance?.applyPrefs()
         })
     }
@@ -815,13 +815,13 @@ class MainActivity : Activity() {
 
     private fun pageCar(col: LinearLayout) {
         Car.refresh(this)
-        col.addView(tv("Deneme aşaması. Telefon araca bağlıyken: ödeme gelince araç ekranında Haritalar ve müziğin yanında kısa bir kart çıkar; araçtaki uygulama listesinde \"TAG Asistan\" paneli mevcut işi, ödemeyi ve bugünü gösterir (şimdilik yalnız okunur, düğmesiz).", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
+        col.addView(tv("Deneme aşaması. Telefon araca bağlıyken: ödeme gelince araç ekranında Haritalar ve müziğin yanında kısa bir kart çıkar; araçtaki uygulama listesinde \"Co-Pilot\" paneli mevcut işi, ödemeyi ve bugünü gösterir (şimdilik yalnız okunur, düğmesiz).", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
         col.addView(section("Bir kerelik kurulum"))
         col.addView(tv("Uygulama Play Store'dan kurulmadığı için Android Auto onu ancak şu ayar açıkken gösterir:\n" +
             "1) Telefonda Ayarlar → Android Auto'yu aç.\n" +
             "2) En alttaki Sürüm satırına 10 kez dokun, \"Geliştirici ayarları\"na izin ver.\n" +
             "3) Sağ üst ⋮ → Geliştirici ayarları → \"Bilinmeyen kaynaklar\"ı aç.\n" +
-            "4) Android Auto ayarlarında Başlatıcıyı özelleştir → TAG Asistan'ı işaretle.\n" +
+            "4) Android Auto ayarlarında Başlatıcıyı özelleştir → Co-Pilot'u işaretle.\n" +
             "5) Telefonu araçtan çıkarıp yeniden bağla.", 13.5f).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
         col.addView(button("Android Auto ayarlarını aç", card) {
             val i = packageManager.getLaunchIntentForPackage("com.google.android.projection.gearhead")
@@ -845,8 +845,8 @@ class MainActivity : Activity() {
         col.addView(tv("Asistan kendi rota planı yapmaz: Martı'daki Yol Tarifi'ne basar, Haritalar'ın açtığı rotayı başlatır. Rotayı Haritalar seçer.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
         col.addView(section("Önerilen: kesin konum"))
         col.addView(tv(
-            if (prefs.linkSeen) "Martı'nın Yol Tarifi bağlantısı TAG Asistan'a geliyor: navigasyon Martı'nın konumuna doğrudan başlar (Android Auto'da da) ve otomatik Adresteyim tam konuma göre çalışır."
-            else "Martı'da Yol Tarifi'ne bir kez kendin bas; çıkan listede \"TAG Asistan (rota)\" ve \"Her zaman\" seç. Böylece navigasyon Martı'nın kesin konumuna doğrudan başlar (Android Auto'da araç ekranında Başlat'a basmak gerekmez) ve otomatik Adresteyim tam konuma göre çalışır. Seçilmezse Martı Haritalar'ı kendisi açar, asistan Başla'ya basar.",
+            if (prefs.linkSeen) "Martı'nın Yol Tarifi bağlantısı Co-Pilot'a geliyor: navigasyon Martı'nın konumuna doğrudan başlar (Android Auto'da da) ve otomatik Adresteyim tam konuma göre çalışır."
+            else "Martı'da Yol Tarifi'ne bir kez kendin bas; çıkan listede \"Co-Pilot (rota)\" ve \"Her zaman\" seç. Böylece navigasyon Martı'nın kesin konumuna doğrudan başlar (Android Auto'da araç ekranında Başlat'a basmak gerekmez) ve otomatik Adresteyim tam konuma göre çalışır. Seçilmezse Martı Haritalar'ı kendisi açar, asistan Başla'ya basar.",
             13.5f).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
     }
 
@@ -893,7 +893,7 @@ class MainActivity : Activity() {
 
     private fun pageAbout(col: LinearLayout) {
         col.addView(section("Sürüm"))
-        col.addView(tv("TAG Asistan ${BuildConfigInfo.version(this)}", 15f).apply { setPadding(0, dp(10), 0, 0) })
+        col.addView(tv("Co-Pilot ${BuildConfigInfo.version(this)}", 15f).apply { setPadding(0, dp(10), 0, 0) })
         col.addView(button("Güncellemeleri kontrol et", card) { checkUpdate(true) })
         col.addView(section("Tanılama · son görülen uygulamalar"))
         col.addView(tv(prefs.lastPackages.ifBlank { "-" }, 12f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
@@ -1137,7 +1137,7 @@ class MainActivity : Activity() {
     private fun openAsistanFolder() {
         // Klasör henüz yoksa açılamaz: içine küçük bir bilgi dosyası yaz.
         PublicFiles.save(this, PublicFiles.REPORTS, "okubeni.txt", "text/plain") {
-            it.write("TAG Asistan raporları bu klasöre, kayıt zip dosyaları Debug klasörüne yazılır.\n".toByteArray())
+            it.write("Co-Pilot raporları bu klasöre, kayıt zip dosyaları Debug klasörüne yazılır.\n".toByteArray())
         }
         val dir = android.provider.DocumentsContract.buildDocumentUri(
             "com.android.externalstorage.documents", "primary:Documents/Asistan")
