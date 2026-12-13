@@ -1205,6 +1205,107 @@ class MartiAccessibilityService : AccessibilityService() {
         }
     }
 
+    // ------------------------------------------------------------------ toparlama ("açtığını kapat")
+    // Kural: her iş tek bir dinlenme hâline döner: Martı'nın ana yolculuk paneli + perde, Haritalar arkada.
+    // Asistanın açtığı sohbet, kod ekranı, pencere ve telefon ekranı iş bitince kapatılır; Haritalar kapatılmaz.
+    // (14.12 kaydı: Adresteyim'den sonra açık bırakılan kod ekranı "Yolcuyu ara"yı bulunamaz yaptı.)
+
+    private fun tidyLog(s: String) = Recorder.log(this, "TOPARLA", s)
+
+    /** Mesaj gönderildi / okundu: sohbeti kapatıp ana panele döner. */
+    private fun closeChatStep(why: String) = Step("Sohbeti kapat",
+        act = {
+            if (martiTop() && MartiScreen.isChat(mt())) {
+                tidyLog("Sohbet kapatıldı ($why)")
+                ourClickAt = System.currentTimeMillis()
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+        },
+        done = { !martiTop() || !MartiScreen.isChat(mt()) }, doneMs = 2500, tries = 2, optional = true)
+
+    /** Navigasyon sürüyor mu (yolculuk varken son 10 dk içinde Haritalar'da rota görüldü). */
+    private fun navActive() = phase != Tracker.Phase.NONE && System.currentTimeMillis() - lastMapsNavAt < 10 * 60_000
+
+    /**
+     * İş bitti: Martı'daki alt ekranları (sohbet, kod ekranı, planlayıcı, pencere) ve telefon uygulamasını kapatır,
+     * sonra navigasyon varsa Haritalar'ı, yoksa Martı'yı öne alır. [maps] = false: Haritalar'a dönülmez
+     * (ardından perdede kod kartı açılacaksa).
+     */
+    private fun tidySteps(why: String, maps: Boolean = true): List<Step> {
+        var phoneTries = 0
+        return listOf(
+            Step("Toparla: telefon",
+                act = {
+                    val top = topPackage()
+                    if (isCallScreen(top) && !inCall()) {
+                        if (phoneTries++ == 0) tidyLog("Telefon ekranı kapatıldı ($why)")
+                        ourClickAt = System.currentTimeMillis()
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                    }
+                },
+                done = { inCall() || !isCallScreen(topPackage()) }, doneMs = 2000, tries = 3, optional = true),
+            Step("Toparla: Martı",
+                act = {
+                    val t = mt()
+                    if (martiTop() && !MartiScreen.isTripSheet(t)) {
+                        val what = when {
+                            MartiScreen.isCodeScreen(t) -> "kod ekranı"
+                            MartiScreen.isChat(t) -> "sohbet"
+                            MartiScreen.isPlanner(t) -> "planlayıcı"
+                            MartiScreen.isPrefsDialog(t) || MartiScreen.isFinishConfirm(t) -> "pencere"
+                            else -> null
+                        }
+                        if (what != null) {
+                            tidyLog("Martı'da $what kapatıldı ($why)")
+                            if (MartiScreen.isCodeScreen(t)) {
+                                ourClickAt = System.currentTimeMillis(); performGlobalAction(GLOBAL_ACTION_BACK)
+                            } else leaveSubScreens()
+                        }
+                    }
+                },
+                done = {
+                    val t = mt()
+                    !martiTop() || MartiScreen.isTripSheet(t) ||
+                        !(MartiScreen.isCodeScreen(t) || MartiScreen.isChat(t) || MartiScreen.isPlanner(t) ||
+                            MartiScreen.isPrefsDialog(t) || MartiScreen.isFinishConfirm(t))
+                },
+                doneMs = 2500, tries = 3, optional = true),
+            Step("Toparla: öne",
+                act = {
+                    val top = topPackage()
+                    if (inCall()) { /* görüşme sürüyor: ekrana dokunma */ }
+                    else if (maps && navActive()) {
+                        if (top != MAPS) { tidyLog("Haritalar öne alındı ($why)"); launch(MAPS, "Haritalar") }
+                    } else if (phase != Tracker.Phase.NONE && !martiTop() && top != MAPS) bringMarti()
+                }, optional = true),
+        )
+    }
+
+    /**
+     * Bekçi: akış yokken Martı'da bir alt ekran (sohbet, kod ekranı, planlayıcı) 10 sn'den uzun açık kalırsa kapatır.
+     * Sen Martı'yı elle kullanıyorsan (son 60 sn'de dokunduysan, perdeyi kaldırdıysan) dokunmaz.
+     */
+    private var strayAt = 0L
+    private fun tidyWatch(now: Long) {
+        val quiet = !runner.busy && phase != Tracker.Phase.NONE && martiTop() && !inCall() && !martiNeedsUser &&
+            now >= peekUntil && now - lastUserTouchAt > 60_000 && now - lastChatReadAt > 10_000
+        val t = if (quiet) mt() else emptyList()
+        val what = when {
+            !quiet || MartiScreen.isTripSheet(t) -> null
+            MartiScreen.isCodeScreen(t) -> "kod ekranı"
+            MartiScreen.isChat(t) -> "sohbet"
+            MartiScreen.isPlanner(t) -> "planlayıcı"
+            else -> null
+        }
+        if (what == null) { strayAt = 0L; return }
+        if (strayAt == 0L) { strayAt = now; h.postDelayed(coverRefresh, 10_500); return }
+        if (now - strayAt < 10_000) return
+        strayAt = 0L
+        tidyLog("Açık kalan $what kapatıldı (bekçi)")
+        ourClickAt = now
+        performGlobalAction(GLOBAL_ACTION_BACK)
+    }
+
     /** "Yolculuk sona erdi" ekranını sol üstteki geri düğmesiyle kapatır. */
     private fun closeFinished(root: AccessibilityNodeInfo): Boolean {
         val back = findNodeBy(root) { n ->
@@ -1282,7 +1383,7 @@ class MartiAccessibilityService : AccessibilityService() {
             }, readyMs = 95_000, optional = true)
             steps += passengerCallSteps("kabul")
         }
-        if (mode == 2 || mode == 3 || mode == 4) steps += sheetSteps(optional = true)
+        steps += tidySteps("kabul sonrası")
         runner.start(Flow(FLOW_NEXT, 2, steps, onFail = { s ->
             passengerCallActive = false
             Recorder.log(this, "ASISTAN", "Kabul sonrası akış durdu: $s")
@@ -1874,7 +1975,7 @@ class MartiAccessibilityService : AccessibilityService() {
             Step("Arama bitti", ready = { !inCall() && System.currentTimeMillis() - callSeenAt > 3000 },
                 readyMs = 10 * 60_000L, optional = true,
                 act = { Recorder.log(this, "ARAMA", "Arama bitti ($why)"); sayStatus("") }),
-        ) + sheetSteps(optional = true)
+        ) + tidySteps("arama bitti")
     }
 
     /** Yolcuya yaklaşınca ya da perdeden: Adresteyim → (ara) → kodu iste. */
@@ -1912,21 +2013,12 @@ class MartiAccessibilityService : AccessibilityService() {
         h.removeCallbacks(acceptReplyCheck)
                     h.postDelayed(arriveReplyCheck, replyWaitMs())
                 })
-                steps += sheetSteps(optional = true)
             }
         }
-        // Martı'nın kod ekranını arkada aç (perde üstte kalır), sonra perdede kod kartını aç
-        steps += Step("Kod ekranı (Martı)",
-            ready = { val t = mt(); MartiScreen.isCodeScreen(t) || MartiScreen.hasCodeButton(t) },
-            act = {
-                val r = martiRoot()
-                if (r != null && !MartiScreen.isCodeScreen(textsOf(r))) {
-                    ourClickAt = System.currentTimeMillis()
-                    clickByText(r, "Kodu Gir", exact = true)
-                }
-            },
-            done = { MartiScreen.isCodeScreen(mt()) },
-            readyMs = 6000, doneMs = 3000, tries = 2, optional = true)
+        // Martı'nın kod ekranı burada AÇILMAZ: açık kalınca "Yolcuyu ara" bulunamıyordu (14.12 kaydı).
+        // Kod girilince [submitCode] "Kodu Gir"e kendisi basar. Adresteyim'den sonra Martı kod ekranını
+        // kendiliğinden açtıysa toparlama kapatır.
+        steps += tidySteps("adresteyim", maps = false)
         steps += Step("Kodu iste", act = { askCode() })
         runner.start(Flow(FLOW_ARRIVE, 3, steps, onFail = { s ->
             arriveStarted = false
@@ -2166,6 +2258,9 @@ class MartiAccessibilityService : AccessibilityService() {
                     } else Recorder.log(this, "SOHBET", "Mesaj gönderilemedi")
                 }
             }),
+            // Cevap gelirse Martı bildirim gönderir; asistan sohbeti o zaman yeniden açıp okur
+            Step("Gönderildi mi", ready = { !chatBoxHas(msg) || msg.isEmpty() }, readyMs = 2500, optional = true),
+            closeChatStep("mesaj gönderildi"),
         )
     }
 
@@ -2249,10 +2344,14 @@ class MartiAccessibilityService : AccessibilityService() {
         if (now - lastChatReadAt < 8000) return
         chatReadPending = false
         lastChatReadAt = now
-        if (MartiScreen.isChat(mt())) return
-        runner.start(Flow(FLOW_CHAT, 1, sheetSteps(optional = true) + listOf(
+        var openedAt = 0L
+        runner.start(Flow(FLOW_CHAT, 1, sheetSteps(optional = true, chatOk = true) + listOf(
             Step("Sohbet aç", act = { chatOpenTry = 0; openChat() }, done = { MartiScreen.isChat(mt()) }, doneMs = 2500, tries = 3, optional = true),
-        )))
+            // Mesajlar sohbet ekranı görününce okunur (gerekirse ekran görüntüsünden); okumaya süre tanı
+            Step("Mesajı oku", act = { openedAt = System.currentTimeMillis() },
+                done = { System.currentTimeMillis() - openedAt > 4500 }, doneMs = 6000, tries = 1, optional = true),
+            closeChatStep("mesaj okundu"),
+        ) + tidySteps("mesaj okundu")))
     }
 
     /** Sohbet ekranı görüldü: yeni yolcu mesajlarını işle. */
@@ -3172,6 +3271,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun refreshCover() {
         val c = cover ?: return
         val now = System.currentTimeMillis()
+        if (Features.MARTI_AUTOMATION && KeepAwakeService.running) tidyWatch(now)
         val top = topPackage()
         val shift = KeepAwakeService.running
         val selfieOn = photoRunning()
