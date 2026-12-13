@@ -132,6 +132,8 @@ class MartiAccessibilityService : AccessibilityService() {
     private var selfieFailedAt = 0L
     private var selfieShootReady = false
     private var carPhotoSaidAt = 0L
+    private var carStartedAt = 0L
+    private var carFailedAt = 0L
     private var shiftWasRunning = false
 
     // --- perde
@@ -182,7 +184,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 val t = mt()
                 when {
                     phase != Tracker.Phase.NONE -> Recorder.log(this, "VARDİYA", "Aktif iş var, durum değiştirilmedi")
-                    isSelfieish(t) || runner.isRunning(FLOW_SELFIE) ->
+                    isSelfieish(t) || MartiScreen.isCarPhotoRequest(t) || photoRunning() ->
                         Recorder.log(this, "VARDİYA", "Selfie isteniyor, Müsait selfie'den sonra")
                     runner.busy -> h.postDelayed({ if (phase == Tracker.Phase.NONE && !runner.busy) startSetAvailable(true) }, 4000)
                     else -> startSetAvailable(true)
@@ -600,10 +602,10 @@ class MartiAccessibilityService : AccessibilityService() {
      * selfie (otomatik selfie kapalıysa ya da az önce olmadıysa).
      */
     private fun needsUser(t: List<String>): Boolean {
-        if (MartiScreen.isCarPhotoRequest(t)) return true
+        if (photoRunning()) return false
+        if (MartiScreen.isCarPhotoRequest(t)) return !(carAutoOk() && System.currentTimeMillis() - carStartedAt > 25_000)
         if (!isSelfieish(t)) return false
-        val selfieRunning = runner.isRunning(FLOW_SELFIE)
-        if (MartiScreen.isCamera(t) && !MartiScreen.isFrontCamera(t) && !selfieRunning) return true
+        if (MartiScreen.isCamera(t) && !MartiScreen.isFrontCamera(t)) return !carAutoOk()
         return !selfieAutoOk()
     }
 
@@ -639,12 +641,13 @@ class MartiAccessibilityService : AccessibilityService() {
         martiNeedsUser = needsUser(texts)
 
         if (texts.any { it.contains("meşgule çekildi", true) }) available = false
-        if (MartiScreen.isCarPhotoRequest(texts) || (MartiScreen.isCamera(texts) && !MartiScreen.isFrontCamera(texts) && !runner.isRunning(FLOW_SELFIE))) {
+        if (photoRunning()) return   // selfie / araç fotoğrafı akışı ekranı kendisi yürütüyor
+        if (MartiScreen.isCarPhotoRequest(texts) || (MartiScreen.isCamera(texts) && !MartiScreen.isFrontCamera(texts))) {
             onCarPhoto(root, pkg)
             return
         }
         if (isSelfieish(texts)) {
-            if (!runner.isRunning(FLOW_SELFIE) && selfieAutoOk() && now - selfieStartedAt > 25_000 &&
+            if (selfieAutoOk() && now - selfieStartedAt > 25_000 &&
                 (MartiScreen.isSelfieRequest(texts) || (MartiScreen.isCamera(texts) && MartiScreen.isFrontCamera(texts)))
             ) {
                 Recorder.tree(this, root, pkg, "selfie")
@@ -1857,114 +1860,188 @@ class MartiAccessibilityService : AccessibilityService() {
         return m.ifEmpty { top }
     }
 
+    /** Selfie ya da araç fotoğrafı akışı sürüyor mu. */
+    private fun photoRunning() = runner.isRunning(FLOW_SELFIE) || runner.isRunning(FLOW_CAR)
+
+    private fun carAutoOk(): Boolean =
+        Features.MARTI_AUTOMATION && prefs.autoCarPhoto && KeepAwakeService.running &&
+            System.currentTimeMillis() - carFailedAt > 120_000
+
+    /** Çekimden sonra Martı'nın "Devam Et" / "Yolculuğa Hazırım" / "Yükle" düğmesi. */
+    private fun clickPhotoContinue(): Boolean {
+        val r = martiRoot() ?: return false
+        if (!MartiScreen.isPhotoContinue(textsOf(r))) return false
+        for (label in listOf("Yolculuğa Hazırım", "Devam Et", "Yükle", "Devam")) {
+            if (clickByText(r, label, exact = true)) {
+                Recorder.log(this, "FOTOĞRAF", "$label düğmesine basıldı")
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun startSelfie() = startPhoto(car = false)
+
     /**
-     * Selfie doğrulaması perdeden çıkmadan: Fotoğraf Çek → kamera açılınca perdenin ortası şeffaflaşır
-     * (yüzünü görürsün) → "Üç, iki, bir" → çekim → Kullan → Yolculuğa Hazırım → Müsait.
+     * Selfie ya da araç fotoğrafı, perdeden çıkmadan:
+     * Fotoğraf Çek → kamera (selfie: ön, araç: arka) → perdenin ortası şeffaflaşır →
+     * selfie'de "Üç, iki, bir" ile kendiliğinden, araçta sen "Çek"e basınca → çekim →
+     * Kullan → Devam Et / Yolculuğa Hazırım → (selfie'den sonra araç fotoğrafı istenirse o başlar) → Müsait.
      */
-    private fun startSelfie() {
-        selfieStartedAt = System.currentTimeMillis()
+    private fun startPhoto(car: Boolean) {
+        val flowName = if (car) FLOW_CAR else FLOW_SELFIE
+        val tag = if (car) "ARAÇ FOTO" else "SELFIE"
+        if (car) carStartedAt = System.currentTimeMillis() else selfieStartedAt = System.currentTimeMillis()
         selfieShootReady = false
-        speaker?.say("Martı selfie istiyor. Ben hallediyorum, telefona bak.")
+        martiNeedsUser = false
+        speaker?.say(
+            if (car) "Martı araç fotoğrafı istiyor. Güvenli bir yerde dur, arabanın önüne geç. Plaka görününce Çek'e bas."
+            else "Martı selfie istiyor. Ben hallediyorum, telefona bak."
+        )
+        val isRequest: (List<String>) -> Boolean =
+            if (car) { t -> MartiScreen.isCarPhotoRequest(t) } else { t -> MartiScreen.isSelfieRequest(t) }
+        val wantFront = !car
+        val countdown = {
+            speaker?.say("Üç. İki. Bir.") { selfieShootReady = true }
+            var n = 3
+            val tick = object : Runnable {
+                override fun run() {
+                    if (n <= 0 || !runner.isRunning(flowName)) return
+                    cover?.setSelfieInfo("Çekiliyor: $n"); n--; h.postDelayed(this, 700)
+                }
+            }
+            h.post(tick)
+        }
         val steps = listOf(
             Step("Kamerayı aç",
-                ready = { val t = camTexts(); MartiScreen.isSelfieRequest(t) || MartiScreen.isCamera(t) },
+                ready = { val t = camTexts(); isRequest(t) || MartiScreen.isCamera(t) },
                 act = {
                     val r = martiRoot()
                     val t = textsOf(r)
                     if (r != null && !MartiScreen.isCamera(t)) {
                         val ok = clickByText(r, "Fotoğraf Çek", exact = true) ||
-                            findNodeWhere(r) { s ->
+                            (!car && findNodeWhere(r) { s ->
                                 s.length < 30 && !s.contains("gerekli", true) &&
                                     (s.contains("Selfie", true) || s.contains("Doğrula", true) || s.equals("Devam", true) || s.equals("Tamam", true))
-                            }?.let { clickNode(it) } == true
-                        Recorder.log(this, "SELFIE", "Kamera açılıyor: ${if (ok) "basıldı" else "düğme yok"}")
+                            }?.let { clickNode(it) } == true)
+                        Recorder.log(this, tag, "Kamera açılıyor: ${if (ok) "basıldı" else "düğme yok"}")
                     }
                 },
                 done = { MartiScreen.isCamera(camTexts()) },
                 readyMs = 6000, doneMs = 5000, tries = 3),
-            Step("Ön kamera",
+            Step(if (car) "Arka kamera" else "Ön kamera",
                 act = {
                     val t = camTexts()
-                    if (!MartiScreen.isFrontCamera(t)) rootOf(topPackage())?.let { r ->
-                        findNodeWhere(r) { it.contains("Ön kameraya geç", true) }?.let { clickNode(it) }
+                    if (MartiScreen.isFrontCamera(t) != wantFront) rootOf(topPackage())?.let { r ->
+                        val label = if (wantFront) "Ön kameraya geç" else "Arka kameraya geç"
+                        findNodeWhere(r) { it.contains(label, true) }?.let { clickNode(it) }
                     }
                 },
-                done = { MartiScreen.isFrontCamera(camTexts()) }, doneMs = 2500, tries = 2, optional = true),
+                done = { MartiScreen.isFrontCamera(camTexts()) == wantFront }, doneMs = 2500, tries = 2, optional = true),
             Step("Hazırlan",
                 act = {
-                    cover?.openSelfie("Selfie", "Telefona bak, yüzün ortada olsun", listOf(
-                        Cover.Btn("Şimdi çek", null, Cover.GREEN) { selfieShootReady = true },
-                        Cover.Btn("Kendim çekerim", null, Cover.GRAY) { selfieGiveUp("sen istedin") },
-                    ))
+                    if (car) {
+                        cover?.openSelfie("Araç fotoğrafı", "Plaka net, aracın tamamı kadrajda olsun", listOf(
+                            Cover.Btn("Çek", null, Cover.GREEN) { countdown() },
+                            Cover.Btn("Kendim çekerim", null, Cover.GRAY) { photoGiveUp(true, "sen istedin") },
+                        ))
+                    } else {
+                        cover?.openSelfie("Selfie", "Telefona bak, yüzün ortada olsun", listOf(
+                            Cover.Btn("Şimdi çek", null, Cover.GREEN) { selfieShootReady = true },
+                            Cover.Btn("Kendim çekerim", null, Cover.GRAY) { photoGiveUp(false, "sen istedin") },
+                        ))
+                        h.postDelayed({ if (runner.isRunning(flowName)) countdown() }, 1500)
+                    }
                     refreshCover()
-                    h.postDelayed({
-                        if (!runner.isRunning(FLOW_SELFIE)) return@postDelayed
-                        speaker?.say("Üç. İki. Bir.") { selfieShootReady = true }
-                        var n = 3
-                        val tick = object : Runnable {
-                            override fun run() {
-                                if (n <= 0 || !runner.isRunning(FLOW_SELFIE)) return
-                                cover?.setSelfieInfo("Çekiliyor: $n"); n--; h.postDelayed(this, 700)
-                            }
-                        }
-                        h.post(tick)
-                    }, 1500)
                 },
-                done = { selfieShootReady }, doneMs = 15_000, tries = 1),
+                // Araçta kameranın kendi deklanşörüne basarsan da olur: onay ekranı gelince geçer
+                done = { selfieShootReady || (car && mt().let { MartiScreen.isPhotoConfirm(it) || MartiScreen.isPhotoContinue(it) }) },
+                doneMs = if (car) 240_000 else 15_000, tries = 1),
             Step("Çek",
                 act = {
-                    val n = cameraShutter()
-                    if (n != null && clickNode(n)) Recorder.log(this, "SELFIE", "Deklanşöre basıldı")
-                    else Recorder.log(this, "SELFIE", "Deklanşör bulunamadı")
+                    if (MartiScreen.isCamera(camTexts())) {
+                        val n = cameraShutter()
+                        if (n != null && clickNode(n)) Recorder.log(this, tag, "Deklanşöre basıldı")
+                        else Recorder.log(this, tag, "Deklanşör bulunamadı")
+                    }
                 },
-                done = { val t = camTexts(); MartiScreen.isPhotoConfirm(t) || MartiScreen.isSelfieReady(t) || !MartiScreen.isCamera(t) },
+                done = { val t = camTexts(); MartiScreen.isPhotoConfirm(t) || MartiScreen.isPhotoContinue(t) || !MartiScreen.isCamera(t) },
                 doneMs = 6000, tries = 2),
+            // "Kullan" önce gri gelir (resim yükleniyor), etkinleşince basılır
             Step("Kullan",
                 ready = {
                     cover?.closeSelfie()
                     val r = martiRoot()
                     val t = textsOf(r)
-                    MartiScreen.isSelfieReady(t) || MartiScreen.isHome(t) ||
+                    MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) ||
                         (MartiScreen.isPhotoConfirm(t) && r?.let { findNode(it, "Kullan", exact = true) }?.let { n ->
                             var c: AccessibilityNodeInfo? = n; var d = 0
                             while (c != null && !c.isClickable && d < 4) { c = c.parent; d++ }
                             (c ?: n).isEnabled
                         } == true)
                 },
-                act = { martiRoot()?.let { r -> if (MartiScreen.isPhotoConfirm(textsOf(r))) clickByText(r, "Kullan", exact = true) } },
-                done = { val t = mt(); MartiScreen.isSelfieReady(t) || MartiScreen.isHome(t) || !isSelfieish(t) },
-                readyMs = 20_000, doneMs = 8000, tries = 2),
-            Step("Yolculuğa Hazırım",
-                ready = { val t = mt(); MartiScreen.isSelfieReady(t) || MartiScreen.isHome(t) || !isSelfieish(t) },
-                act = { martiRoot()?.let { r -> if (MartiScreen.isSelfieReady(textsOf(r))) clickByText(r, "Yolculuğa Hazırım", exact = true) } },
-                done = { !MartiScreen.isSelfieReady(mt()) }, readyMs = 10_000, doneMs = 5000, tries = 2, optional = true),
-            Step("Müsait",
-                ready = { MartiScreen.isHome(mt()) }, readyMs = 6000, optional = true,
                 act = {
-                    martiRoot()?.let { r -> if (clickByText(r, "Müsait", exact = true)) available = true }
-                    Recorder.log(this, "SELFIE", "Selfie tamam")
-                    speaker?.say("Selfie tamam." + if (available == true) " Müsaitsin." else "")
+                    martiRoot()?.let { r ->
+                        if (MartiScreen.isPhotoConfirm(textsOf(r)) && clickByText(r, "Kullan", exact = true))
+                            Recorder.log(this, tag, "Kullan'a basıldı")
+                    }
+                },
+                done = { val t = mt(); MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) || (!MartiScreen.isPhotoConfirm(t) && !isSelfieish(t)) },
+                readyMs = 20_000, doneMs = 8000, tries = 2),
+            // Selfie'den sonra "Devam Et", araç fotoğrafından sonra "Yolculuğa Hazırım" gelir
+            Step("Devam Et",
+                ready = { val t = mt(); MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) || !isSelfieish(t) },
+                act = { clickPhotoContinue() },
+                done = { !MartiScreen.isPhotoContinue(mt()) }, readyMs = 10_000, doneMs = 4000, tries = 3, optional = true),
+            Step("Müsait",
+                ready = { val t = mt(); MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t) },
+                readyMs = 8000, optional = true,
+                act = {
+                    val t = mt()
+                    if (!car && MartiScreen.isCarPhotoRequest(t)) {
+                        Recorder.log(this, tag, "Selfie tamam, sırada araç fotoğrafı")
+                    } else {
+                        martiRoot()?.let { r -> if (clickByText(r, "Müsait", exact = true)) available = true }
+                        Recorder.log(this, tag, if (car) "Araç fotoğrafı tamam" else "Selfie tamam")
+                        speaker?.say((if (car) "Araç fotoğrafı tamam." else "Selfie tamam.") + if (available == true) " Müsaitsin." else "")
+                    }
                 }),
         )
-        runner.start(Flow(FLOW_SELFIE, 5, steps,
-            onFail = { st -> selfieGiveUp(st) },
-            onDone = { cover?.closeSelfie(); scheduleCover() }), force = true)
+        runner.start(Flow(flowName, 5, steps,
+            onFail = { st -> photoGiveUp(car, st) },
+            onDone = {
+                cover?.closeSelfie()
+                scheduleCover()
+                // Selfie'nin hemen ardından araç fotoğrafı istendiyse onu başlat
+                if (!car) h.postDelayed({
+                    val r = martiRoot()
+                    if (r != null && MartiScreen.isCarPhotoRequest(textsOf(r))) onCarPhoto(r, r.packageName?.toString() ?: "")
+                }, 700)
+            }), force = true)
     }
 
-    private fun selfieGiveUp(why: String) {
-        runner.stop("selfie: $why")
+    private fun photoGiveUp(car: Boolean, why: String) {
+        runner.stop("${if (car) "araç fotoğrafı" else "selfie"}: $why")
         cover?.closeSelfie()
-        selfieFailedAt = System.currentTimeMillis()
-        Recorder.log(this, "SELFIE", "Otomatik selfie bırakıldı: $why")
-        speaker?.say("Selfie'yi kendin çek. Martı'yı gösteriyorum.")
+        if (car) carFailedAt = System.currentTimeMillis() else selfieFailedAt = System.currentTimeMillis()
+        Recorder.log(this, if (car) "ARAÇ FOTO" else "SELFIE", "Otomatik çekim bırakıldı: $why")
+        speaker?.say(if (car) "Araç fotoğrafını kendin çek. Martı'yı gösteriyorum." else "Selfie'yi kendin çek. Martı'yı gösteriyorum.")
         martiNeedsUser = true
         refreshCover()
     }
 
-    /** Araç fotoğrafı: arabanın önüne geçip arka kamerayla çekmen gerek, perde kalkar. */
+    /** Araç fotoğrafı: otomatik açıksa perdeden çekilir; kapalıysa perde kalkar, sen çekersin. */
     private fun onCarPhoto(root: AccessibilityNodeInfo, pkg: String) {
-        martiNeedsUser = true
+        if (photoRunning()) return
         val now = System.currentTimeMillis()
+        if (carAutoOk() && now - carStartedAt > 25_000) {
+            prefs.lastCarPhotoAt = now
+            Recorder.tree(this, root, pkg, "arac_fotografi")
+            Recorder.log(this, "ARAÇ FOTO", "Martı araç fotoğrafı istiyor, otomatik başlıyor")
+            startPhoto(car = true)
+            return
+        }
+        martiNeedsUser = true
         if (now - carPhotoSaidAt > 5 * 60_000) {
             carPhotoSaidAt = now
             prefs.lastCarPhotoAt = now
@@ -1977,6 +2054,10 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Perdeden Meşgul / Müsait. */
     private fun startSetAvailable(target: Boolean, retry: Boolean = false) {
+        if (photoRunning()) {
+            Recorder.log(this, "ASISTAN", "Durum değişikliği bekletildi: ${runner.current} sürüyor (bitince Müsait olunur)")
+            return
+        }
         if (!target) availableRetryUntil = 0L
         val label = if (target) "Müsait" else "Meşgul"
         runner.start(Flow(FLOW_STATUS, 3, listOf(
@@ -2226,7 +2307,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         val top = topPackage()
         val shift = KeepAwakeService.running
-        val selfieOn = runner.isRunning(FLOW_SELFIE)
+        val selfieOn = photoRunning()
         val topOk = prefs.matchesPackage(top) || (isCallScreen(top) && (inCall() || runner.busy)) ||
             (selfieOn && top != null && top.contains("camera", true))
         val want = Features.MARTI_AUTOMATION && prefs.cover && shift &&
@@ -2362,6 +2443,8 @@ class MartiAccessibilityService : AccessibilityService() {
             running == FLOW_WA -> "WhatsApp…"
             running == FLOW_CANCEL -> "İptal ekranı açılıyor…"
             running == FLOW_STATUS -> "Durum değiştiriliyor…"
+            running == FLOW_CAR -> "Araç fotoğrafı…"
+            running == FLOW_SELFIE -> "Selfie…"
             else -> ""
         }
         val pickupShort = MartiScreen.shortAddress(Nav.pickupAddr)
@@ -2632,6 +2715,7 @@ class MartiAccessibilityService : AccessibilityService() {
         const val FLOW_CANCEL = "iptal"
         const val FLOW_WA = "whatsapp"
         const val FLOW_SELFIE = "selfie"
+        const val FLOW_CAR = "araç fotoğrafı"
         const val FLOW_STATUS = "durum"
         @Volatile var instance: MartiAccessibilityService? = null
     }

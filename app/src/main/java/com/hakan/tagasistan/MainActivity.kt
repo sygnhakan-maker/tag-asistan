@@ -579,6 +579,7 @@ class MainActivity : Activity() {
         col.addView(num(prefs.arriveMeters).also { e -> onText(e) { t -> flt(t)?.let { prefs.arriveMeters = it.coerceIn(50f, 500f) } } })
         col.addView(sw("Kodu sesle al (mikrofon)", prefs.voiceCode) { prefs.voiceCode = it })
         col.addView(sw("Selfie'yi perdeden çıkmadan çek (kamera penceresi + otomatik çekim)", prefs.autoSelfie) { prefs.autoSelfie = it })
+        col.addView(sw("Araç fotoğrafını perdeden çek (arka kamera, Çek'e basınca çekilir, onaylar otomatik)", prefs.autoCarPhoto) { prefs.autoCarPhoto = it })
 
         col.addView(section("Mesaj ve arama"))
         col.addView(chooser("İş kabul edilince", listOf("Sadece ara", "Mesaj at + hemen ara", "Sadece mesaj at", "Hiçbir şey yapma"),

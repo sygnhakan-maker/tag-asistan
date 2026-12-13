@@ -144,6 +144,11 @@ object MartiScreen {
     /** Fotoğrafı onayla (kırpma) ekranı. */
     fun isPhotoConfirm(t: List<String>) = t.any { it.equals("Kullan", true) } && !isCamera(t)
 
+    /** Çekimden sonra Martı'nın onay düğmesi: selfie'de "Devam Et", araçta "Yolculuğa Hazırım" (ya da "Yükle"). */
+    fun isPhotoContinue(t: List<String>) =
+        (isSelfieRequest(t) || isCarPhotoRequest(t) || isSelfieReady(t)) &&
+            t.any { it.equals("Devam Et", true) || it.equals("Yolculuğa Hazırım", true) || it.equals("Yükle", true) }
+
     /** Araç fotoğrafı isteği (2 günde bir; ekranı henüz kayıtta yok, anahtar kelimelerle tanınır). */
     fun isCarPhotoRequest(t: List<String>) = t.any { s ->
         val l = s.lowercase(TR)
