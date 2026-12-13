@@ -710,6 +710,26 @@ class MainActivity : Activity() {
         col.addView(sw("Ekran görüntüsü de al", prefs.screenshots) { prefs.screenshots = it })
         col.addView(tv("Kayıt: ${Recorder.sizeKb(this)} KB · ${Recorder.shotCount(this)} görüntü", 13f, false, dim))
         col.addView(button("Kayıtları paylaş (zip)", blue) { shareZip() })
+        // Kaydı gizli GitHub deposuna yükle (Claude oradan okur)
+        col.addView(tv("Claude'a gönder: kayıt, aşağıdaki GİZLİ GitHub deposuna yüklenir. Depo herkese açık olmamalı (kayıtta yolcu adresleri ve mesajları var). Anahtar sadece bu telefonda durur.", 13f, false, dim).apply { setPadding(0, dp(14), 0, 0) })
+        col.addView(label("Depo (kullanıcı/depo)"))
+        col.addView(textField(prefs.uploadRepo).also { e -> onText(e) { t -> prefs.uploadRepo = t } })
+        col.addView(label("Erişim anahtarı" + (if (prefs.uploadToken.isNotBlank()) " (kayıtlı)" else "")))
+        val tokE = EditText(this).apply {
+            hint = if (prefs.uploadToken.isNotBlank()) "••••••" + prefs.uploadToken.takeLast(4) else "github_pat_..."
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(fg); setHintTextColor(dim); textSize = 14.5f
+            background = Ui.shape(this@MainActivity, Ui.SURFACE2, 10f, Ui.BORDER)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        col.addView(tokE)
+        onText(tokE) { t -> t.trim().takeIf { it.length >= 20 }?.let { prefs.uploadToken = it } }
+        col.addView(sw("Vardiya bitince kaydı otomatik gönder", prefs.uploadOnShiftEnd) { prefs.uploadOnShiftEnd = it })
+        col.addView(button("Kaydı Claude'a gönder", blue) {
+            tokE.text.toString().trim().takeIf { it.length >= 20 }?.let { prefs.uploadToken = it }
+            toast("Gönderiliyor…")
+            Uploader.upload(this) { _, msg -> toast(msg) }
+        })
         col.addView(button("Asistan klasörünü aç", card) { openAsistanFolder() })
         col.addView(button("Kayıtları temizle", card) {
             AlertDialog.Builder(this).setMessage("Kayıt tutucu dosyaları silinsin mi? (Raporlar ve işler silinmez)")

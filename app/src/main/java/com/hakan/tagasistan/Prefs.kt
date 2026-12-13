@@ -143,6 +143,10 @@ class Prefs(private val context: Context) {
     var bridgeChoice: Int get() = sp.getInt("bridgeChoice", 0); set(v) = sp.edit().putInt("bridgeChoice", v).apply()
     // --- Yapay zekâ ---
     var geminiKey: String get() = str("geminiKey", ""); set(v) = putS("geminiKey", v.trim())
+    /** Kayıtların yüklendiği gizli GitHub deposu ("kullanıcı/depo") ve sadece o depoya yazabilen anahtar. */
+    var uploadRepo: String get() = str("uploadRepo", "sygnhakan-maker/tag-asistan-kayit"); set(v) = putS("uploadRepo", v.trim())
+    var uploadToken: String get() = str("uploadToken", ""); set(v) = putS("uploadToken", v.trim())
+    var uploadOnShiftEnd: Boolean get() = b("uploadOnShiftEnd", false); set(v) = putB("uploadOnShiftEnd", v)
     var geminiModel: String
         get() = str("geminiModel", "gemini-3.5-flash-lite").let { if (it == "gemini-flash-latest") "gemini-3.5-flash-lite" else it }
         set(v) = putS("geminiModel", v.trim())

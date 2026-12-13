@@ -77,6 +77,7 @@ object Tracker {
         lastLoc = null
         Reports.updateExpectedKm(ctx)
         Reports.autoSave(ctx, includeToday = true)
+        Prefs(ctx).let { p -> if (p.uploadOnShiftEnd && Uploader.ready(p)) Uploader.upload(ctx) }
         return summary
     }
 
