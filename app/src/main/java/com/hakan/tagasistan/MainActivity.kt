@@ -79,7 +79,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
-        speaker = Speaker(this) { prefs.speechRate }
+        speaker = Speaker(this, { prefs.speechRate })
         Tracker.restore(this)
         window.statusBarColor = bgDark
         window.navigationBarColor = Ui.SURFACE
