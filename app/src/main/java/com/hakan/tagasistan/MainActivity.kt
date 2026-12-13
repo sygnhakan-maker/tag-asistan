@@ -402,6 +402,8 @@ class MainActivity : Activity() {
                     if (a == null || a <= 0) { toast("Önce tutarı yaz"); return@button }
                     Expenses.add(this, a, cat, "elle", "elle"); toast("$cat ₺${a.roundToInt()} eklendi"); showTab(2)
                 }
+                // Üçlü sırada uzun ad ("Köprü/Otoyol") tek satıra sığsın
+                b.textSize = 13f; b.maxLines = 1; b.setPadding(dp(4), dp(12), dp(4), dp(12))
                 b.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     .apply { marginEnd = dp(4); topMargin = dp(6) }
                 r.addView(b)

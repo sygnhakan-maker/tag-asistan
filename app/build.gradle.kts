@@ -11,22 +11,28 @@ android {
         applicationId = "com.hakan.tagasistan"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "0.7.9"
+        versionCode = 31
+        versionName = "0.8.0"
     }
 
+    // İmza anahtarı depoda durmaz: GitHub'daki gizli değerlerden (IMZA_ANAHTARI, IMZA_SIFRESI) derleme
+    // sırasında gelir. Bu değerler yoksa (yerel derleme) Android'in kendi deneme anahtarı kullanılır.
+    val imzaDosyasi: String? = System.getenv("IMZA_DOSYASI")
+    val imzaSifresi: String? = System.getenv("IMZA_SIFRESI")
+    val imzaVar = !imzaDosyasi.isNullOrBlank() && !imzaSifresi.isNullOrBlank()
+
     signingConfigs {
-        create("sabit") {
-            storeFile = file("tagasistan.keystore")
-            storePassword = "tagasistan"
+        if (imzaVar) create("sabit") {
+            storeFile = file(imzaDosyasi!!)
+            storePassword = imzaSifresi
             keyAlias = "tagasistan"
-            keyPassword = "tagasistan"
+            keyPassword = imzaSifresi
         }
     }
 
     buildTypes {
         getByName("debug") {
-            signingConfig = signingConfigs.getByName("sabit")
+            if (imzaVar) signingConfig = signingConfigs.getByName("sabit")
         }
         getByName("release") {
             isMinifyEnabled = false
