@@ -3406,6 +3406,9 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun openApp() {
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        // Kendi ekranımızın olayları dinlenmez: perde uygulamanın üstünde kalmasın diye ayrıca yenilenir
+        h.postDelayed({ refreshCover() }, 400)
+        h.postDelayed({ refreshCover() }, 1500)
     }
 
     private fun showIdle() {
