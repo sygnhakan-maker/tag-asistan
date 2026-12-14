@@ -1,5 +1,7 @@
 # Co-Pilot (TAG Asistan)
 
+> **v0.9.21** · Gelir-gider hesabı değişti: net = kazanç − ödenen giderler, günlük ve haftalık (Pazartesi–Pazar). Km × litre fiyatından yakıt hesabı tablodan çıktı (yalnız teklif değerlendirmesinde kalır). Gider = elle girdiklerin (yakıt, Martı paketi / üyelik, diğer) + Enpara kartından yakalananlar; vardiya ya da asistan kapalıyken girilen yakıt ve paket de sayılır. Depo ya da paket alınca gün ve hafta eksiyle başlar, kazandıkça yükselir. Elle girilen yakıt alımı ve paket artık Para sekmesinde birer gider satırı (dokunup düzeltilir, silinir); litre yazmadan yalnız tutarla yakıt girilebilir. Aynı yakıt ya da paket hem karttan gelip hem elle girildiyse bir kez sayılır. Gün kapalıyken girilen gider sıradaki güne yazılır. Ana ekranda ve perdede haftalık net görünür. Önceki sürümde elle girilmiş yakıt ve paketler güncellemede gidere alınır. Sıfırlamadan sonra otomasyon varsayılanları çalışan serviste yanlış okunuyordu (14.12 17:49 kaydı: otomatik selfie başlamadı); düzeltildi.
+>
 > **v0.9.20** · Bankadan yakalanan Martı ödemesinin paket türü seçilir: Para sekmesinde Martı satırına dokunup "Paket türünü seç" → 3 saatlik / günlük / haftalık. Paket o tutar ve ödeme saatiyle başlar; paket olarak işlenen ödeme ayrıca gider sayılmaz. Martı ödemesi vardiya kapalıyken de kaydedilir. Elle "3 saatlik paket aldım" düğmesi eklendi.
 >
 > **v0.9.19** · Sıfırlama düğmesi artık her şeyi siler: bütün kayıtlar (yakıt alımları, paket, saat istatistikleri dahil) ve bütün ayarlar. Yalnız Gemini ve GitHub anahtarları kalır. Önce yedek alınır.

@@ -269,6 +269,7 @@ class MainActivity : Activity() {
         val dayOpen = WorkDay.isOpen(this)
         dayEndBtn?.visibility = if (dayOpen && !KeepAwakeService.running) View.VISIBLE else View.GONE
         dayCap?.text = when {
+            Reports.todayPending(this) -> "SIRADAKİ GÜN (vardiya başlamadı, girdiğin giderler yazıldı)"
             dayOpen -> "BU GÜN (sen \"Günü bitir\" diyene kadar sürer)"
             WorkDay.lastEnd(this) > 0L -> "SON GÜN (kapatıldı)"
             else -> "BUGÜN"
@@ -281,13 +282,15 @@ class MainActivity : Activity() {
             } else {
                 tvNet.text = money(t.net); tvNet.setTextColor(if (t.net >= 0) fg else red)
                 liveLine?.text = "${hm(t.onlineMin)} · ${km(t.gpsKm)} (boş ${km(t.emptyKm)}) · ${t.jobsDone} iş\n" +
-                    "Saat başı ${money(t.netPerHour)} · brüt ${money(t.gross + t.bonus)} · yakıt −${money(t.fuelTl)}"
+                    "Kazanç ${money(t.income)} · gider −${money(t.expenseTotal)} · saat başı kazanç ${money(t.perHour)}"
             }
         }
         dayNet?.let {
             val d = Reports.today(this)
             it.text = money(d.net); it.setTextColor(if (d.net >= 0) fg else red)
-            dayLine?.text = "${d.jobsDone} iş · ${km(d.gpsKm)} · ${hm(d.onlineMin)} · saat başı ${money(d.netPerHour)}"
+            val w = Reports.week(this)
+            dayLine?.text = "Kazanç ${money(d.income)} · gider −${money(d.expenseTotal)} · ${d.jobsDone} iş · ${hm(d.onlineMin)}\n" +
+                "Bu hafta (Pzt–Paz): net ${money(w.net)} · kazanç ${money(w.income)} · gider −${money(w.expenseTotal)}"
         }
         lastOfferTv?.text = prefs.lastOffer.ifBlank { "Henüz teklif yok" }
         pkgShort?.text = prefs.pkgSummary()
@@ -337,8 +340,8 @@ class MainActivity : Activity() {
 
         val c = cardBox(); col.addView(c)
         c.addView(tv(money(t.net), 32f, false, if (t.net >= 0) fg else red).apply { typeface = Ui.MEDIUM })
-        c.addView(tv("net · saat başı ${money(t.netPerHour)}", 14f, false, dim))
-        if (t.otherExpenses > 0) c.addView(tv("Harcamalar sonrası cebinde: ${money(t.pocket)}", 15f, true, if (t.pocket >= 0) fg else red))
+        c.addView(tv("net = kazanç ${money(t.income)} − gider ${money(t.expenseTotal)}", 14f, false, dim))
+        c.addView(tv("Gider: yakıt ${money(t.fuelExp)} · Martı ${money(t.pkgExp)} · diğer ${money(t.otherExp)}", 14f, false, dim))
         c.addView(tv(Reports.text(t), 13f, false, dim).apply { typeface = Typeface.MONOSPACE; setPadding(0, dp(10), 0, 0) })
 
         col.addView(tv("Raporlar otomatik kaydedilir: vardiya ve gün bitince günlük, hafta ve ay dolunca haftalık ve aylık (Belgeler/Asistan/Raporlar; kayıt zip'leri Belgeler/Asistan/Debug).", 12f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
@@ -422,20 +425,23 @@ class MainActivity : Activity() {
     private fun buildExpensesTab(col: LinearLayout) {
         val c = cardBox(); col.addView(c)
         c.addView(cap("YAKIT"))
-        c.addView(tv("₺${f2(prefs.fuelPrice)}/L · ${f1(prefs.consumption)} L/100 km → ₺${f2(prefs.fuelTlPerKm)}/km", 16f, true))
-        c.addView(label("Tüketim (L/100 km, göstergeden)"))
-        val cons = num(prefs.consumption); c.addView(cons)
-        c.addView(label("Yakıt alımı: litre"))
-        val lit = num(null); c.addView(lit)
+        c.addView(tv("Yakıt alımı gider yazılır: vardiya ya da asistan kapalıyken girsen de o günün ve o haftanın giderine eklenir.", 12f, false, dim))
         c.addView(label("Yakıt alımı: ödenen TL"))
         val amt = num(null); c.addView(amt)
+        c.addView(label("Yakıt alımı: litre (bilmiyorsan boş bırak)"))
+        val lit = num(null); c.addView(lit)
+        c.addView(label("Tüketim (L/100 km, göstergeden; yalnız teklif değerlendirmesinde kullanılır)"))
+        val cons = num(prefs.consumption); c.addView(cons)
+        c.addView(tv("Teklif hesabı: ₺${f2(prefs.fuelPrice)}/L · ${f1(prefs.consumption)} L/100 km → ₺${f2(prefs.fuelTlPerKm)}/km", 13f, false, dim))
         c.addView(button("Yakıtı kaydet", green) {
-            fun v(e: EditText) = e.text.toString().replace(',', '.').toFloatOrNull()
-            v(cons)?.let { prefs.consumption = it }
+            fun v(e: EditText) = e.text.toString().replace(',', '.').toDoubleOrNull()
+            v(cons)?.let { prefs.consumption = it.toFloat() }
             val l = v(lit); val a = v(amt)
-            if (l != null && a != null && l > 0 && a > 0) {
-                prefs.refuel(l, a); Recorder.log(this, "YAKIT", "$l L · ₺$a"); toast("Yakıt kaydedildi")
-            } else toast("Tüketim kaydedildi")
+            if (a != null && a > 0) {
+                Expenses.addFuel(this, a, l?.takeIf { it > 0 })
+                toast("Yakıt ${money(a)} gider yazıldı")
+            } else if (l != null && l > 0) toast("Ödenen tutarı da yaz")
+            else toast("Tüketim kaydedildi")
             showTab(2)
         })
         if (prefs.refuelHistory.isNotBlank()) {
@@ -444,13 +450,18 @@ class MainActivity : Activity() {
 
         // --- Harcamalar
         val e = cardBox(); col.addView(e)
-        e.addView(cap("HARCAMALAR (BU GÜN)"))
-        val todayExp = Expenses.list(this, Reports.todayFrom(this))
-        val others = todayExp.filter { it.optString("category") != "Yakıt" }.sumOf { it.optDouble("amount", 0.0) }
-        e.addView(tv("Yakıt hariç: ${money(others)}", 18f, true))
-        e.addView(tv("Vardiya açıkken Enpara harcama bildirimleri otomatik eklenir. Nakit harcamaları aşağıdan ekle. Kategorisi yanlışsa yakıta litre yazacaksan ya da Martı ödemesinin paket türünü seçeceksen harcamanın üstüne dokun.", 12f, false, dim))
-        val f = SimpleDateFormat("HH:mm", tr)
-        todayExp.takeLast(30).reversed().forEach { o ->
+        e.addView(cap("GİDERLER"))
+        val dT = Reports.today(this); val wT = Reports.week(this)
+        e.addView(tv("Bu gün: −${money(dT.expenseTotal)}", 18f, true))
+        e.addView(tv("yakıt ${money(dT.fuelExp)} · Martı ${money(dT.pkgExp)} · diğer ${money(dT.otherExp)}", 13f, false, dim))
+        e.addView(tv("Bu hafta (Pzt–Paz): −${money(wT.expenseTotal)}", 18f, true).apply { setPadding(0, dp(8), 0, 0) })
+        e.addView(tv("yakıt ${money(wT.fuelExp)} · Martı ${money(wT.pkgExp)} · diğer ${money(wT.otherExp)}", 13f, false, dim))
+        e.addView(tv("Gider = elle girdiklerin + Enpara kartından yakalananlar (vardiya kapalıyken karttan yalnız yakıt ve Martı ödemesi alınır). Aynı yakıt ya da paket hem karttan gelip hem elle girildiyse bir kez sayılır. Düzeltmek ya da silmek için satıra dokun.", 12f, false, dim))
+        val f = SimpleDateFormat("dd.MM HH:mm", tr)
+        // Bu haftanın ve bu günün satırları (gün haftadan önce başlamış olabilir)
+        val allExp = Expenses.list(this, minOf(Reports.weekStart(), Reports.todayFrom(this)))
+        val dupExp = Expenses.duplicates(Store.readAll(this, Expenses.FILE))
+        allExp.takeLast(40).reversed().forEach { o ->
             val et = o.optLong("t"); val eAmt = o.optDouble("amount", 0.0)
             val isFuel = o.optString("category") == "Yakıt"
             val eLit = o.optDouble("liters", 0.0)
@@ -488,7 +499,8 @@ class MainActivity : Activity() {
                 else -> " · litre yazılmadı"
             }
             e.addView(tv("${f.format(Date(et))} · ${money(eAmt)} · ${o.optString("category")}$litTxt ›" +
-                (if (o.optString("source") == "banka") " · " + o.optString("note").take(40) else ""), 13f).apply {
+                (if (o.optString("source") == "banka") " · " + o.optString("note").take(40) else "") +
+                (if (et in dupExp) " · elle de girilmiş, sayılmadı" else ""), 13f, false, if (et in dupExp) dim else fg).apply {
                 setPadding(0, dp(9), 0, dp(9))
                 // Dokununca kategori değiştirilir ya da harcama silinir
                 setOnClickListener {
@@ -525,7 +537,8 @@ class MainActivity : Activity() {
                 val b = button(cat, card) {
                     val a = ea.text.toString().replace(',', '.').toDoubleOrNull()
                     if (a == null || a <= 0) { toast("Önce tutarı yaz"); return@button }
-                    Expenses.add(this, a, cat, "elle", "elle"); toast("$cat ₺${a.roundToInt()} eklendi"); showTab(2)
+                    if (cat == "Yakıt") Expenses.addFuel(this, a, null) else Expenses.add(this, a, cat, "elle", "elle")
+                    toast("$cat ₺${a.roundToInt()} eklendi"); showTab(2)
                 }
                 // Üçlü sırada uzun ad ("Köprü/Otoyol") tek satıra sığsın
                 b.textSize = 13f; b.maxLines = 1; b.setPadding(dp(4), dp(12), dp(4), dp(12))
@@ -546,9 +559,9 @@ class MainActivity : Activity() {
         val pa = num(prefs.pkgAmount); p.addView(pa)
         fun start(type: String) {
             val a = pa.text.toString().replace(',', '.').toFloatOrNull() ?: prefs.pkgAmount
-            AlertDialog.Builder(this).setMessage("$type paket ₺${a.toInt()} şimdi başlasın mı?")
+            AlertDialog.Builder(this).setMessage("$type paket ₺${a.toInt()} şimdi başlasın ve gider yazılsın mı?")
                 .setPositiveButton("Evet") { _, _ ->
-                    prefs.startPackage(a, type); Recorder.log(this, "PAKET", "Yeni $type ₺$a"); showTab(2)
+                    Expenses.addPackage(this, a.toDouble(), type); showTab(2)
                 }.setNegativeButton("Vazgeç", null).show()
         }
         p.addView(button("Haftalık paket aldım", blue) { start("haftalık") })
@@ -1278,7 +1291,7 @@ class MainActivity : Activity() {
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
-    private fun money(v: Double) = "₺" + String.format(tr, "%,d", v.roundToInt())
+    private fun money(v: Double) = (if (v.roundToInt() < 0) "−₺" else "₺") + String.format(tr, "%,d", kotlin.math.abs(v.roundToInt()))
     private fun km(v: Double) = String.format(tr, "%.1f km", v)
     private fun hm(m: Long) = "${m / 60} sa ${m % 60} dk"
     private fun f1(v: Float) = String.format(tr, "%.1f", v)

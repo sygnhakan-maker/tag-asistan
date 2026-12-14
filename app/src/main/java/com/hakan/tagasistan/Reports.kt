@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
 /** Anlık, günlük, haftalık, aylık raporlar; dosyaya yazma; saat önerileri. */
 object Reports {
     private val tr = Locale("tr", "TR")
-    private fun money(v: Double) = "₺" + String.format(tr, "%,d", v.roundToInt())
+    private fun money(v: Double) = (if (v.roundToInt() < 0) "−₺" else "₺") + String.format(tr, "%,d", kotlin.math.abs(v.roundToInt()))
     private fun km(v: Double) = String.format(tr, "%.1f km", v)
     private fun hm(min: Long) = "${min / 60} sa ${min % 60} dk"
     private val dayFmt = SimpleDateFormat("dd.MM.yyyy", tr)
@@ -30,19 +30,29 @@ object Reports {
         val emptyKm: Double, val pickupKm: Double, val tripKm: Double,
         val jobsDone: Int, val jobsCancel: Int,
         val gross: Double, val bonus: Double,
-        val fuelTl: Double, val pkgTl: Double, val fuelBought: Double,
+        /** Dönemde ödenen giderler, kategoriye göre (elle girilenler + Enpara kartından yakalananlar). */
         val expenses: Map<String, Double> = emptyMap(),
+        /** Kategori başına kaç alım yapıldı. */
+        val counts: Map<String, Int> = emptyMap(),
         /** Bankaya havale ile gelen ve bir işle eşleşen ödemeler. */
         val transferIn: Double = 0.0,
     ) {
         /** Yolcudan alınan − havale = elden (nakit) alınan. */
         val cashIn get() = (gross - transferIn).coerceAtLeast(0.0)
-        /** Yakıt hariç harcamalar (yakıt zaten km × fiyat olarak düşülüyor). */
-        val otherExpenses get() = expenses.filterKeys { it != "Yakıt" }.values.sum()
-        val pocket get() = net - otherExpenses
         val gpsKm get() = emptyKm + pickupKm + tripKm
-        val net get() = gross + bonus - fuelTl - pkgTl
-        val netPerHour get() = if (onlineMin > 0) net / (onlineMin / 60.0) else 0.0
+        /** Kazanç: yolcudan alınan + bonus. */
+        val income get() = gross + bonus
+        val fuelExp get() = expenses["Yakıt"] ?: 0.0
+        val pkgExp get() = expenses["Martı"] ?: 0.0
+        val otherExp get() = expenses.filterKeys { it != "Yakıt" && it != "Martı" }.values.sum()
+        val expenseTotal get() = expenses.values.sum()
+        /**
+         * Net = kazanç − ödenen giderler. Km × litre fiyatı hesaba girmez: yakıt, pompada ödendiği gün
+         * ve tutarla düşülür. Depo ya da paket alınan dönem eksiyle başlar, kazandıkça yükselir.
+         */
+        val net get() = income - expenseTotal
+        /** Saat başı kazanç (giderler düşülmeden; tek seferlik alımlar saatlik ortalamayı bozmasın). */
+        val perHour get() = if (onlineMin > 0) income / (onlineMin / 60.0) else 0.0
         val emptyShare get() = if (gpsKm > 0) emptyKm / gpsKm * 100 else 0.0
     }
 
@@ -65,8 +75,11 @@ object Reports {
 
     // ------------------------------------------------------------ hesap
 
-    fun period(ctx: Context, title: String, from: Long, to: Long = Long.MAX_VALUE): Totals {
-        val p = Prefs(ctx)
+    /**
+     * [expFrom]: giderlerin sayılmaya başladığı an. Çalışma gününde, bir önceki gün kapatıldıktan sonra
+     * (vardiya başlamadan) girilen yakıt ve paket de o günün gideridir; onun dışında [from] ile aynıdır.
+     */
+    fun period(ctx: Context, title: String, from: Long, to: Long = Long.MAX_VALUE, expFrom: Long = from): Totals {
         val allShifts = Store.readAll(ctx, Store.SHIFTS).toMutableList()
         if (Tracker.shiftActive) {
             allShifts += JSONObject().put("start", Tracker.shiftStart).put("end", System.currentTimeMillis())
@@ -87,27 +100,21 @@ object Reports {
         }
         val jobs = Store.readAll(ctx, Store.JOBS).filter { it.optLong("accepted") in from until to }
         val done = jobs.filter { it.optString("status") != "iptal" }
-        val fuelBought = Store.readAll(ctx, Store.FUEL).filter { it.optLong("t") in from until to }
-            .sumOf { it.optDouble("amount", 0.0) }
-        val pkg = Store.readAll(ctx, Store.PKGS).filter { it.optLong("t") in from until to }
-            .sumOf { it.optDouble("amount", 0.0) }
-
         val empty = shifts.sumOf { it.optDouble("empty", 0.0) }
         val pick = shifts.sumOf { it.optDouble("pickup", 0.0) }
         val trip = shifts.sumOf { it.optDouble("trip", 0.0) }
-        val gps = empty + pick + trip
-        val kmForFuel = if (gps > 0.5) gps else done.sumOf { it.optDouble("offerKm", 0.0) }
         val online = shifts.sumOf { (it.optLong("end") - it.optLong("start")).coerceAtLeast(0L) } / 60_000
 
-        // Paket olarak işlenen Martı harcaması zaten "Martı paketi" satırında düşülür; ikinci kez gider sayılmaz.
-        val exp = Expenses.list(ctx, from, to).filter { it.optString("pkg").isBlank() }.groupBy { it.optString("category", "Diğer") }
-            .mapValues { (_, l) -> l.sumOf { it.optDouble("amount", 0.0) } }
+        // Giderler: elle girilenler + karttan yakalananlar. Aynı alımın çift kaydı bir kez sayılır.
+        val byCat = Expenses.counted(ctx, expFrom, to).groupBy { it.optString("category", "Diğer").ifBlank { "Diğer" } }
+        val exp = byCat.mapValues { (_, l) -> l.sumOf { it.optDouble("amount", 0.0) } }
+        val cnt = byCat.mapValues { (_, l) -> l.size }
 
         return Totals(
             title, from, to, shifts.size, online, empty, pick, trip,
             done.size, jobs.size - done.size,
             done.sumOf { it.optDouble("passenger", 0.0) }, done.sumOf { it.optDouble("bonus", 0.0) },
-            kmForFuel * p.fuelTlPerKm, pkg, fuelBought, exp,
+            exp, cnt,
             Expenses.transferTotal(ctx, done.map { it.optLong("accepted") }.toSet()),
         )
     }
@@ -118,14 +125,27 @@ object Reports {
      */
     fun today(ctx: Context): Totals {
         val s = WorkDay.start(ctx)
-        if (s > 0L) return period(ctx, "Günlük rapor (Z)", s)
+        if (s > 0L) return period(ctx, "Günlük rapor (Z)", s, expFrom = WorkDay.expFrom(ctx))
+        // Gün kapalıyken gider girildiyse (yakıt, paket) sıradaki günün hesabı gösterilir: o gün eksiyle başlar
+        if (todayPending(ctx)) return period(ctx, "Günlük rapor (Z)", WorkDay.lastEnd(ctx) + 1)
         val ls = WorkDay.lastStart(ctx); val le = WorkDay.lastEnd(ctx)
-        if (ls > 0L && le >= ls) return period(ctx, "Günlük rapor (Z)", ls, le + 1)
+        if (ls > 0L && le >= ls) return period(ctx, "Günlük rapor (Z)", ls, le + 1, expFrom = WorkDay.lastExpFrom(ctx))
         return period(ctx, "Günlük rapor (Z)", dayStart())
     }
 
-    /** Açık çalışma gününün başlangıcı; açık gün yoksa takvim gününün başı. */
-    fun todayFrom(ctx: Context): Long = WorkDay.start(ctx).takeIf { it > 0L } ?: dayStart()
+    /** Gün kapalı ve son gün kapatıldıktan sonra gider girilmiş: bu giderler sıradaki güne yazılır. */
+    fun todayPending(ctx: Context): Boolean {
+        if (WorkDay.isOpen(ctx)) return false
+        val le = WorkDay.lastEnd(ctx)
+        return le > 0L && Expenses.counted(ctx, le + 1).isNotEmpty()
+    }
+
+    /** Bu günün giderlerinin sayılmaya başladığı an ([today] ile aynı kural). */
+    fun todayFrom(ctx: Context): Long = when {
+        WorkDay.isOpen(ctx) -> WorkDay.expFrom(ctx)
+        WorkDay.lastEnd(ctx) > 0L -> WorkDay.lastEnd(ctx) + 1
+        else -> dayStart()
+    }
 
     fun dayText(t: Totals, end: Long): String =
         "Gün ${dtFmt.format(Date(t.from))} – ${timeFmt.format(Date(end))}\n" +
@@ -144,30 +164,27 @@ object Reports {
         val toTxt = if (t.to == Long.MAX_VALUE) dtFmt.format(Date()) else dtFmt.format(Date(t.to))
         append("${t.title}\n${dtFmt.format(Date(t.from))} – $toTxt\n")
         append("────────────────────\n")
-        append("NET KAZANÇ:     ${money(t.net)}\n")
-        append("Saat başı net:  ${money(t.netPerHour)}\n")
+        append("NET (kazanç − gider): ${money(t.net)}\n")
         append("────────────────────\n")
-        append("Yolcudan alınan: ${money(t.gross)}\n")
-        append("  nakit ${money(t.cashIn)} · havale ${money(t.transferIn)}\n")
-        append("Uzak eşleşme bonusu: ${money(t.bonus)}\n")
-        append("Yakıt (km × fiyat): −${money(t.fuelTl)}\n")
-        if (t.pkgTl > 0) append("Martı paketi: −${money(t.pkgTl)}\n")
-        if (t.fuelBought > 0) append("(Pompada ödenen yakıt: ${money(t.fuelBought)})\n")
+        append("KAZANÇ: ${money(t.income)}\n")
+        append("  Yolcudan alınan: ${money(t.gross)}\n")
+        append("    nakit ${money(t.cashIn)} · havale ${money(t.transferIn)}\n")
+        if (t.bonus > 0) append("  Uzak eşleşme bonusu: ${money(t.bonus)}\n")
+        append("GİDER: −${money(t.expenseTotal)}\n")
+        fun times(k: String) = t.counts[k]?.let { " ($it alım)" } ?: ""
+        append("  Yakıt: −${money(t.fuelExp)}${times("Yakıt")}\n")
+        append("  Martı paketi: −${money(t.pkgExp)}${times("Martı")}\n")
+        append("  Diğer: −${money(t.otherExp)}\n")
+        t.expenses.filterKeys { it != "Yakıt" && it != "Martı" }.entries.sortedByDescending { it.value }.forEach { (k, v) ->
+            append("    $k: ${money(v)}${times(k)}\n")
+        }
         append("────────────────────\n")
         append("İş: ${t.jobsDone} tamamlandı" + (if (t.jobsCancel > 0) ", ${t.jobsCancel} iptal" else "") + "\n")
         append("Çalışma: ${hm(t.onlineMin)} (${t.shifts} vardiya)\n")
-        append("Km (GPS): ${km(t.gpsKm)}\n")
+        if (t.onlineMin > 0) append("Saat başı kazanç: ${money(t.perHour)}\n")
+        append("Km (GPS, bilgi): ${km(t.gpsKm)}\n")
         append("  boş ${km(t.emptyKm)} (%${t.emptyShare.roundToInt()}) · yolcuya ${km(t.pickupKm)} · yolcuyla ${km(t.tripKm)}\n")
-        if (t.gpsKm > 0) append("Km başı net: ${money(t.net / t.gpsKm)}\n")
-        if (t.expenses.isNotEmpty()) {
-            append("────────────────────\n")
-            append("Harcamalar (vardiya sırasında):\n")
-            t.expenses.entries.sortedByDescending { it.value }.forEach { (k, v) ->
-                append("  $k: ${money(v)}" + (if (k == "Yakıt") " (bilgi, nete tekrar eklenmez)" else "") + "\n")
-            }
-            append("Toplam (yakıt hariç): −${money(t.otherExpenses)}\n")
-            append("CEBİNDE KALAN:  ${money(t.pocket)}\n")
-        }
+        append("Gider: elle girdiklerin ve Enpara kartından yakalananlar. Km'den yakıt hesabı yapılmaz.\n")
     }
 
     fun shiftText(ctx: Context, o: JSONObject): String {
@@ -254,11 +271,16 @@ object Reports {
         val backup = Backup.export(ctx) ?: return null
         Store.allFiles(ctx).forEach { it.delete() }
         Tracker.clearCaches()
+        Expenses.resetMigration()
         val sp = ctx.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE)
         val keep = listOf("geminiKey", "geminiModel", "uploadRepo", "uploadToken")
             .mapNotNull { k -> sp.getString(k, null)?.let { k to it } }
         val ed = sp.edit().clear()
         keep.forEach { (k, v) -> ed.putString(k, v) }
+        // Sıfırlamadan sonra otomasyon varsayılanları çalışan servisle yeniden başlayan servis arasında
+        // farklı okunuyordu (14.12 17:49 kaydı: sıfırlamadan sonra otomatik selfie başlamadı, servis
+        // yeniden başlayınca 17:53'te başladı). Varsayılan açıkça yazılır.
+        ed.putBoolean("safeDefaults", false)
         ed.putLong("workDayLastEnd", System.currentTimeMillis()).commit()
         Recorder.log(ctx, "RAPOR", "Her şey sıfırlandı · yedek: ${backup.name}")
         return backup
@@ -335,6 +357,18 @@ object WorkDay {
     fun lastStart(ctx: Context): Long = sp(ctx).getLong("workDayLastStart", 0L)
     fun lastEnd(ctx: Context): Long = sp(ctx).getLong("workDayLastEnd", 0L)
 
+    /**
+     * Açık günün giderlerinin sayılmaya başladığı an: bir önceki günün kapanışı. Gün kapalıyken
+     * (vardiya başlamadan) alınan yakıt ve paket böylece yeni güne yazılır. İlk günde takvim gününün başı.
+     */
+    fun expFrom(ctx: Context): Long {
+        val s = start(ctx); val le = lastEnd(ctx)
+        return if (le in 1 until s) le + 1 else minOf(s, Reports.dayStart(s))
+    }
+
+    /** Son kapatılan günün gider başlangıcı. */
+    fun lastExpFrom(ctx: Context): Long = sp(ctx).getLong("workDayLastExpFrom", lastStart(ctx))
+
     /** Gün açık değilse açar. İlk kullanımda bugün daha önce yapılan işler de güne dahil edilir. */
     fun open(ctx: Context, now: Long) {
         if (isOpen(ctx)) return
@@ -360,8 +394,10 @@ object WorkDay {
         val s = start(ctx)
         if (s <= 0L || Tracker.shiftActive) return ""
         val e = end.coerceAtLeast(s)
-        sp(ctx).edit().putLong("workDayLastStart", s).putLong("workDayLastEnd", e).remove("workDayStart").apply()
-        val t = Reports.period(ctx, "Günlük rapor (Z)", s, e + 1)
+        val xf = expFrom(ctx)
+        sp(ctx).edit().putLong("workDayLastStart", s).putLong("workDayLastEnd", e)
+            .putLong("workDayLastExpFrom", xf).remove("workDayStart").apply()
+        val t = Reports.period(ctx, "Günlük rapor (Z)", s, e + 1, expFrom = xf)
         val summary = Reports.dayText(t, e)
         Recorder.log(ctx, "GÜN", "Bitti · " + summary.replace("\n", " · "))
         try { Reports.export(ctx, t) } catch (ex: Exception) { Recorder.log(ctx, "RAPOR", "Gün raporu yazılamadı: ${ex.message}") }

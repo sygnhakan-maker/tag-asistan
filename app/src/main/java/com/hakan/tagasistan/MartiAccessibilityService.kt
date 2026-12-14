@@ -3290,6 +3290,7 @@ class MartiAccessibilityService : AccessibilityService() {
             todayCache = try {
                 val d = Reports.today(this)
                 cover?.totals = d
+                cover?.week = Reports.week(this)
                 "Bugün ₺${d.net.roundToInt()} · ${d.jobsDone} iş"
             } catch (_: Exception) { "" }
         }

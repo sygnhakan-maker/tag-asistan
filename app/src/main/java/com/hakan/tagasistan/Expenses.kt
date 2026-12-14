@@ -7,8 +7,11 @@ import org.json.JSONObject
  * Vardiya sırasındaki harcamalar (yemek, kahve, otopark, köprü...).
  * Kaynaklar: banka (Enpara vb.) harcama bildirimleri ve elle ekleme.
  * Gelen paralar işlerle eşleştirilir (havale ile ödeme takibi).
- * Not: "Yakıt" kategorisi raporda ayrıca gösterilir ama nete tekrar eklenmez,
- * çünkü yakıt zaten km × litre fiyatı olarak düşülüyor.
+ *
+ * v0.9.21: gelir-gider hesabının tek kaynağı bu dosyadır. Gider = sürücünün elle girdikleri
+ * (yakıt, Martı paketi, diğer) + Enpara kartından yakalananlar. Km × litre fiyatı hesaba girmez.
+ * Elle girilen yakıt alımı ve paket de burada birer harcama satırıdır ([addFuel], [addPackage]);
+ * vardiya ya da asistan kapalıyken girilenler de sayılır.
  */
 object Expenses {
     val CATEGORIES = listOf("Yemek", "Kahve", "Market", "Otopark", "Köprü/Otoyol", "Yakıt", "Martı", "Diğer")
@@ -35,7 +38,7 @@ object Expenses {
 
     /**
      * Banka bildirimini inceler ([BankParser]).
-     *  - Kart harcaması → vardiya açıksa gider olarak kaydedilir.
+     *  - Kart harcaması → gider olarak kaydedilir (vardiya kapalıyken yalnız yakıt ve Martı ödemesi).
      *  - Gelen para → kaydedilir ve son işlerden aynı tutarlısıyla eşleştirilir (havale ile ödendi).
      *  - Giden transfer → sadece günlüğe yazılır (kişisel, gider sayılmaz).
      * Sesli söylenecek kısa bir cümle döner (yoksa null).
@@ -125,8 +128,130 @@ object Expenses {
         Recorder.log(ctx, "HARCAMA", "₺$amount · $category · $note")
     }
 
-    fun list(ctx: Context, from: Long, to: Long = Long.MAX_VALUE) =
-        Store.readAll(ctx, FILE).filter { it.optLong("t") in from until to }
+    /**
+     * Elle girilen yakıt alımı: gider olarak yazılır. Litre verildiyse litre fiyatı güncellenir ve
+     * alım yakıt geçmişine bu harcamaya bağlı olarak eklenir (iki kez sayılmaz).
+     */
+    fun addFuel(ctx: Context, amount: Double, liters: Double?) {
+        if (amount <= 0.0) return
+        val t = System.currentTimeMillis()
+        val o = JSONObject().put("t", t).put("amount", amount).put("category", "Yakıt")
+            .put("note", "elle").put("source", "elle")
+        if (liters != null && liters > 0.0) o.put("liters", liters)
+        Store.append(ctx, FILE, o)
+        if (liters != null && liters > 0.0) {
+            Prefs(ctx).refuel(liters.toFloat(), amount.toFloat())
+            val f = Store.readAll(ctx, Store.FUEL)
+            f.lastOrNull()?.put("exp", t)
+            Store.writeAll(ctx, Store.FUEL, f)
+        }
+        Recorder.log(ctx, "YAKIT", (if (liters != null && liters > 0.0) "$liters L · " else "") + "₺$amount (elle, gider yazıldı)")
+    }
+
+    /** Elle girilen Martı paketi / üyelik alımı: gider olarak yazılır ve paket o tutarla başlar. */
+    fun addPackage(ctx: Context, amount: Double, type: String) {
+        if (amount <= 0.0) return
+        val t = System.currentTimeMillis()
+        Store.append(ctx, FILE, JSONObject().put("t", t).put("amount", amount).put("category", "Martı")
+            .put("note", "$type paket (elle)").put("source", "elle").put("pkg", type))
+        Prefs(ctx).startPackage(amount.toFloat(), type, at = t, exp = t)
+        Recorder.log(ctx, "PAKET", "Yeni $type ₺$amount (elle, gider yazıldı)")
+    }
+
+    fun list(ctx: Context, from: Long, to: Long = Long.MAX_VALUE): List<JSONObject> {
+        ensure(ctx)
+        return Store.readAll(ctx, FILE).filter { it.optLong("t") in from until to }
+    }
+
+    private const val DUP_MS = 12 * 3_600_000L
+    private val DUP_CATS = setOf("Yakıt", "Martı")
+
+    /**
+     * Aynı alım hem karttan yakalanıp hem elle girildiyse (yakıt ya da Martı paketi, tutar ±1 TL,
+     * 12 saat içinde) karttan gelen satır ikinci kez sayılmaz. Sayılmayan satırların zamanlarını döner.
+     */
+    fun duplicates(all: List<JSONObject>): Set<Long> {
+        val out = HashSet<Long>()
+        val manual = all.filter { it.optString("source") != "banka" && it.optString("category") in DUP_CATS }
+        val used = HashSet<Long>()
+        all.filter { it.optString("source") == "banka" && it.optString("category") in DUP_CATS }.forEach { b ->
+            val m = manual.firstOrNull {
+                it.optLong("t") !in used && it.optString("category") == b.optString("category") &&
+                    kotlin.math.abs(it.optDouble("amount", 0.0) - b.optDouble("amount", 0.0)) <= 1.0 &&
+                    kotlin.math.abs(it.optLong("t") - b.optLong("t")) <= DUP_MS
+            }
+            if (m != null) { used += m.optLong("t"); out += b.optLong("t") }
+        }
+        return out
+    }
+
+    /** Dönemde gider sayılan satırlar (çift kayıtlar ayıklanmış). */
+    fun counted(ctx: Context, from: Long, to: Long = Long.MAX_VALUE): List<JSONObject> {
+        ensure(ctx)
+        val all = Store.readAll(ctx, FILE)
+        val dup = duplicates(all)
+        return all.filter { it.optLong("t") in from until to && it.optLong("t") !in dup }
+    }
+
+    @Volatile private var migrated = false
+
+    /** Yedekten dönünce ya da veriler silinince geçiş yeniden denenir. */
+    fun resetMigration() { migrated = false }
+
+    private fun ensure(ctx: Context) {
+        if (migrated) return
+        migrated = true
+        try { migrate(ctx) } catch (e: Exception) { Recorder.log(ctx, "HARCAMA", "Eski kayıt geçişi hatası: ${e.message}") }
+    }
+
+    /**
+     * v0.9.20 ve öncesinde elle girilen yakıt alımları ve paketler harcama satırı değildi (yalnız yakıt
+     * geçmişinde / paket kaydında duruyordu). Bağlı harcaması olmayan her alım için bir harcama satırı
+     * açılır; aynı alımın karttan gelmiş satırı varsa ona bağlanır. Bir kez çalışır, tekrarında değişiklik yapmaz.
+     */
+    @Synchronized
+    private fun migrate(ctx: Context) {
+        val exp = Store.readAll(ctx, FILE).toMutableList()
+        var expChanged = false
+        fun fix(store: String, cat: String) {
+            val recs = Store.readAll(ctx, store)
+            var changed = false
+            recs.forEach { r ->
+                if (r.optLong("exp", 0L) != 0L) return@forEach
+                val t = r.optLong("t"); val a = r.optDouble("amount", 0.0)
+                if (t <= 0L || a <= 0.0) return@forEach
+                val linked = recs.map { it.optLong("exp", 0L) }.filter { it != 0L }.toSet()
+                val m = exp.firstOrNull {
+                    it.optString("category") == cat && it.optLong("t") !in linked &&
+                        kotlin.math.abs(it.optDouble("amount", 0.0) - a) <= 1.0 &&
+                        kotlin.math.abs(it.optLong("t") - t) <= DUP_MS
+                }
+                if (m != null) {
+                    r.put("exp", m.optLong("t"))
+                    if (cat == "Yakıt" && m.optDouble("liters", 0.0) <= 0.0 && r.optDouble("liters", 0.0) > 0.0) m.put("liters", r.optDouble("liters"))
+                    if (cat == "Martı" && m.optString("pkg").isBlank()) m.put("pkg", r.optString("type", "haftalık"))
+                } else {
+                    val o = JSONObject().put("t", t).put("amount", Math.round(a * 100.0) / 100.0)
+                        .put("category", cat).put("source", "elle")
+                    if (cat == "Yakıt") {
+                        o.put("note", "elle")
+                        if (r.optDouble("liters", 0.0) > 0.0) o.put("liters", r.optDouble("liters"))
+                    } else {
+                        val type = r.optString("type", "haftalık")
+                        o.put("note", "$type paket (elle)").put("pkg", type)
+                    }
+                    exp += o
+                    r.put("exp", t)
+                    Recorder.log(ctx, "HARCAMA", "Eski kayıt gidere alındı: ₺${o.optDouble("amount")} · $cat")
+                }
+                expChanged = true; changed = true
+            }
+            if (changed) Store.writeAll(ctx, store, recs)
+        }
+        fix(Store.FUEL, "Yakıt")
+        fix(Store.PKGS, "Martı")
+        if (expChanged) Store.writeAll(ctx, FILE, exp.sortedBy { it.optLong("t") })
+    }
 
     private fun same(o: JSONObject, t: Long, amount: Double) =
         o.optLong("t") == t && o.optDouble("amount", 0.0) == amount

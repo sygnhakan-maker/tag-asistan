@@ -82,6 +82,7 @@ object Backup {
         files.forEach { (n, b) -> File(dir, n).writeBytes(b) }
         // Yedek alınırken süren vardiya/iş geri gelmesin
         Store.delete(ctx, Store.LIVE)
+        Expenses.resetMigration()
         Recorder.log(ctx, "YEDEK", "Yedek geri yüklendi: ${files.size} dosya")
         null
     } catch (e: Throwable) {

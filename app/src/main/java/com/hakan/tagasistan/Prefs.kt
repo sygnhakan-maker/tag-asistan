@@ -18,10 +18,13 @@ class Prefs(private val context: Context) {
      * İlk kurulumda (hiç ayar yokken) otomasyonlar kapalı başlar. Daha önce kurulmuş
      * telefonda eski varsayılanlar aynen korunur ki çalışan düzen bozulmasın.
      */
-    private val safeDefaults: Boolean = run {
-        if (!sp.contains("safeDefaults")) sp.edit().putBoolean("safeDefaults", sp.all.isEmpty()).apply()
-        sp.getBoolean("safeDefaults", false)
-    }
+    // Her okumada ayardan bakılır: sıfırlamadan sonra çalışan servis eski değeri tutmasın
+    // (14.12 17:49 kaydı: sıfırlamanın ardından otomatik selfie başlamadı).
+    private val safeDefaults: Boolean
+        get() {
+            if (!sp.contains("safeDefaults")) sp.edit().putBoolean("safeDefaults", sp.all.isEmpty()).apply()
+            return sp.getBoolean("safeDefaults", false)
+        }
     /** Otomasyon ayarı: yeni kurulumda kapalı, eski kurulumda [old]. */
     private fun auto(k: String, old: Boolean) = !safeMode && sp.getBoolean(k, if (safeDefaults) false else old)
 
