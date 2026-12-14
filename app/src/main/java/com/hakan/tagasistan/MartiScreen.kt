@@ -108,6 +108,18 @@ object MartiScreen {
 
     fun isPlanner(t: List<String>) = t.any { it.contains("Yolculuk Planlayıcı", true) }
 
+    /**
+     * "Yeniden Rota Al · Yolculuk rotasında değişiklik yapıldı. Tekrar navigasyon al! · Tamam" penceresi
+     * (yolcu konumunu değiştirince çıkar; 14.12 02:59 kaydı). Sohbet ekranındaki şerit pencere sayılmaz:
+     * orada "Tamam" hazır cevap düğmesidir, basılırsa yolcuya mesaj gider.
+     */
+    fun isRerouteDialog(t: List<String>) =
+        t.any { it.contains("Yeniden Rota Al", true) || it.contains("Tekrar navigasyon al", true) } && !isChat(t)
+
+    /** Sohbetin üstünde beliren "Tekrar Rota Al! · Yolcunun lokasyonu değişti!" şeridi. */
+    fun isRerouteBanner(t: List<String>) =
+        t.any { it.contains("Tekrar Rota Al!", true) || it.contains("lokasyonu değişti", true) }
+
     fun isCodeScreen(t: List<String>) = t.any { it.contains("Yolculuk Doğrulaması", true) }
 
     fun isFinished(t: List<String>) = t.any { it.contains("Yolculuk sona erdi", true) }

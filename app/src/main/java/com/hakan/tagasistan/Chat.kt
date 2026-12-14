@@ -62,7 +62,15 @@ object Chat {
 
     /** Kısa olumlu mesajlar: cevap gerektirmez. */
     fun isAck(s: String): Boolean {
-        val x = norm(s).trim().trimEnd('.', '!')
-        return x in setOf("tamam", "ok", "okey", "peki", "teşekkürler", "teşekkür ederim", "sağolun", "sağ olun", "👍", "geliyorum", "bekliyorum", "hazırım", "aşağıdayım", "indim")
+        val x = norm(s).replace(Regex("[^a-zçğıöşü0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+        if (x.isEmpty()) return !s.contains('?')   // yalnız emoji (👍 🙏)
+        if (x in ACKS) return true
+        // "Tamam inşallah", "Tamamdır bekliyorum", "ok teşekkürler": onay sözüyle başlayan kısa, sorusuz mesajlar
+        // (14.12 kaydı: "Tamam inşallah 🙏" mesajına yapay zekâ "Görüşmek üzere, iyi yolculuklar" yazdı)
+        return x.length <= 32 && !s.contains('?') && ACK_STARTS.any { x.startsWith(it) }
     }
+
+    private val ACKS = setOf("tamam", "ok", "okey", "peki", "teşekkürler", "teşekkür ederim", "sağolun", "sağ olun",
+        "geliyorum", "bekliyorum", "hazırım", "aşağıdayım", "indim")
+    private val ACK_STARTS = listOf("tamam", "tmm", "ok", "peki", "olur", "teşekkür", "tşk", "sağol", "sağ ol", "eyvallah", "anlaştık")
 }
