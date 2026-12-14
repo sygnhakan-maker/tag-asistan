@@ -425,23 +425,52 @@ class MainActivity : Activity() {
         val todayExp = Expenses.list(this, Reports.todayFrom(this))
         val others = todayExp.filter { it.optString("category") != "Yakıt" }.sumOf { it.optDouble("amount", 0.0) }
         e.addView(tv("Yakıt hariç: ${money(others)}", 18f, true))
-        e.addView(tv("Vardiya açıkken Enpara harcama bildirimleri otomatik eklenir. Nakit harcamaları aşağıdan ekle. Kategorisi yanlışsa harcamanın üstüne dokun.", 12f, false, dim))
+        e.addView(tv("Vardiya açıkken Enpara harcama bildirimleri otomatik eklenir. Nakit harcamaları aşağıdan ekle. Kategorisi yanlışsa ya da yakıta litre yazacaksan harcamanın üstüne dokun.", 12f, false, dim))
         val f = SimpleDateFormat("HH:mm", tr)
         todayExp.takeLast(30).reversed().forEach { o ->
             val et = o.optLong("t"); val eAmt = o.optDouble("amount", 0.0)
-            e.addView(tv("${f.format(Date(et))} · ${money(eAmt)} · ${o.optString("category")} ›" +
+            val isFuel = o.optString("category") == "Yakıt"
+            val eLit = o.optDouble("liters", 0.0)
+            fun askLiters() {
+                val inp = num(if (eLit > 0) eLit.toFloat() else null)
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("${money(eAmt)} yakıt · kaç litre?")
+                    .setView(inp)
+                    .setPositiveButton("Kaydet") { _, _ ->
+                        val l = inp.text.toString().replace(',', '.').toDoubleOrNull()
+                        if (l != null && l > 0) {
+                            Expenses.setLiters(this@MainActivity, et, eAmt, l)
+                            toast("${f1(l.toFloat())} L · ₺${f2((eAmt / l).toFloat())}/L")
+                        } else toast("Litre yazılmadı")
+                        showTab(2)
+                    }
+                    .setNegativeButton("Vazgeç") { _, _ -> showTab(2) }.show()
+            }
+            val litTxt = when {
+                !isFuel -> ""
+                eLit > 0 -> " · ${f1(eLit.toFloat())} L (₺${f2((eAmt / eLit).toFloat())}/L)"
+                else -> " · litre yazılmadı"
+            }
+            e.addView(tv("${f.format(Date(et))} · ${money(eAmt)} · ${o.optString("category")}$litTxt ›" +
                 (if (o.optString("source") == "banka") " · " + o.optString("note").take(40) else ""), 13f).apply {
                 setPadding(0, dp(9), 0, dp(9))
                 // Dokununca kategori değiştirilir ya da harcama silinir
                 setOnClickListener {
-                    val items = Expenses.CATEGORIES + "Harcamayı sil"
+                    val head = if (isFuel) listOf("Litre yaz") else emptyList()
+                    val items = head + Expenses.CATEGORIES + "Harcamayı sil"
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("${money(eAmt)} · ${o.optString("note").take(40)}")
                         .setItems(items.toTypedArray()) { _, i ->
-                            if (i < Expenses.CATEGORIES.size) {
-                                Expenses.setCategory(this@MainActivity, et, eAmt, items[i]); toast("${items[i]} yapıldı")
-                            } else {
-                                Expenses.remove(this@MainActivity, et, eAmt); toast("Silindi")
+                            val pick = items[i]
+                            when {
+                                pick == "Litre yaz" -> { askLiters(); return@setItems }
+                                pick == "Harcamayı sil" -> { Expenses.remove(this@MainActivity, et, eAmt); toast("Silindi") }
+                                else -> {
+                                    Expenses.setCategory(this@MainActivity, et, eAmt, pick)
+                                    // Yakıt seçildiyse litreyi de sor
+                                    if (pick == "Yakıt") { askLiters(); return@setItems }
+                                    toast("$pick yapıldı")
+                                }
                             }
                             showTab(2)
                         }

@@ -142,6 +142,35 @@ object Expenses {
         return true
     }
 
+    /**
+     * Yakıt harcamasına litre yazar: harcamaya işlenir, litre fiyatı güncellenir, yakıt alımı olarak kaydedilir.
+     * Aynı harcamaya ikinci kez yazılırsa önceki alım kaydı düzeltilir, yenisi eklenmez.
+     */
+    fun setLiters(ctx: Context, t: Long, amount: Double, liters: Double): Boolean {
+        if (liters <= 0.0 || amount <= 0.0) return false
+        val all = Store.readAll(ctx, FILE)
+        val o = all.firstOrNull { same(it, t, amount) } ?: return false
+        val had = o.optDouble("liters", 0.0) > 0.0
+        o.put("liters", liters)
+        Store.writeAll(ctx, FILE, all)
+        val prefs = Prefs(ctx)
+        val fuel = Store.readAll(ctx, Store.FUEL)
+        val rec = fuel.firstOrNull { it.optLong("exp", 0L) == t }
+        if (had && rec != null) {
+            rec.put("liters", liters).put("amount", amount).put("price", amount / liters)
+            Store.writeAll(ctx, Store.FUEL, fuel)
+            prefs.fuelPrice = (amount / liters).toFloat()
+        } else {
+            prefs.refuel(liters.toFloat(), amount.toFloat())
+            // Son eklenen alım kaydını bu harcamaya bağla
+            val f2 = Store.readAll(ctx, Store.FUEL)
+            f2.lastOrNull()?.put("exp", t)
+            Store.writeAll(ctx, Store.FUEL, f2)
+        }
+        Recorder.log(ctx, "YAKIT", "$liters L · ₺$amount (harcamadan)")
+        return true
+    }
+
     fun remove(ctx: Context, t: Long, amount: Double): Boolean {
         val all = Store.readAll(ctx, FILE)
         val i = all.indexOfFirst { same(it, t, amount) }

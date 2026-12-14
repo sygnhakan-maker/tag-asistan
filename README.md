@@ -1,5 +1,7 @@
 # Co-Pilot (TAG Asistan)
 
+> **v0.9.17** · Yakıt harcamasına litre yazılır: Para sekmesinde yakıt satırına dokunup "Litre yaz" seçilir (kategori Yakıt yapılınca da sorulur). Litre satırda görünür, litre fiyatı bu alımdan güncellenir ve alım yakıt geçmişine eklenir.
+>
 > **v0.9.16** · Harcamanın kategorisi sonradan düzeltilebilir: Para sekmesindeki harcama satırına dokununca kategori seçilir ya da harcama silinir (benzinlikten alınan sigara "Yakıt" sayılıyordu). Listede son 30 harcama görünür.
 >
 > **v0.9.15** · Gün artık saatle değil sürücünün kararıyla biter. "Bugün" raporu gece yarısında sıfırlanmaz; sürücü "Günü bitir" diyene kadar aynı günün kazancı ve iş sayısı birikir. "Vardiyayı bitir"e basınca "Mola mı, gün bitti mi?" diye sorulur: mola günü kapatmaz, moladan dönünce aynı güne eklenir. Vardiya kapalıyken ayrıca "Günü bitir" düğmesi görünür. Önceki bir tarihte başlamış ve en az 4 saattir çalışılmamış gün açık kaldıysa vardiya başlatılırken sorulur (Kapat, yeni gün başlat / Aynı güne devam et); kendiliğinden kapatılmaz. Günlük rapor dosyası da çalışma gününe göre yazılır. Haftalık ve aylık raporlar takvime göre kalır.
