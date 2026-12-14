@@ -195,7 +195,7 @@ object Reports {
 
     fun jobsCsv(ctx: Context, from: Long, to: Long = Long.MAX_VALUE): String = buildString {
         append('﻿')
-        append("Tarih;Saat;Durum;Seviye;Teklif ücreti;Yolcudan;Bonus;Teklif km;GPS km;TL/km;Net;Ödeme\n")
+        append("Tarih;Saat;Durum;Seviye;Teklif ücreti;Yolcudan;Bonus;Teklif km;GPS km;TL/km;Ödeme\n")
         val paid = Store.readAll(ctx, Expenses.PAYMENTS).map { it.optLong("job") }.toSet()
         Store.readAll(ctx, Store.JOBS).filter { it.optLong("accepted") in from until to }.forEach { j ->
             val t = Date(j.optLong("accepted"))
@@ -203,7 +203,7 @@ object Reports {
             fun n(v: Double) = String.format(tr, "%.1f", v)
             append("${dayFmt.format(t)};${timeFmt.format(t)};${j.optString("status")};${j.optString("level")};")
             append("${n(j.optDouble("fare", 0.0))};${n(j.optDouble("passenger", 0.0))};${n(j.optDouble("bonus", 0.0))};")
-            append("${n(j.optDouble("offerKm", 0.0))};${n(gps)};${n(j.optDouble("tlPerKm", 0.0))};${n(j.optDouble("net", 0.0))};")
+            append("${n(j.optDouble("offerKm", 0.0))};${n(gps)};${n(j.optDouble("tlPerKm", 0.0))};")
             append((if (j.optLong("accepted") in paid) "Havale" else j.optString("payMethod", "Nakit").ifBlank { "Nakit" }) + "\n")
         }
     }

@@ -130,12 +130,24 @@ object Gemini {
         }
     }
 
-    const val PASSENGER_SYSTEM =
+    private const val PASSENGER_HEAD =
         "Sen İstanbul'da çalışan bir Martı TAG sürücüsünün asistanısın. Sürücü araç kullanıyor. " +
-        "Yolcunun Martı sohbetinden yazdığı mesaja sürücü adına çok kısa (en çok 90 karakter), kibar, Türkçe bir cevap yaz. " +
-        "Plaka, araç rengi/modeli, sürücünün adı ya da telefon numarası gibi bilgileri ASLA yazma. Söz veremeyeceğin şeyleri yazma. " +
+        "Yolcunun Martı sohbetinden yazdığı mesaja sürücü adına çok kısa (en çok 90 karakter), kibar, Türkçe bir cevap yaz. "
+    private const val PASSENGER_TAIL =
+        "Söz veremeyeceğin şeyleri yazma. Veda ya da iyi dilek cümlesi ekleme. " +
         "Cevap gerekmiyorsa reply boş olsun. Yolcu bulunduğu yeri tarif ediyorsa place alanına haritada aranabilecek kısa bir yer adı yaz, yoksa boş bırak. " +
         "Sadece şu JSON'u döndür: {\"reply\":\"...\",\"place\":\"...\",\"summary\":\"sürücüye sesli okunacak 1 kısa cümle\"}"
+
+    /**
+     * Yolcu mesajına cevap kuralı. [carInfo] doluysa (Ayarlar → Araç bilgisi) yolcu aracı sorduğunda o bilgi yazılır;
+     * boşsa araç bilgisi verilmez. Sürücünün adı ve telefonu hiçbir durumda yazılmaz.
+     * (14.12 20:26 kaydı: yolcu "araç neysi" ve "araç tog mu" diye sordu, cevap alamadı, aramak gerekti.)
+     */
+    fun passengerSystem(carInfo: String): String = PASSENGER_HEAD + (
+        if (carInfo.isBlank()) "Plaka, araç rengi/modeli, sürücünün adı ya da telefon numarası gibi bilgileri ASLA yazma. "
+        else "Sürücünün aracı: $carInfo. Yolcu aracı, rengini, modelini ya da plakasını sorarsa (ya da sürücüyü bulamadığını yazarsa) " +
+            "bu bilgiyi aynen yaz; başka araç bilgisi uydurma. Sormadıysa araç bilgisi yazma. " +
+            "Sürücünün adını ya da telefon numarasını ASLA yazma. ") + PASSENGER_TAIL
 
     const val REPORT_SYSTEM =
         "Sen bir Martı TAG sürücüsünün koçusun. Rapordaki rakamlara bakıp Türkçe, en çok 6 madde halinde kısa ve uygulanabilir yorum yap: " +

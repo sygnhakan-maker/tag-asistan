@@ -22,12 +22,14 @@ import java.util.Locale
  * Vardiya açıkken gelen aramalar:
  *  - Martı hattı (ayarlardaki tam numara) ya da yolcunun sohbete yazdığı numara → 3 sn sonra cevapla, hoparlör aç
  *  - Rehberde kayıtlı → reddet + "araç kullanıyorum" SMS'i
- *  - Bilinmeyen → reddet (SMS yok)
+ *  - Bilinmeyen → reddet (SMS yok); yolcuya giderken reddedilmez (yolcu kendi numarasından arıyor olabilir), çalar
  */
 class CallGuard(
     private val ctx: Context,
     private val prefs: Prefs,
     private val passengerNumbers: () -> Set<String>,
+    /** Yolcuya gidiliyor mu (kabul edilmiş, yolcu henüz alınmamış iş). */
+    private val onPickup: () -> Boolean,
     private val onAnswered: () -> Unit,
     private val onEvent: (String) -> Unit,
 ) {
@@ -108,7 +110,10 @@ class CallGuard(
                 val sent = sendSms(number)
                 remember(if (sent) "$name · reddedildi, SMS gitti" else "$name · reddedildi")
             }
-            Kind.UNKNOWN -> {
+            Kind.UNKNOWN -> if (onPickup()) {
+                Recorder.log(ctx, "ARAMA", "Yolcuya giderken bilinmeyen numara: yolcu olabilir, reddedilmedi")
+                onEvent("Bilinmeyen numara arıyor ($masked) · yolcu olabilir")
+            } else {
                 reject()
                 remember("Bilinmeyen numara ($masked) · reddedildi")
             }

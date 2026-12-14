@@ -1,7 +1,12 @@
 package com.hakan.tagasistan
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.LinearGradient
+import android.graphics.Path
+import android.graphics.Shader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -27,6 +32,7 @@ import androidx.car.app.validation.HostValidator
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -39,7 +45,7 @@ import java.util.concurrent.CopyOnWriteArraySet
  * Asistan servisi her perde çiziminde [publish] eder; panel açıksa kendini yeniler.
  */
 object CarPanel {
-    class Line(val icon: Ico.Kind, val title: String, val text: String)
+    class Line(val icon: Ico.Kind, val title: String, val text: String, val color: Int = Cover.FG)
 
     class Info(
         val caption: String = "Co-Pilot",
@@ -49,10 +55,14 @@ object CarPanel {
         val buttons: List<Cover.Btn> = emptyList(),
         /** İş iptal edilebilir: başlıkta "İptal" düğmesi (sebep listesi açar). */
         val cancelable: Boolean = false,
+        /** Durum rengi (kârlı yeşil, makul sarı, zarar kırmızı…): yalnız küçük noktada ve karar sözünde kullanılır. */
+        val tone: Int = Cover.FAINT,
+        /** Teklifin karar sözü ("Kârlı iş"); doluysa görselde ayrı satırda, [tone] renginde yazılır. */
+        val verdict: String = "",
     ) {
         /** Aynı mı (düğmelerin işlevleri her çizimde yeniden üretildiği için yalnız yazılara bakılır). */
         val sig: String = listOf(caption, big, sub, lines.joinToString("¦") { it.title + it.text },
-            buttons.joinToString("¦") { it.label }, cancelable.toString()).joinToString("|")
+            buttons.joinToString("¦") { it.label }, cancelable.toString(), tone.toString(), verdict).joinToString("|")
     }
 
     @Volatile var info = Info(); private set
@@ -67,14 +77,23 @@ object CarPanel {
         if (changed) main.post { listeners.forEach { it() } }
     }
 
-    /** Perde durumunu panel bilgisine çevirir. */
-    fun fromCover(s: Cover.State, todayLine: String): Info {
+    /** Perde durumunu panel bilgisine çevirir. [weekLine]: boşta iken gösterilen haftalık özet. */
+    fun fromCover(s: Cover.State, todayLine: String, weekLine: String = ""): Info {
         val lines = mutableListOf<Line>()
-        s.lines.take(2).forEach { lines += Line(Ico.Kind.PIN, it.substringBefore(":").take(24).ifBlank { "Bilgi" },
-            if (it.contains(":")) it.substringAfter(":").trim() else it) }
-        if (s.pay.isNotBlank()) lines += Line(Ico.Kind.CASH, "Ödeme", s.pay)
+        // Perdedeki satırlar ("Tutar: ₺298", "Alış: …", "Varış: …") kendi simgeleriyle
+        s.lines.take(3).forEach {
+            val title = it.substringBefore(":").take(24).ifBlank { "Bilgi" }
+            val icon = when {
+                title.startsWith("Tutar", true) -> Ico.Kind.CASH
+                title.startsWith("Varış", true) -> Ico.Kind.ROUTE
+                else -> Ico.Kind.PIN
+            }
+            lines += Line(icon, title, if (it.contains(":")) it.substringAfter(":").trim() else it)
+        }
+        if (s.pay.isNotBlank()) lines += Line(Ico.Kind.CASH, "Ödeme", s.pay, s.payColor)
         s.chat.lastOrNull()?.let { lines += Line(Ico.Kind.BELL, "Yazışma", it) }
-        if (todayLine.isNotBlank()) lines += Line(Ico.Kind.CHART, "Bugün", todayLine)
+        if (todayLine.isNotBlank()) lines += Line(Ico.Kind.CHART, "Bugün", todayLine.removePrefix("Bugün ").trim())
+        if (s.idle && weekLine.isNotBlank()) lines += Line(Ico.Kind.CHART, "Bu hafta", weekLine)
         // Düğmeler: perdenin kart düğmeleri önce, sonra kısayollar (Harita hariç: harita zaten araç ekranında)
         // İptal düğmesi araç ekranında başlıkta durur (sebep listesi ayrı ekranda); sebep seçilirken yalnız "vazgeç"
         val btns = (if (s.cancelPicking) s.cardButtons.filter { it.color == Cover.GREEN }
@@ -83,11 +102,17 @@ object CarPanel {
             .take(2)
         return Info(
             caption = s.caption.ifBlank { "Durum" } + (if (s.headNote.isNotBlank()) " · ${s.headNote}" else ""),
-            big = listOf(s.big, s.verdict).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Bekleniyor" },
+            big = s.big.ifBlank { s.verdict }.ifBlank { "Bekleniyor" },
             sub = s.note.ifBlank { s.lines.firstOrNull().orEmpty() },
             lines = lines.take(4),
             buttons = btns,
             cancelable = s.cancelable || s.cancelPicking,
+            tone = when {
+                s.bigColor != Cover.FG -> s.bigColor
+                s.idle -> Cover.FAINT
+                else -> Cover.BLUE
+            },
+            verdict = if (s.big.isNotBlank()) s.verdict else "",
         )
     }
 
@@ -96,40 +121,121 @@ object CarPanel {
 
     // ------------------------------------------------------------ çizim yardımcıları
 
-    fun icon(kind: Ico.Kind, color: Int = Color.WHITE): CarIcon {
+    fun icon(kind: Ico.Kind, color: Int = Cover.FG): CarIcon {
         val size = 96
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val d = Ico(kind, color, 1.9f); d.setBounds(0, 0, size, size); d.draw(Canvas(bmp))
+        // "Nötr" düğme işareti (neredeyse saydam) simge rengi olmaz
+        val c = if (Color.alpha(color) < 40) Cover.FG else color
+        val d = Ico(kind, c, 1.9f); d.setBounds(0, 0, size, size); d.draw(Canvas(bmp))
         return CarIcon.Builder(IconCompat.createWithBitmap(bmp)).build()
     }
 
-    /** Perde kartına benzeyen görsel: koyu yarı saydam kutu, büyük saat, durum ve büyük yazı. */
-    fun coverImage(i: Info): CarIcon {
+    // Perdenin duvar kâğıdı (Ayarlar → Perde): bir kez çözülür, dosya değişmedikçe yeniden okunmaz
+    private var wallKey = ""
+    private var wall: Bitmap? = null
+
+    private fun wallpaper(ctx: Context): Bitmap? {
+        return try {
+            val chosen = Prefs(ctx).coverWallpaper
+            val f = if (chosen.isNotBlank()) File(chosen) else File(ctx.filesDir, Cover.BG_FILE)
+            val key = if (f.exists()) f.path + "|" + f.lastModified() + "|" + f.length() else ""
+            if (key != wallKey) {
+                wallKey = key
+                wall = if (key.isEmpty()) null else {
+                    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(f.path, o)
+                    if (o.outWidth <= 0 || o.outHeight <= 0) null else {
+                        var n = 1
+                        while (maxOf(o.outWidth, o.outHeight) / n > 1440) n *= 2
+                        BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = n })
+                    }
+                }
+            }
+            wall
+        } catch (_: Throwable) { null }
+    }
+
+    /** [text]i en çok [maxLines] satıra böler; sığmayan son satır "…" ile kesilir. */
+    internal fun wrap(text: String, maxLines: Int, fits: (String) -> Boolean): List<String> {
+        val out = ArrayList<String>()
+        var cur = ""
+        val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        var i = 0
+        while (i < words.size) {
+            val next = if (cur.isEmpty()) words[i] else cur + " " + words[i]
+            if (fits(next) || cur.isEmpty()) { cur = next; i++ }
+            else if (out.size == maxLines - 1) break
+            else { out += cur; cur = "" }
+        }
+        if (cur.isNotEmpty()) out += cur
+        if (out.isEmpty()) return out
+        var last = out.last()
+        val cut = i < words.size || !fits(last)
+        if (cut) {
+            last += "…"
+            while (last.length > 2 && !fits(last)) last = last.dropLast(2) + "…"
+            out[out.size - 1] = last
+        }
+        return out
+    }
+
+    /**
+     * Perdenin araç sürümü: duvar kâğıdı (yoksa perdenin düz koyu zemini), üstüne perdedeki karartma; büyük saat ve tarih,
+     * durum hapı (renkli nokta + durum), büyük satır, karar sözü ve not. Renkler ve yazı tipleri perdeyle aynıdır.
+     */
+    fun coverImage(ctx: Context, i: Info): CarIcon {
         val w = 720; val h = 720
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val box = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(24, 27, 33) }
-        c.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), 56f, 56f, box)
+        val full = RectF(0f, 0f, w.toFloat(), h.toFloat())
+        c.clipPath(Path().apply { addRoundRect(full, 56f, 56f, Path.Direction.CW) })
+        val wp = wallpaper(ctx)
+        if (wp != null) {
+            // Ortadan kırparak doldur (perdedeki CENTER_CROP)
+            val sc = maxOf(w / wp.width.toFloat(), h / wp.height.toFloat())
+            val sw = w / sc; val sh = h / sc
+            val src = android.graphics.Rect(((wp.width - sw) / 2).toInt(), ((wp.height - sh) / 2).toInt(),
+                ((wp.width + sw) / 2).toInt(), ((wp.height + sh) / 2).toInt())
+            c.drawBitmap(wp, src, full, Paint(Paint.FILTER_BITMAP_FLAG))
+            c.drawColor(Color.argb(112, 0, 0, 0))   // perdedeki karartma
+            // Yazıların durduğu alt yarı biraz daha koyu: açık renkli resimde de okunur
+            c.drawRect(0f, h * 0.42f, w.toFloat(), h.toFloat(), Paint().apply {
+                shader = LinearGradient(0f, h * 0.42f, 0f, h.toFloat(), Color.argb(0, 0, 0, 0), Color.argb(150, 0, 0, 0), Shader.TileMode.CLAMP)
+            })
+        } else c.drawColor(Color.rgb(0x0A, 0x0E, 0x16))
         fun p(size: Float, col: Int, face: Typeface) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = size; color = col; typeface = face
+            if (wp != null) setShadowLayer(8f, 0f, 2f, Color.argb(160, 0, 0, 0))
         }
-        val light = Typeface.create("sans-serif-light", Typeface.NORMAL)
-        val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        val regular = Typeface.create("sans-serif", Typeface.NORMAL)
         val tr = Locale("tr", "TR")
-        c.drawText(SimpleDateFormat("HH:mm", tr).format(Date()), 56f, 200f, p(170f, Color.rgb(230, 232, 236), light))
-        c.drawText(SimpleDateFormat("d MMMM EEEE", tr).format(Date()), 60f, 262f, p(38f, Color.rgb(150, 157, 168), regular))
-        fun fit(text: String, paint: Paint, max: Float): String {
-            var t = text
-            while (t.length > 1 && paint.measureText(t) > max) t = t.dropLast(2) + "…"
-            return t
+        val left = 56f
+        val maxW = w - 2 * left
+        c.drawText(SimpleDateFormat("HH:mm", tr).format(Date()), left - 6f, 196f, p(168f, Cover.FG, Ui.LIGHT))
+        c.drawText(SimpleDateFormat("d MMMM EEEE", tr).format(Date()), left, 254f, p(36f, Cover.DIM, Ui.REGULAR))
+
+        // Durum hapı: renkli nokta + durum yazısı (perdedeki kart başlığı)
+        val capP = p(32f, Cover.FG, Ui.MEDIUM)
+        val cap = wrap(i.caption, 1) { capP.measureText(it) <= maxW - 76f }.firstOrNull().orEmpty()
+        val pillTop = 330f; val pillH = 64f
+        val pill = RectF(left, pillTop, left + 62f + capP.measureText(cap) + 28f, pillTop + pillH)
+        c.drawRoundRect(pill, pillH / 2, pillH / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(122, 0x0C, 0x0E, 0x12) })
+        c.drawRoundRect(pill, pillH / 2, pillH / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.argb(26, 255, 255, 255) })
+        c.drawCircle(left + 34f, pillTop + pillH / 2, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = i.tone })
+        c.drawText(cap, left + 62f, pillTop + pillH / 2 + 11f, capP)
+
+        var y = 478f
+        val bigP = p(66f, Cover.FG, Ui.MEDIUM)
+        wrap(i.big, 2) { bigP.measureText(it) <= maxW }.forEach { c.drawText(it, left, y, bigP); y += 74f }
+        if (i.verdict.isNotBlank()) {
+            val vP = p(40f, i.tone, Ui.MEDIUM)
+            c.drawText(wrap(i.verdict, 1) { vP.measureText(it) <= maxW }.firstOrNull().orEmpty(), left, y - 12f, vP)
+            y += 46f
         }
-        val capP = p(36f, Color.rgb(150, 157, 168), medium)
-        c.drawText(fit(i.caption, capP, w - 112f), 60f, 400f, capP)
-        val bigP = p(68f, Color.rgb(230, 232, 236), medium)
-        c.drawText(fit(i.big, bigP, w - 112f), 60f, 490f, bigP)
-        val subP = p(36f, Color.rgb(196, 201, 209), regular)
-        c.drawText(fit(i.sub, subP, w - 112f), 60f, 560f, subP)
+        val subP = p(34f, Cover.DIM, Ui.REGULAR)
+        val room = if (y > 600f) 1 else 2
+        y -= 14f
+        wrap(i.sub, room) { subP.measureText(it) <= maxW }.forEach { if (y < h - 30f) { c.drawText(it, left, y, subP); y += 44f } }
         return CarIcon.Builder(IconCompat.createWithBitmap(bmp)).build()
     }
 }
@@ -167,19 +273,20 @@ class CarPanelScreen(ctx: CarContext) : Screen(ctx) {
         lastDraw = System.currentTimeMillis()
         val info = CarPanel.info
         val pane = Pane.Builder()
-        val rows = info.lines.ifEmpty { listOf(CarPanel.Line(Ico.Kind.WHEEL, info.big, info.sub)) }
+        val rows = info.lines.ifEmpty { listOf(CarPanel.Line(Ico.Kind.WHEEL, info.big, info.sub.ifBlank { " " })) }
         rows.forEach { l ->
-            val row = Row.Builder().setTitle(l.title).setImage(CarPanel.icon(l.icon))
+            val row = Row.Builder().setTitle(l.title).setImage(CarPanel.icon(l.icon, l.color))
             l.text.lines().filter { it.isNotBlank() }.take(2).forEach { row.addText(it) }
             pane.addRow(row.build())
         }
         // Perde görünümlü büyük görsel (Android Auto sürümü destekliyorsa)
         if (carContext.carAppApiLevel >= 4) {
-            try { pane.setImage(CarPanel.coverImage(info)) } catch (_: Exception) {}
+            try { pane.setImage(CarPanel.coverImage(carContext, info)) } catch (_: Exception) {}
         }
         info.buttons.forEachIndexed { i, b ->
             val a = Action.Builder().setTitle(b.label)
-            b.icon?.let { a.setIcon(CarPanel.icon(it)) }
+            // Durum rengi düğmenin zemininde değil simgesinde görünür (perdedeki kural); ana düğme biraz daha belirgin
+            b.icon?.let { a.setIcon(CarPanel.icon(it, b.color)) }
             if (i == 0) a.setBackgroundColor(CarColor.createCustom(Color.rgb(58, 64, 76), Color.rgb(58, 64, 76)))
             a.setOnClickListener {
                 Recorder.log(carContext, "ARAÇ", "Araç ekranında düğme: ${b.label}")

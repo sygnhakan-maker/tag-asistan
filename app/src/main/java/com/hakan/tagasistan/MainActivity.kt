@@ -401,7 +401,7 @@ class MainActivity : Activity() {
             val line = "${f.format(Date(o.optLong("accepted")))} · ${money(o.optDouble("passenger", 0.0))}" +
                 (if (bonus > 0) " +${money(bonus)}" else "") +
                 " · ${km(o.optDouble("gpsPickupKm", 0.0) + o.optDouble("gpsTripKm", 0.0))}" +
-                " · net ${money(o.optDouble("net", 0.0))}" + (if (st == "iptal") " · İPTAL" else "")
+                (if (st == "iptal") " · İPTAL" else "")
             j.addView(tv(line, 13f, false, if (st == "iptal") red else fg).apply { setPadding(0, dp(3), 0, 0) })
         }
     }
@@ -610,7 +610,7 @@ class MainActivity : Activity() {
             "Adresteyim ${onOff(prefs.autoArrive)} · sesle kod ${onOff(prefs.voiceCode)}" },
         SetPage(P.ROUTE, "Teklif ve yolculuk", "Rota ve navigasyon", Ico.Kind.NAV,
             "rota yol tarifi harita navigasyon başla", automation = true) {
-            "Yol tarifi ${onOff(prefs.autoRoute)} · Başla ${onOff(prefs.autoStartNav)} · Martı'nın rotası" },
+            "Yol tarifi ${onOff(prefs.autoRoute)} · Başla'ya sen basarsın" },
 
         SetPage(P.CALLS, "Yolcu ve iletişim", "Aramalar ve mesajlar", Ico.Kind.PHONE,
             "yolcu mesaj arama çağrı gelen martı hattı 0850 sms rehber reddet ses hoparlör bluetooth kulaklık android auto", automation = true) {
@@ -846,7 +846,7 @@ class MainActivity : Activity() {
             { prefs.callRoute }) { prefs.callRoute = it })
 
         col.addView(section("Gelen aramalar"))
-        col.addView(tv("Vardiya açıkken: aşağıdaki Martı hattından gelen arama (yolcu uygulamadan arayınca) ve yolcunun sohbete yazdığı numara 3 sn sonra hoparlörde cevaplanır. Başka 0850 numaraları Martı sayılmaz. Rehberindeki biri ararsa reddedilir ve SMS gider; bilinmeyen numaralar SMS'siz reddedilir.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(tv("Vardiya açıkken: aşağıdaki Martı hattından gelen arama (yolcu uygulamadan arayınca) ve yolcunun sohbete yazdığı numara 3 sn sonra hoparlörde cevaplanır. Başka 0850 numaraları Martı sayılmaz. Rehberindeki biri ararsa reddedilir ve SMS gider; bilinmeyen numaralar SMS'siz reddedilir. Yolcuya giderken bilinmeyen numara reddedilmez (yolcu kendi numarasından arıyor olabilir), asistanın aradığı yolcu numarası geri ararsa cevaplanır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
         col.addView(sw("Gelen aramaları yönet", prefs.callGuard) { prefs.callGuard = it })
         col.addView(label("Martı hattı (yolcu uygulamadan arayınca gelen numara)"))
         col.addView(textField(prefs.martiLine, phone = true).also { e ->
@@ -858,6 +858,14 @@ class MainActivity : Activity() {
     private fun pageAi(col: LinearLayout) {
         col.addView(section("Yolcu mesajları"))
         col.addView(sw("Yolcu mesajlarına otomatik cevap (Neredesiniz, yapay zekâ)", prefs.aiReplies) { prefs.aiReplies = it })
+        col.addView(section("Araç bilgisi"))
+        col.addView(tv("Yolcu aracı sorarsa (\"araç ne\", \"plaka ne\", \"sizi göremiyorum\") cevapta bu bilgi yazılır. Boş bırakırsan araç bilgisi verilmez. Adın ve telefonun hiçbir durumda yazılmaz.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(label("Marka ve model (örn. Fiat Egea)"))
+        col.addView(textField(prefs.carModel).also { e -> onText(e) { t -> prefs.carModel = t } })
+        col.addView(label("Renk (örn. Beyaz)"))
+        col.addView(textField(prefs.carColor).also { e -> onText(e) { t -> prefs.carColor = t } })
+        col.addView(label("Plaka (örn. 34 ABC 123)"))
+        col.addView(textField(prefs.carPlate).also { e -> onText(e) { t -> prefs.carPlate = t } })
         col.addView(section("Gemini anahtarı"))
         col.addView(tv("aistudio.google.com → Get API key ile ücretsiz anahtar al ve buraya yapıştır. Yolcunun mesajı Google'a gönderilir; adı ve numarası gönderilmez. Raporlardaki yapay zekâ yorumu da bu anahtarı kullanır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
         col.addView(label("API anahtarı" + (if (prefs.geminiKey.isNotBlank()) " (kayıtlı)" else "")))
@@ -887,7 +895,7 @@ class MainActivity : Activity() {
             keyE.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.geminiKey = it }
             if (!Gemini.ready(prefs)) { toast("Önce anahtarı yapıştır"); return@button }
             toast("Soruluyor…")
-            Gemini.ask(this, prefs, Gemini.PASSENGER_SYSTEM, "Durum: Sürücü yolcuya gidiyor, 4 dk uzakta.\nYolcunun mesajı: \"Migros'un önündeyim, kırmızı montlu\"", json = true) { out ->
+            Gemini.ask(this, prefs, Gemini.passengerSystem(prefs.carInfo), "Durum: Sürücü alış adresine vardı, yolcuyu bekliyor.\nYolcunun mesajı: \"Sizi göremiyorum, araç ne?\"", json = true) { out ->
                 runOnUiThread {
                     AlertDialog.Builder(this).setTitle("Gemini cevabı")
                         .setMessage(if (out != null) "Model: ${Gemini.lastModel}\n\n$out" else "Cevap alınamadı.\n\n${Gemini.lastError}")
@@ -950,7 +958,7 @@ class MainActivity : Activity() {
 
     private fun pageCar(col: LinearLayout) {
         Car.refresh(this)
-        col.addView(tv("Telefon araca bağlıyken: teklif, iş kabulü, yolcu iptali, yolcu mesajı ve ödeme için araç ekranında kısa kart çıkar. Araçtaki uygulama listesinde \"Co-Pilot\" paneli perdenin aynısıdır: mevcut iş, ödeme, iki ana düğme ve sağ üstte İptal (sebep sorar).", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
+        col.addView(tv("Telefon araca bağlıyken: yeni teklif, yolcu mesajı, gelen ödeme ve yolcu iptali için araç ekranında kısa kart çıkar; kart 8 sn sonra kendiliğinden kalkar. Araçtaki uygulama listesinde \"Co-Pilot\" paneli perdenin araç sürümüdür: perdede seçtiğin duvar kâğıdı, saat, mevcut iş, ödeme, iki ana düğme ve sağ üstte İptal (sebep sorar).", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
         col.addView(section("Bir kerelik kurulum"))
         col.addView(tv("Uygulama Play Store'dan kurulmadığı için Android Auto onu ancak şu ayar açıkken gösterir:\n" +
             "1) Telefonda Ayarlar → Android Auto'yu aç.\n" +
@@ -963,30 +971,22 @@ class MainActivity : Activity() {
             try { startActivity(i ?: Intent("com.google.android.projection.gearhead.SETTINGS")) }
             catch (_: Exception) { toast("Ayarlar → Bağlı cihazlar → Android Auto") }
         })
-        col.addView(section("Deneme"))
+        col.addView(section("Kartlar"))
         col.addView(tv("Araç bağlantısı: ${Car.label()}", 13.5f).apply { setPadding(0, dp(8), 0, 0) })
-        col.addView(tv("Android Auto kartları iki biçimde gönderilebiliyor; hangisinin araç ekranında (müzik ve Asistan'ın olduğu yerde) çıktığını aşağıdaki iki düğmeyle dene, çıkanı seç.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
-        col.addView(button("1) Mesaj biçiminde deneme kartı", blue) {
-            CarNotify.post(this, CarNotify.ID_TEST, "Deneme 1 (mesaj biçimi): bunu araç ekranında görüyorsan bu biçimi seç.", important = true, force = true, style = CarNotify.STYLE_MESSAGE)
+        col.addView(tv("Araç ekranına yalnız üç kart gelir: yeni teklif, yolcunun mesajı, gelen ödeme. Her kart 8 sn sonra kendiliğinden silinir, yenisi eskisinin yerine geçer; bildirim merkezinde birikmez. 10 sn'den eski bir olay araca gönderilmez.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
+        col.addView(button("Deneme kartı gönder", blue) {
+            CarNotify.post(this, CarNotify.ID_TEST, "Deneme kartı: bunu araç ekranında görüyorsan kartlar çalışıyor.", important = true, force = true)
             Tones.play(this, Tones.Kind.NOTIFY)
             toast("Gönderildi. Araç ekranına bak.")
         })
-        col.addView(button("2) Araç uygulaması biçiminde deneme kartı", blue) {
-            CarNotify.post(this, CarNotify.ID_TEST, "Deneme 2 (araç biçimi): bunu araç ekranında görüyorsan bu biçimi seç.", important = true, force = true, style = CarNotify.STYLE_CAR)
-            Tones.play(this, Tones.Kind.NOTIFY)
-            toast("Gönderildi. Araç ekranına bak.")
-        })
-        col.addView(chooser("Kartlar hangi biçimde gönderilsin", listOf("Mesaj biçimi (1)", "Araç uygulaması biçimi (2)", "İkisi birden"),
-            { prefs.carCardStyle }) { prefs.carCardStyle = it })
-        col.addView(tv("Hiçbiri çıkmazsa: Android Auto ayarlarında Bildirimler → \"Mesaj bildirimlerini göster\" açık mı, yukarıdaki kurulum (Bilinmeyen kaynaklar) yapıldı mı, bak. Telefonun Ayarlar → Uygulamalar → Co-Pilot → Bildirimler → \"Araç ekranı\" açık olmalı.", 12.5f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(tv("Kart çıkmazsa: yukarıdaki kurulum (Bilinmeyen kaynaklar) yapıldı mı, telefonun Ayarlar → Uygulamalar → Co-Pilot → Bildirimler → \"Araç ekranı\" açık mı, bak.", 12.5f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
     }
 
     private fun pageRoute(col: LinearLayout) {
         col.addView(section("Otomatik adımlar"))
         col.addView(sw("Kabulden sonra Yol Tarifi'ne bas", prefs.autoRoute) { prefs.autoRoute = it })
-        col.addView(sw("Haritalar'da Başla'ya bas", prefs.autoStartNav) { prefs.autoStartNav = it })
         col.addView(section("Nasıl çalışır"))
-        col.addView(tv("Rota yalnız Martı'daki Yol Tarifi düğmesinden alınır. Önce Haritalar'da açık kalan eski rota kapatılır; yeni rotanın mesafesi Martı'nın yazdığıyla karşılaştırılır. Uyuşmazsa Başla'ya basılmaz, sana söylenir. Yolcuya giderken Haritalar önde kalır: yaklaşma mesafesi oradan okunur.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
+        col.addView(tv("Rota yalnız Martı'daki Yol Tarifi düğmesinden alınır. Önce Haritalar'da açık kalan eski rota kapatılır; yeni rotanın mesafesi Martı'nın yazdığıyla karşılaştırılır. Uyuşmazsa sana söylenir. Haritalar'da Başla'ya asistan basmaz: sen basarsın (telefonda ya da araç ekranında). Yolcuya \"yoldayım\" mesajı navigasyon başlayınca gider; başlatmazsan gitmez. Martı navigasyonu doğrudan başlatırsa başlamış sayılır. Yolcuya giderken Haritalar önde kalır: yaklaşma mesafesi oradan okunur.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
     }
 
     private fun pageRecords(col: LinearLayout) {

@@ -215,7 +215,7 @@ object Recorder {
                     append("Martı paketi: ${p.martiPackage}\n")
                     append("Eşik (net TL/km): makul ${p.minNetPerKm} · kârlı ${p.goodNetPerKm} · yakıt ${p.fuelTlPerKm}/km (₺${p.fuelPrice}/L, ${p.consumption} L/100) · paket ${p.packageTlPerKm}/km · max yolcu km ${p.maxPickupKm}\n")
                     append("Paket: ${p.pkgSummary()}\nPaket geçmişi:\n${p.pkgHistory}\nYakıt alımları:\n${p.refuelHistory}\n")
-                    append("Otomatik kabul: ${p.autoAccept} · rota: ${p.autoRoute} · başlat: ${p.autoStartNav} · sıradaki işi kabul: ${p.autoAcceptQueued}\n")
+                    append("Otomatik kabul: ${p.autoAccept} · rota: ${p.autoRoute} · başlat: sürücü · sıradaki işi kabul: ${p.autoAcceptQueued}\n")
                     append("Kabulde: ${when (p.acceptMode) { Prefs.ACCEPT_CALL -> "sadece ara"; Prefs.ACCEPT_NONE -> "hiçbiri"; else -> "mesaj, cevap yoksa ara" }} · yaklaşınca: mesaj → Adresteyim → cevap yoksa ara · cevap bekleme: ${p.arriveReplyWaitSec.toInt()} sn · yaklaşma eşiği: ${p.arriveMeters.toInt()} m · otomatik Adresteyim: ${p.autoArrive}\n")
                     append("Son paketler:\n${p.lastPackages}\n")
                 }

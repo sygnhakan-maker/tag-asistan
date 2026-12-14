@@ -149,6 +149,13 @@ class Prefs(private val context: Context) {
         }
         set(v) = sp.edit().putInt("acceptMode", v).apply()
     // --- Yapay zekâ ---
+    /** Araç bilgisi: yolcu "araç ne, plaka ne" diye sorarsa cevapta kullanılır. Boşsa araç bilgisi yazılmaz. */
+    var carModel: String get() = str("carModel", ""); set(v) = putS("carModel", v.trim())
+    var carColor: String get() = str("carColor", ""); set(v) = putS("carColor", v.trim())
+    var carPlate: String get() = str("carPlate", ""); set(v) = putS("carPlate", v.trim().uppercase())
+    /** "Beyaz Fiat Egea, plaka 34 ABC 123" (girilen alanlardan); hiçbiri yoksa boş. */
+    val carInfo: String get() = listOf(listOf(carColor, carModel).filter { it.isNotBlank() }.joinToString(" "),
+        carPlate.takeIf { it.isNotBlank() }?.let { "plaka $it" } ?: "").filter { it.isNotBlank() }.joinToString(", ")
     var geminiKey: String get() = str("geminiKey", ""); set(v) = putS("geminiKey", v.trim())
     /** Kayıtların yüklendiği gizli GitHub deposu ("kullanıcı/depo") ve sadece o depoya yazabilen anahtar. */
     var uploadRepo: String get() = str("uploadRepo", "sygnhakan-maker/tag-asistan-kayit"); set(v) = putS("uploadRepo", v.trim())
@@ -165,7 +172,6 @@ class Prefs(private val context: Context) {
     var speechRate: Float get() = f("speechRate", 1.4f); set(v) = putF("speechRate", v)
     /** Gizli mod: asistan konuşmaz, bildirim sesi çalar (araçtaki yolcu duymasın). */
     /** Android Auto kart biçimi: 0 = mesaj (WhatsApp gibi), 1 = araç uygulaması kartı, 2 = ikisi birden. */
-    var carCardStyle: Int get() = sp.getInt("carCardStyle", 2); set(v) = sp.edit().putInt("carCardStyle", v).apply()
     var discreet: Boolean get() = b("discreet", true); set(v) = putB("discreet", v)
 
     // --- Ekran ---
@@ -175,7 +181,6 @@ class Prefs(private val context: Context) {
     var openOfferNotification: Boolean get() = b("openOfferNotif", true); set(v) = putB("openOfferNotif", v)
     var autoAccept: Boolean get() = !safeMode && b("autoAccept", false); set(v) = putB("autoAccept", v)
     var autoRoute: Boolean get() = !safeMode && b("autoRoute", false); set(v) = putB("autoRoute", v)
-    var autoStartNav: Boolean get() = !safeMode && b("autoStartNav", true); set(v) = putB("autoStartNav", v)
     /** Yolculuk sürerken gelen "sıradaki" işleri de otomatik kabul et. Varsayılan kapalı. */
     var autoAcceptQueued: Boolean get() = !safeMode && b("autoAcceptQueued", false); set(v) = putB("autoAcceptQueued", v)
     /** Otomatik kabulden önce bekleme (sn). Bu sürede perdeye/baloncuğa dokununca iptal. */
