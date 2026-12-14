@@ -28,6 +28,8 @@ class Step(
     val tries: Int = 2,
     val optional: Boolean = false,
     val settleMs: Long = 0,
+    /** Yalnız hesap yapan adım: [act]'tan hemen sonra [done]'a bakılır, bir tur ([FlowRunner.STEP_MS]) beklenmez. */
+    val quick: Boolean = false,
     val onSkip: (why: String) -> Unit = {},
 )
 
@@ -138,7 +140,8 @@ class FlowRunner(
                     stage = 1
                     stageStart = now
                     triesLeft--
-                    schedule(STEP_MS)
+                    if (s.quick && flow === f && s.done()) { idx++; enter() }
+                    else schedule(STEP_MS)
                 } else if (now - stageStart > s.readyMs + s.settleMs) {
                     fail(f, s, "hazır olmadı")
                 } else schedule(STEP_MS)

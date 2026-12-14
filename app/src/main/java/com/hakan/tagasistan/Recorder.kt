@@ -108,7 +108,9 @@ object Recorder {
         lastTreeAt[key] = now
         val sb = StringBuilder()
         sb.append("# $pkg · $reason · ${Date()}\n")
-        dump(root, sb, 0)
+        val end = System.currentTimeMillis() + 1200
+        dump(root, sb, 0, end)
+        if (System.currentTimeMillis() > end) sb.append("# (yarıda kesildi: ekran öğeleri geç geldi)\n")
         val name = "${fileStamp()}_${safe(reason)}.txt"
         io.execute {
             try { File(treeDir(ctx), name).writeText(mask(sb.toString())) } catch (_: Exception) {}
@@ -116,8 +118,8 @@ object Recorder {
         log(ctx, "AGAC", "$pkg · $reason → agac/$name")
     }
 
-    private fun dump(n: AccessibilityNodeInfo?, sb: StringBuilder, depth: Int) {
-        if (n == null || depth > 45) return
+    private fun dump(n: AccessibilityNodeInfo?, sb: StringBuilder, depth: Int, end: Long) {
+        if (n == null || depth > 45 || System.currentTimeMillis() > end) return
         val r = Rect()
         n.getBoundsInScreen(r)
         val flags = buildString {
@@ -139,7 +141,7 @@ object Recorder {
             .append(r.right).append(',').append(r.bottom).append(']')
         if (flags.isNotEmpty()) sb.append(" {").append(flags.trim()).append('}')
         sb.append('\n')
-        for (i in 0 until n.childCount) dump(n.getChild(i), sb, depth + 1)
+        for (i in 0 until n.childCount) dump(n.getChild(i), sb, depth + 1, end)
     }
 
     /** Ekran görüntüsü (Android 11+). Banka uygulamalarında alınmaz. */

@@ -228,6 +228,25 @@ object MartiScreen {
         it.contains("Selfie doğrulaması", true) || it.contains("Selfie çek", true) || it.contains("Kendin olduğunu doğrula", true)
     }
 
+    /**
+     * Yalnız "Selfie doğrulaması gerekli … durumun meşgule alındı" bilgisi: kamera düğmesi yok, selfie ekranı
+     * Müsait'e geçilince açılır (14.12 21:53 ve 23:58 kayıtları: düğme arandı, 10 sn sonra bırakıldı).
+     */
+    fun isSelfieNoticeOnly(t: List<String>) =
+        t.any { it.contains("Selfie doğrulaması gerekli", true) } && !isCamera(t) &&
+            // Bilgi yazısının kendisinde de "Selfie çekip…" geçer: yalnız kısa yazılar (düğme, başlık) sayılır
+            t.none { it.equals("Fotoğraf Çek", true) || (it.length < 40 && (it.contains("Selfie çek", true) || it.contains("Kendin olduğunu doğrula", true))) }
+
+    /**
+     * Kod girilince çıkan "₺50 Uzak eşleşme bonusu · … · Tamam" bilgi penceresi. Tamam'a basılmadan yolculuk paneli
+     * görünmez (15.12 00:25 kaydı: pencere 37 sn açık kaldı, "Kapat" işlemedi, yolcu alındı sayılmadı).
+     */
+    fun isBonusNotice(t: List<String>) =
+        t.any { it.contains("eşleşme bonusu", true) } && t.any { it.equals("Tamam", true) } && t.none { it.equals("Yol Tarifi", true) }
+
+    /** Paneldeki iptal düğmesi: "İptal Et", Adresteyim'den sonra geri sayımla "İptal Et\n00:47" (14.12 23:32 kaydı). */
+    fun isCancelButton(s: String) = s.length < 30 && s.lineSequence().firstOrNull()?.trim().equals("İptal Et", true)
+
     fun isSelfieIntroShoot(t: List<String>) = isSelfieRequest(t) && t.any { it.equals("Fotoğraf Çek", true) }
     fun isSelfieReady(t: List<String>) = t.any { it.equals("Yolculuğa Hazırım", true) }
 

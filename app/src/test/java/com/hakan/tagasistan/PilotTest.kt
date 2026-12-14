@@ -146,4 +146,44 @@ class PilotTest {
         assertFalse(MartiScreen.windowSettled(36, 1108, 1080))      // 18:54:29 son kareler
         assertFalse(MartiScreen.windowSettled(29, 1051, 1080))      // 18:55:47 küçülmüş
     }
+
+    // ---- 15.12 01:04 kaydı
+
+    @Test fun iptalDugmesiGeriSayimla() {
+        assertTrue(MartiScreen.isCancelButton("İptal Et"))
+        assertTrue(MartiScreen.isCancelButton("İptal Et\n00:47"))
+        assertFalse(MartiScreen.isCancelButton("İptal Etmek İstemiyorum"))
+        assertFalse(MartiScreen.isCancelButton("Yolcu iptal etmemi istedi."))
+    }
+
+    @Test fun bonusPenceresi() {
+        val popup = listOf("₺50 Uzak eşleşme bonusu\nYolculuk bittiğinde yolcudan ₺810 alacaksın, ₺50 akaryakıt bakiyesi ertesi gün hesabına yüklenecektir.", "Tamam", "Kapat")
+        assertTrue(MartiScreen.isBonusNotice(popup))
+        // Yolculuk panelinde de bonus yazar: o pencere değildir
+        val sheet = screen("Güvenlik | TAG | L. İ.(5.0 ★) | Uzak Eşleşme Bonusu | ₺50 | ₺50 Uzak eşleşme bonusu dahil | Yol Tarifi | Bitir")
+        assertFalse(MartiScreen.isBonusNotice(sheet))
+    }
+
+    @Test fun selfieYalnizBilgi() {
+        val notice = listOf("Selfie doğrulaması gerekli 📸\nSelfie doğrulaması gerektiği için durumun meşgule alındı. Selfie çekip onaylandıktan sonra tekrar müsaite geçebilirsin.", "TAG", "Değerlendirilmemiş TAG Yolculuğun Var!")
+        assertTrue(MartiScreen.isSelfieNoticeOnly(notice))
+        assertFalse(MartiScreen.isHome(notice))
+        assertFalse(MartiScreen.isSelfieNoticeOnly(notice + "Fotoğraf Çek"))
+    }
+
+    @Test fun hesapAdimiBeklemez() {
+        var t = 0L
+        val pending = ArrayList<Pair<Long, () -> Unit>>()
+        val r = FlowRunner({ ms, f -> pending += (t + ms) to f }, { t }, {})
+        var done = false
+        r.start(Flow("x", 1, listOf(Step("a", quick = true), Step("b", quick = true)), onDone = { done = true }))
+        // Zaman ilerlemeden (0 ms'lik işler) iki adım da biter
+        var guard = 0
+        while (pending.isNotEmpty() && guard++ < 20) {
+            val now = pending.filter { it.first <= t }
+            if (now.isEmpty()) break
+            pending.removeAll(now); now.forEach { it.second() }
+        }
+        assertTrue(done)
+    }
 }
