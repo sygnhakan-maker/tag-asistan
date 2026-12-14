@@ -104,6 +104,8 @@ class MartiAccessibilityService : AccessibilityService() {
         var aborted = false
         var pressedAt = 0L         // Martı'da Yol Tarifi'ne basıldı
         var peeked = false         // rota beklenirken Haritalar bir kez öne alınıp bakıldı
+        var reopened = false       // önizleme beklenirken Haritalar arkaya düştü, bir kez geri getirildi
+        var seen = ""              // rota beklenirken ekranda en son ne görüldü (değişince kayda yazılır)
         var hedef = ""             // Haritalar'ın yazdığı tam varış adresi
         var martiKm: Double? = null
         var martiAddr = ""
@@ -1500,9 +1502,6 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun mapsTexts(): List<String> = textsOf(rootOf(MAPS))
     private fun mapsNavOn(t: List<String>) = t.any { it.equals("Navigasyonu kapat", true) }
     private fun mapsPreviewOn(t: List<String>) = t.any { it.equals("Başla", true) || it.equals("Başlat", true) }
-    /** Rotası hesaplanmış önizleme: Başla düğmesi ve seçili rota görünüyor. */
-    private fun mapsPreviewReady(t: List<String>) =
-        mapsPreviewOn(t) && (t.any { it.startsWith("Seçili rota", true) } || held("r.previewAny", true, 4000))
     /** Haritalar'da navigasyon, rota önizlemesi ya da varış ekranı açık. */
     private fun mapsRouteUi(t: List<String>) = mapsNavOn(t) || mapsPreviewOn(t) || t.any {
         it.startsWith("Hedef,", true) || it.contains("En iyi rota bulunuyor", true) ||
@@ -1549,6 +1548,35 @@ class MartiAccessibilityService : AccessibilityService() {
         }
         routeLog("Önizleme · hedef: ${rr.hedef.ifBlank { "?" }} · ${mapsPreviewKm(t)?.let { fmtKm(it) } ?: "?"} km" +
             " (Martı ${rr.martiKm?.let { fmtKm(it) } ?: "?"} km)")
+    }
+
+    /** Haritalar üstte ve Başla düğmesi basılabilir durumda (görünür, etkin). Süre beklenmez, düğmeye bakılır. */
+    private fun startButtonReady(): Boolean {
+        if (topPackage() != MAPS) return false
+        val root = rootOf(MAPS) ?: return false
+        val n = findNode(root, "Başla", exact = true) ?: findNode(root, "Başlat", exact = true) ?: return false
+        val c = clickTarget(n) ?: return false
+        return c.isEnabled && c.isVisibleToUser
+    }
+
+    /** Rota beklenirken ekranda ne görüldüğü: değiştikçe kayda yazılır (önizleme neden geç fark edildi, görülsün). */
+    private fun noteRouteSeen(rr: RouteRun) {
+        val top = topPackage()
+        val t = mapsTexts()
+        val now = "üstte ${top?.substringAfterLast('.') ?: "?"} · Haritalar: " + when {
+            t.isEmpty() -> "ekranda yok"
+            mapsPreviewOn(t) -> "önizleme" + if (startButtonReady()) " (Başla basılabilir)" else " (Başla henüz basılamaz)"
+            mapsNavOn(t) -> "navigasyon"
+            else -> "başka ekran (${t.take(2).joinToString(" / ").take(40)})"
+        }
+        if (now != rr.seen) { rr.seen = now; routeLog("Bekleniyor · $now") }
+    }
+
+    /** Yol tarifi alınıyor ve navigasyon henüz başlamadı: bu sırada Martı öne alınmaz (Haritalar'daki Başla beklenir). */
+    private fun routeInProgress(): Boolean {
+        val rr = routeRun ?: return false
+        return (runner.isRunning(FLOW_ROUTE) || runner.isRunning(FLOW_NEXT)) && !rr.aborted && !rr.started &&
+            rr.pressedAt > 0 && System.currentTimeMillis() - rr.pressedAt < 90_000
     }
 
     private fun pressStart(rr: RouteRun) {
@@ -1627,7 +1655,6 @@ class MartiAccessibilityService : AccessibilityService() {
         rr.pressedAt = System.currentTimeMillis()
         lastRouteLeg = if (rr.dropLeg) Tracker.Phase.DROPOFF else Tracker.Phase.PICKUP
         lastRouteAt = rr.pressedAt
-        heldSince.remove("r.previewAny")
         routeLog("Martı'da Yol Tarifi'ne ${if (again) "yeniden " else ""}${if (ok) "basıldı" else "basılamadı"} " +
             "(${if (rr.dropLeg) "varış" else "alış"})")
     }
@@ -1701,6 +1728,7 @@ class MartiAccessibilityService : AccessibilityService() {
                         routeLog("Haritalar 8 sn'de öne gelmedi, öne alınıp bakılıyor")
                         launch(MAPS, "Haritalar")
                     }
+                    if (!rr.fallback && !rr.aborted && rr.pressedAt > 0) noteRouteSeen(rr)
                     rr.fallback || freshRoute(rr)
                 },
                 act = {
@@ -1728,9 +1756,18 @@ class MartiAccessibilityService : AccessibilityService() {
             st("Rota önizlemesi",
                 ready = {
                     val t = mapsTexts()
-                    rr.direct ||
-                        (mapsNavStartNotifAt > rr.pressedAt && rr.pressedAt > 0 && topPackage() != MAPS) ||
-                        held("r.preview", topPackage() == MAPS && (mapsPreviewReady(t) || (mapsNavOn(t) && !mapsPreviewOn(t))), 500)
+                    val top = topPackage()
+                    val navNotif = mapsNavStartNotifAt > rr.pressedAt && rr.pressedAt > 0
+                    // Önizleme beklenirken Haritalar arkaya düştüyse (14.12 05:50 kaydı: baloncuğa dokunulunca Martı öne
+                    // geldi, adım 20 sn bekleyip bıraktı) bir kez geri getirilir
+                    if (!rr.direct && !rr.aborted && !rr.reopened && !navNotif && held("r.away", top != MAPS, 1200)) {
+                        rr.reopened = true
+                        routeLog("Haritalar arkaya düştü (üstte ${top ?: "?"}), geri getiriliyor")
+                        launch(MAPS, "Haritalar")
+                    }
+                    // v0.9.13: süre beklenmez; Başla basılabilir olur olmaz devam edilir
+                    rr.direct || (navNotif && top != MAPS) || startButtonReady() ||
+                        (top == MAPS && mapsNavOn(t) && !mapsPreviewOn(t))
                 },
                 act = {
                     if (!rr.direct) {
@@ -1744,13 +1781,12 @@ class MartiAccessibilityService : AccessibilityService() {
                 onMiss = { speaker?.say("Haritalar rotayı göstermedi. Kontrol et.") }),
             st("Başla",
                 ready = {
-                    // Martı'nın bağlantısı önizlemeyi açıp navigasyonu birkaç saniye içinde kendi başlatabiliyor
-                    // (14.12 03:23 kaydı: önizleme 5 sn sonra kendiliğinden navigasyona döndü, "Başla olmadı" dendi).
-                    // Önizleme 4 sn yerinde durursa Başla'ya basılır; navigasyon kendiliğinden başladıysa basılmaz.
+                    // v0.9.13: "önizleme 4 sn yerinde dursun" kuralı kalktı (14.12 05:49 kaydı: önizleme 10 sn ekranda
+                    // bekledi, sürücü kendi bastı). Başla düğmesi basılabilir olur olmaz basılır; navigasyon o arada
+                    // kendiliğinden başladıysa basılmaz.
                     val t = mapsTexts()
-                    rr.direct || rr.leaveToDriver || !prefs.autoStartNav ||
-                        held("r.auto", topPackage() == MAPS && mapsNavOn(t) && !mapsPreviewOn(t), 800) ||
-                        held("r.start", topPackage() == MAPS && mapsPreviewReady(t), 4000)
+                    rr.direct || rr.leaveToDriver || !prefs.autoStartNav || startButtonReady() ||
+                        (topPackage() == MAPS && mapsNavOn(t) && !mapsPreviewOn(t))
                 },
                 act = {
                     val t = mapsTexts()
@@ -1760,7 +1796,7 @@ class MartiAccessibilityService : AccessibilityService() {
                     } else pressStart(rr)
                 },
                 done = { rr.leaveToDriver || navRunning(rr) },
-                readyMs = 15_000, doneMs = 9000, tries = 3,
+                readyMs = 15_000, doneMs = 5000, tries = 3,
                 onMiss = {
                     speaker?.say(if (rr.direct) "Navigasyon başlamadı. Haritalar'ı kontrol et."
                         else "Navigasyon başlamadı. Haritalar'da Başla'ya sen bas.")
@@ -3602,7 +3638,9 @@ class MartiAccessibilityService : AccessibilityService() {
         userMapsAt = 0L
         martiNeedsUser = false
         Recorder.log(this, "PERDE", "Baloncuk: perde geri geliyor")
-        if (!martiTop()) bringMarti()
+        // Yol tarifi alınırken Martı öne alınmaz: Haritalar'daki önizleme arkaya düşer, Başla'ya basılamaz
+        if (routeInProgress()) Recorder.log(this, "PERDE", "Yol tarifi alınıyor, Martı öne alınmadı")
+        else if (!martiTop()) bringMarti()
         h.postDelayed({ refreshCover() }, 400)
     }
 
