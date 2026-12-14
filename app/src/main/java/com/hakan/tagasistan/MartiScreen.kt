@@ -71,13 +71,50 @@ object MartiScreen {
 
     // ------------------------------------------------------------ ekran türleri
 
-    /** Yolculuk alt paneli (ana yolculuk ekranı): Yol Tarifi + Adresteyim/Kodu Gir/Bitir. */
+    /** Yolculuk alt paneli (ana yolculuk ekranı): Yol Tarifi + Adresteyim/Kodu Gir/Bitir (çok durakta "1. Adresteyim"). */
     fun isTripSheet(t: List<String>) =
         t.any { it.equals("Yol Tarifi", true) } &&
-            t.any { isArrivedLabel(it) || it.equals("Kodu Gir", true) || it.equals("Bitir", true) }
+            t.any { isArrivedLabel(it) || stopNo(it) != null || it.equals("Kodu Gir", true) || it.equals("Bitir", true) }
 
-    /** "Adresteyim", "76%, Adresteyim\n3", "-8%, Adresteyim" */
-    fun isArrivedLabel(s: String) = s.contains("Adresteyim", true) && s.length < 40
+    /**
+     * Alıştaki düğme: "Adresteyim", "76%, Adresteyim\n3", "-8%, Adresteyim". Çok duraklı işte yolcu alındıktan sonra çıkan
+     * "1. Adresteyim" bu değildir: o, durağa varışı onaylar (14.12 22:31 kaydı: kod akışı ona basıp durak onayını açtı).
+     */
+    fun isArrivedLabel(s: String) = s.contains("Adresteyim", true) && s.length < 40 && stopNo(s) == null
+
+    // ------------------------------------------------------------ çok duraklı iş (14.12 22:25 kaydı)
+
+    private val stopRe = Regex("""(\d+)\s*\.\s*Adresteyim""", RegexOption.IGNORE_CASE)
+
+    /** "1. Adresteyim" → 1: yolcu araçta, sıradaki durağın numarası. Alıştaki "Adresteyim" için null. */
+    fun stopNo(s: String): Int? = if (s.length < 40) stopRe.find(s)?.groupValues?.get(1)?.toIntOrNull() else null
+
+    fun stopButtonNo(t: List<String>): Int? = t.firstNotNullOfOrNull { stopNo(it) }
+    fun hasStopButton(t: List<String>) = stopButtonNo(t) != null
+
+    /** Yolcu araçta: panelde Bitir ya da "N. Adresteyim" var. */
+    fun hasOnboardButton(t: List<String>) = hasFinishButton(t) || hasStopButton(t)
+
+    /** "1. Durağa ulaştığını onaylıyor musun? · Hayır · Evet" penceresi. */
+    fun isStopConfirm(t: List<String>) = t.any { it.contains("Durağa ulaştığını onaylıyor", true) }
+
+    /** Teklif ekranındaki "Çoklu Durak" etiketi: ekranda yalnız alış ve SON varış yazar, aradaki duraklar görünmez. */
+    fun isMultiStopOffer(t: List<String>) = t.any { it.trim().equals("Çoklu Durak", true) }
+
+    /**
+     * Yolcu araçtayken panelde gidilecek bacak. Çok durakta bacaklar sırayla yazılır (1. durak, …, son varış) ve
+     * geçilen duraklar listeden silinmez: "N. Adresteyim" varken N. bacak, Bitir varken son bacak hedeftir.
+     */
+    fun dropLeg(legs: List<Leg>, stopNo: Int?): Leg? =
+        if (stopNo != null) legs.getOrNull(stopNo - 1) ?: legs.lastOrNull() else legs.lastOrNull()
+
+    /**
+     * Martı paneli mesafeyi birkaç saniye sonra tam sayıya yuvarlar ("3.5 km" → "3 km"; 14.12 22:45 kaydı: yuvarlanan
+     * 3,0 ile Haritalar'ın 4,6'sı uyuşmadı sayıldı, doğru rota iki kez kapatıldı). Yeni değer eskisinin yuvarlanmışıysa
+     * eskisi (kesin olan) kalır.
+     */
+    fun preferPrecise(old: Double?, new: Double?): Double? =
+        if (old != null && new != null && new == Math.rint(new) && Math.abs(old - new) <= 0.5) old else new
 
     fun hasCodeButton(t: List<String>) = t.any { it.equals("Kodu Gir", true) }
     fun hasFinishButton(t: List<String>) = t.any { it.equals("Bitir", true) }

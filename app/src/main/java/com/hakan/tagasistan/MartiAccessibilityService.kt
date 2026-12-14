@@ -53,6 +53,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private var lastOfferLegs: List<MartiScreen.Leg> = emptyList()
     private var offerVisible = false
     private var offerVerdict: Verdict? = null
+    private var offerMultiStop = false
     private var offerQueued = false
     private var skippedKey: String? = null
     private var unreadableOfferAt = 0L
@@ -566,8 +567,13 @@ class MartiAccessibilityService : AccessibilityService() {
         lastOfferLegs = MartiScreen.legs(texts)
         offerVerdict = v
         offerQueued = queuedNow
-        prefs.lastOffer = (if (queuedNow) "Sıradaki · " else "") + v.summary()
-        Recorder.log(this, "TEKLİF", (if (queuedNow) "[sıradaki] " else "") + v.summary() +
+        // Çoklu durak: teklifte yalnız alış ve son varış yazar, aradaki durakların yolu görünmez. Hesap gerçeğin altında
+        // kalır (14.12 22:25: 3,7 km / 55 TL/km denildi, 6,4 km yapıldı) → otomatik kabul edilmez, karar sürücünün.
+        val multiStop = MartiScreen.isMultiStopOffer(texts)
+        offerMultiStop = multiStop
+        prefs.lastOffer = (if (queuedNow) "Sıradaki · " else "") + (if (multiStop) "Çoklu durak · " else "") + v.summary()
+        Recorder.log(this, "TEKLİF", (if (queuedNow) "[sıradaki] " else "") +
+            (if (multiStop) "[çoklu durak: mesafe eksik, en az] " else "") + v.summary() +
             " · yolcudan ${offer.passengerTl.roundToInt()} + bonus ${offer.bonusTl.roundToInt()}")
         Recorder.tree(this, root, pkg, "teklif")
         shot(pkg, "teklif")
@@ -587,16 +593,21 @@ class MartiAccessibilityService : AccessibilityService() {
         if (!Features.MARTI_AUTOMATION || !prefs.autoAccept) why = "kapalı"
         else if (!KeepAwakeService.running) why = "vardiya kapalı"
         else if (v.level == Verdict.Level.BAD) why = "zarar iş"
+        else if (multiStop) why = "çoklu durak (mesafe belirsiz)"
         else if (queuedNow && !prefs.autoAcceptQueued) why = "sıradaki iş (ayar kapalı)"
         // Not: teklif gelmeden ÖNCEKİ dokunuşlar artık engel değil (v0.6.1'de selfie sonrası "Yolculuğa Hazırım"a
         // basmak 51 TL/km'lik işi kaçırttı). Sadece geri sayım sırasında Martı'ya dokunursan kabul iptal olur.
         val auto = why == null
         if (!auto && prefs.autoAccept) Recorder.log(this, "ASISTAN", "Otomatik kabul yapılmadı: $why")
 
-        if (prefs.speakOffers) speaker?.say(v.speech(queuedNow) + if (auto) " Kabul ediyorum." else "", chime = true, tone = Tones.Kind.JOB)
+        val speech = if (multiStop) (if (queuedNow) "Sıradaki. " else "") +
+            "Çoklu duraklı iş. ${offer.fareTl.roundToInt()} lira, mesafe belirsiz. Kararı sen ver."
+            else v.speech(queuedNow) + if (auto) " Kabul ediyorum." else ""
+        if (prefs.speakOffers) speaker?.say(speech, chime = true, tone = Tones.Kind.JOB)
         else if (prefs.discreet) Sounds.newJob(this)
         // Araç ekranına kısa kart: zarar işler için uyarı çıkarılmaz (sessizce güncellenir)
-        CarNotify.post(this, CarNotify.ID_JOB, (if (queuedNow) "Sıradaki teklif · " else "Teklif · ") + v.summary() +
+        CarNotify.post(this, CarNotify.ID_JOB, (if (queuedNow) "Sıradaki teklif · " else "Teklif · ") +
+            (if (multiStop) "ÇOKLU DURAK, mesafe belirsiz · " else "") + v.summary() +
             if (auto) " · kabul ediliyor" else "", important = v.level != Verdict.Level.BAD)
         if (auto) scheduleAccept(mode, key)
         // Teklif perdeye beklemeden düşsün; ne kadar sürdüğü kayda yazılır
@@ -711,7 +722,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun isTripScreen(t: List<String>) = t.any {
         it.contains("Ödeme Yöntemi", true) || it.contains("Devam Eden Yolculuk", true) ||
             it.equals("Kodu Gir", true)
-    } || MartiScreen.hasArrivedButton(t)
+    } || MartiScreen.hasArrivedButton(t) || MartiScreen.hasStopButton(t)
 
     private fun selfieAutoOk(): Boolean =
         Features.MARTI_AUTOMATION && prefs.autoSelfie && KeepAwakeService.running &&
@@ -931,12 +942,13 @@ class MartiAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 5) Kod girildi → yolcu araçta (panelde Bitir çıktı)
+        // 5) Kod girildi → yolcu araçta (panelde Bitir çıktı; çok duraklı işte Bitir yerine "1. Adresteyim")
         if (phase == Tracker.Phase.PICKUP) {
-            val sheetFinish = MartiScreen.isTripSheet(texts) && MartiScreen.hasFinishButton(texts)
+            val sheetFinish = MartiScreen.isTripSheet(texts) && MartiScreen.hasOnboardButton(texts)
             val planner = texts.any { it.contains("adrese bırak", true) } && texts.none { it.contains("adresten al", true) }
             if (sheetFinish || planner) onPickedUp(root, pkg)
         }
+        if (phase == Tracker.Phase.DROPOFF && MartiScreen.isTripSheet(texts)) trackStops(texts)
 
         if (MartiScreen.isCodeScreen(texts)) {
             if (phase == Tracker.Phase.PICKUP && texts.any { CODE_RE.matches(it.trim()) }) codeFullAt = now
@@ -947,11 +959,54 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun readLegs(t: List<String>) {
         val legs = MartiScreen.legs(t)
         if (legs.isEmpty() || phase == Tracker.Phase.NONE) return
-        // Panelde Bitir varsa yolcu araçtadır: görünen tek bacak varıştır (aşama henüz güncellenmemiş olsa bile).
-        val dropOnly = phase == Tracker.Phase.DROPOFF || (MartiScreen.isTripSheet(t) && MartiScreen.hasFinishButton(t))
-        legMin = legs[0].min; legKm = legs[0].km
-        if (dropOnly) Nav.setAddresses(null, legs[0].address)
-        else Nav.setAddresses(legs[0].address, legs.getOrNull(1)?.address)
+        // Panelde Bitir (ya da "N. Adresteyim") varsa yolcu araçtadır (aşama henüz güncellenmemiş olsa bile).
+        val dropOnly = phase == Tracker.Phase.DROPOFF || (MartiScreen.isTripSheet(t) && MartiScreen.hasOnboardButton(t))
+        if (dropOnly) {
+            // Çok durakta gidilecek bacak sıradaki duraktır; duraklar geçilince son bacak. Geçilen durakların bacağı
+            // panelden silinmez ve mesafeler güncellenmez (14.12 22:39 kaydı): ilk duraktan sonra Martı'nın km'sine güvenilmez.
+            val leg = MartiScreen.dropLeg(legs, MartiScreen.stopButtonNo(t)) ?: return
+            if (job.stopsDone > 0) { legMin = null; legKm = null }
+            else { legMin = leg.min; legKm = MartiScreen.preferPrecise(legKm, leg.km) }
+            Nav.setAddresses(null, leg.address)
+        } else {
+            legMin = legs[0].min; legKm = MartiScreen.preferPrecise(legKm, legs[0].km)
+            Nav.setAddresses(legs[0].address, legs.lastOrNull()?.takeIf { legs.size > 1 }?.address)
+        }
+    }
+
+    /**
+     * Çok duraklı iş: panelde Bitir yerine "N. Adresteyim" durur. Durak onayını sürücü verir (perdedeki "N. durak"
+     * düğmesi ya da Martı'dan); onaylanınca sıradaki bacağın yol tarifi alınır.
+     * (14.12 22:39 kaydı: 1. durak onaylandıktan sonra rota alınmadı, son 5 dk navigasyonsuz gidildi.)
+     */
+    private fun trackStops(t: List<String>) {
+        val n = MartiScreen.stopButtonNo(t)
+        val cur = job.stop
+        if (n != null && n != cur) {
+            job.stop = n
+            if (cur in 1 until n) onStopPassed(cur)
+            else {
+                Recorder.log(this, "YOLCULUK", "Çok duraklı iş: sıradaki $n. durak")
+                speaker?.say("Çok duraklı iş. Önce $n. durağa gidiyoruz.")
+            }
+            scheduleCover()
+        } else if (n == null && cur > 0 && MartiScreen.hasFinishButton(t)) {
+            job.stop = 0
+            onStopPassed(cur)
+            scheduleCover()
+        }
+    }
+
+    private fun onStopPassed(n: Int) {
+        job.stopsDone++
+        legMin = null; legKm = null
+        job.routeRetry = 0
+        val last = job.stop == 0
+        Recorder.log(this, "YOLCULUK", "$n. durak onaylandı · sıradaki: " + if (last) "son varış" else "${job.stop}. durak")
+        speaker?.say("$n. durak tamam. " + if (last) "Son varışa gidiyoruz." else "Sıradaki ${job.stop}. durak.")
+        if (!Features.MARTI_AUTOMATION || !prefs.autoRoute) return
+        // Panel yeni bacağa geçsin diye kısa bir an beklenir
+        h.postDelayed({ if (phase == Tracker.Phase.DROPOFF) enqueue(JobQueue.Kind.ROUTE, "durak sonrası", front = true) }, 800)
     }
 
     private fun startJob(v: Verdict?, why: String) {
@@ -1357,6 +1412,9 @@ class MartiAccessibilityService : AccessibilityService() {
         var routeWarn = ""
         var routeRetry = 0
         var callStartAt = 0L
+        /** Çok duraklı iş: sıradaki durağın numarası (0 = durak yok / hepsi geçildi) ve geçilen durak sayısı. */
+        var stop = 0
+        var stopsDone = 0
     }
     private class AwaitNav(
         val drop: Boolean, val previewKm: Double?, val martiKm: Double?, val hedef: String, val since: Long,
@@ -1605,7 +1663,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun navConfirmed(drop: Boolean, v: MapsScreen.View?, hedef: String) {
         val now = System.currentTimeMillis()
         if (v != null) Nav.onMapsNav(v, now)
-        if (hedef.isNotBlank()) { lastHedef = hedef; lastHedefKey = "${activeJobId()}/$drop" }
+        if (hedef.isNotBlank()) { lastHedef = hedef; lastHedefKey = hedefKey(drop) }
         mapsDirty = true
         navStartedAt = now - 2500
         lastMapsNavAt = now
@@ -1615,12 +1673,19 @@ class MartiAccessibilityService : AccessibilityService() {
         if (!drop) job.navAt = now
         routeLog("Navigasyon başladı (doğrulandı)" + (v?.etaMin?.let { " · $it dk" } ?: "") + (v?.km?.let { " · ${fmtKm(it)} km" } ?: ""))
         sayStatus("")
-        if (drop) speaker?.say("Yolculuk başladı." + ((v?.etaMin ?: legMin)?.let { " Varış $it dakika." } ?: ""))
+        if (drop) speaker?.say(when {
+            job.stop > 0 -> "${job.stop}. durağa gidiyoruz." + (v?.etaMin?.let { " $it dakika." } ?: "")
+            job.stopsDone > 0 -> "Son varışa gidiyoruz." + (v?.etaMin?.let { " $it dakika." } ?: "")
+            else -> "Yolculuk başladı." + ((v?.etaMin ?: legMin)?.let { " Varış $it dakika." } ?: "")
+        })
         else {
             (legMin ?: v?.etaMin)?.let { speaker?.say("${passengerName?.let { n -> "$n, " } ?: ""}yolcu $it dakika uzakta.") }
             contactAfterNav()
         }
     }
+
+    /** Rotanın ait olduğu bacak: iş / alış-varış / geçilen durak sayısı. Bacak değişince önceki hedef "eski adres" sayılır. */
+    private fun hedefKey(drop: Boolean) = "${activeJobId()}/$drop/${job.stopsDone}"
 
     /** Kabuldeki haber (ayara göre mesaj ya da arama): yalnız navigasyon başlayınca, işte bir kez. */
     private fun contactAfterNav() {
@@ -1907,7 +1972,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 act = {
                     if (adopt) return@st
                     val t = mt()
-                    drop = phase == Tracker.Phase.DROPOFF || MartiScreen.hasFinishButton(t)
+                    drop = phase == Tracker.Phase.DROPOFF || MartiScreen.hasOnboardButton(t)
                     MartiScreen.passengerKey(t)?.let { tripPassenger = it }
                     MartiScreen.passengerName(t)?.let { passengerName = it }
                     readLegs(t)
@@ -1917,7 +1982,7 @@ class MartiAccessibilityService : AccessibilityService() {
                     pressedAt = System.currentTimeMillis()
                     mapsDirty = true
                     routeLog("Martı'da Yol Tarifi'ne ${if (again2) "yeniden " else ""}${if (ok) "basıldı" else "basılamadı"} " +
-                        "(${if (drop) "varış" else "alış"}) · Martı: ${martiKm?.let { fmtKm(it) } ?: "?"} km · " +
+                        "(${if (!drop) "alış" else if (job.stop > 0) "${job.stop}. durak" else "varış"}) · Martı: ${martiKm?.let { fmtKm(it) } ?: "?"} km · " +
                         MartiScreen.shortAddress(if (drop) Nav.dropAddr else Nav.pickupAddr))
                 },
                 done = { adopt || topPackage() == MAPS || mapsNavStartNotifAt > pressedAt },
@@ -1957,9 +2022,10 @@ class MartiAccessibilityService : AccessibilityService() {
                 }),
             st("Rotayı doğrula", act = {
                 val now = System.currentTimeMillis()
-                val key = "${activeJobId()}/$drop"
+                val key = hedefKey(drop)
                 val fresh = now - (if (drop) pickedUpAt else jobFlowAt) < 120_000
-                val r = RouteCheck.check(martiKm, view.km, view.hedef, if (key != lastHedefKey) lastHedef else "", fresh)
+                val r = RouteCheck.check(martiKm, view.km, view.hedef, if (key != lastHedefKey) lastHedef else "", fresh,
+                    if (drop) Nav.dropAddr else Nav.pickupAddr)
                 if (r.ok) routeLog("Rota doğrulandı · Haritalar ${view.km?.let { fmtKm(it) } ?: "? (navigasyon başlayınca bakılacak)"} km · Martı ${martiKm?.let { fmtKm(it) } ?: "?"} km")
                 else mismatch(r.why, view.kind == MapsScreen.Kind.NAV)
             }),
@@ -2258,7 +2324,7 @@ class MartiAccessibilityService : AccessibilityService() {
                     cover?.setCodeStatus("Kod kabul edilmedi, tekrar girin")
                     h.postDelayed({ listenForCode() }, 1500)
                 } else {
-                    val started = MartiScreen.isTripSheet(t) && MartiScreen.hasFinishButton(t)
+                    val started = MartiScreen.isTripSheet(t) && MartiScreen.hasOnboardButton(t)
                     Recorder.log(this, "KOD", if (started) "Kod kabul edildi, yolculuk başladı" else "Kod ekranı kapandı, yolculuğun başlaması bekleniyor")
                     codeWanted = false
                     cover?.closeCode()
@@ -2267,7 +2333,7 @@ class MartiAccessibilityService : AccessibilityService() {
                     for (ms in longArrayOf(1200, 3000, 6000, 10_000)) h.postDelayed({
                         val r = martiRoot()
                         val t2 = textsOf(r)
-                        if (phase == Tracker.Phase.PICKUP && MartiScreen.isTripSheet(t2) && MartiScreen.hasFinishButton(t2)) {
+                        if (phase == Tracker.Phase.PICKUP && MartiScreen.isTripSheet(t2) && MartiScreen.hasOnboardButton(t2)) {
                             onPickedUp(r, prefs.martiPackage)
                         }
                     }, ms)
@@ -3037,6 +3103,35 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
 
+    /**
+     * Perdeden "N. durak": Martı'da "N. Adresteyim"e basılır, "N. Durağa ulaştığını onaylıyor musun?" penceresinde Evet.
+     * Yalnız sürücü perdeden basınca çalışır; asistan durağı kendiliğinden onaylamaz.
+     */
+    private fun startStopArrive() {
+        if (runner.isRunning(FLOW_STOP)) return
+        val n = job.stop
+        if (n <= 0) return
+        fun passed() = phase != Tracker.Phase.DROPOFF || mt().let { MartiScreen.isTripSheet(it) && MartiScreen.stopButtonNo(it) != n }
+        runner.start(Flow(FLOW_STOP, 4, sheetSteps() + listOf(
+            Step("$n. Adresteyim",
+                act = {
+                    val r = martiRoot() ?: return@Step
+                    val node = findNodeWhere(r) { MartiScreen.stopNo(it) == n }
+                    if (node != null && !clickNode(node)) swipeNode(node, "$n. Adresteyim")
+                },
+                done = { MartiScreen.isStopConfirm(mt()) || passed() },
+                doneMs = 3000, tries = 2),
+            Step("Evet",
+                ready = { MartiScreen.isStopConfirm(mt()) || passed() },
+                act = { martiRoot()?.let { if (MartiScreen.isStopConfirm(textsOf(it))) clickByText(it, "Evet", exact = true) } },
+                done = { !MartiScreen.isStopConfirm(mt()) }, doneMs = 3000, tries = 2),
+        ), onFail = { s ->
+            speaker?.say("Durak düğmesini bulamadım. Martı'dan sen onayla.")
+            Recorder.log(this, "ASISTAN", "Durak akışı durdu: $s")
+            peek()
+        }), force = true)
+    }
+
     private fun bringMarti() {
         launch(prefs.martiPackage, "Martı")
     }
@@ -3391,11 +3486,12 @@ class MartiAccessibilityService : AccessibilityService() {
                 big = "₺${v.offer.fareTl.roundToInt()}",
                 bigColor = color,
                 lines = listOfNotNull(
-                    "${Verdict.fmtKm(v.offer.totalKm)} km · ${v.tlPerKm.roundToInt()} TL/km",
+                    if (offerMultiStop) "ÇOKLU DURAK · en az ${Verdict.fmtKm(v.offer.totalKm)} km · gerçek mesafe belirsiz"
+                    else "${Verdict.fmtKm(v.offer.totalKm)} km · ${v.tlPerKm.roundToInt()} TL/km",
                     pick?.let { "Alış: ${it.short}" + (v.offer.pickupKm?.let { k -> " · ${Verdict.fmtKm(k)} km" } ?: "") },
-                    drop?.let { "Varış: ${it.short}" },
+                    drop?.let { (if (offerMultiStop) "Son varış: " else "Varış: ") + it.short },
                 ),
-                headNote = note,
+                headNote = if (offerMultiStop && note.isBlank()) "Çoklu durak: kararı sen ver" else note,
                 verdict = v.label(), offerNet = offerNet, offerMin = offerMin,
                 cardButtons = listOf(
                     Cover.Btn("Kabul et", Ico.Kind.CHECK, Cover.GREEN) { userAccept() },
@@ -3425,6 +3521,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val flowNote = when {
             statusNote.isNotBlank() -> statusNote
             running == FLOW_FINISH -> "Bitiriliyor…"
+            running == FLOW_STOP -> "Durak onaylanıyor…"
             running == FLOW_CODE -> "Kod giriliyor…"
             running == FLOW_MSG -> "Yolcuya yazılıyor…"
             running == FLOW_ROUTE -> "Yol tarifi alınıyor…"
@@ -3470,10 +3567,10 @@ class MartiAccessibilityService : AccessibilityService() {
                 today = today, extra = extra,
             )
             Tracker.Phase.DROPOFF -> Cover.State(
-                caption = "Yolcu araçta",
+                caption = if (job.stop > 0) "Yolcu araçta · ${job.stop}. durağa" else "Yolcu araçta",
                 headNote = listOfNotNull(etaText()?.let { "Varış $it" }, distanceText()).joinToString(" · ").ifBlank { "Yolda" },
                 big = who.ifBlank { "Yolculuk" },
-                lines = listOfNotNull(dropShort.ifBlank { null }?.let { "Varış: $it" },
+                lines = listOfNotNull(dropShort.ifBlank { null }?.let { (if (job.stop > 0) "${job.stop}. durak: " else "Varış: ") + it },
                     tripFare?.let { "Tutar: ₺${it.roundToInt()}" }),
                 pay = activeJobId()?.let { payLine(it, tripFare).first } ?: "",
                 payColor = activeJobId()?.let { payLine(it, tripFare).second } ?: Cover.FG,
@@ -3482,7 +3579,9 @@ class MartiAccessibilityService : AccessibilityService() {
                 chat = chat,
                 shortcuts = listOf(
                     Cover.Btn("Yol tarifi", Ico.Kind.NAV) { askRoute() },
-                    Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) { startFinish() },
+                    // Çok durakta Bitir yoktur: sıradaki durağa varışı sürücü buradan onaylar
+                    if (job.stop > 0) Cover.Btn("${job.stop}. durak", Ico.Kind.CHECK, Cover.GREEN) { startStopArrive() }
+                    else Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) { startFinish() },
                     Cover.Btn("Ara", Ico.Kind.PHONE) { startCallNow() },
                     mapsBtn,
                 ),
@@ -3736,6 +3835,7 @@ class MartiAccessibilityService : AccessibilityService() {
         const val FLOW_ARRIVE = "adresteyim"
         const val FLOW_CODE = "kod"
         const val FLOW_FINISH = "bitir"
+        const val FLOW_STOP = "durak"
         const val FLOW_CALL = "arama"
         const val FLOW_MSG = "mesaj"
         const val FLOW_CHAT = "sohbet oku"

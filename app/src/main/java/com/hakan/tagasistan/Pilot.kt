@@ -49,10 +49,43 @@ object RouteCheck {
 
     private fun fmt(v: Double) = String.format(java.util.Locale("tr", "TR"), "%.1f", v)
 
-    /** İki mesafe arasında kabul edilen fark: 1 km ya da Martı'nın yazdığının dörtte biri (hangisi büyükse). */
-    fun slack(martiKm: Double) = maxOf(1.0, martiKm * 0.25)
+    /**
+     * İki mesafe arasında kabul edilen fark: 1,25 km ya da Martı'nın yazdığının dörtte biri (hangisi büyükse).
+     * 14.12 22:45: doğru rotada Martı 3,5 km · Haritalar 4,6 km (fark 1,1). Yanlış rotalarda en küçük fark 1,5 (03:23).
+     */
+    fun slack(martiKm: Double) = maxOf(1.25, martiKm * 0.25)
 
-    private fun norm(s: String) = s.lowercase(java.util.Locale("tr", "TR")).filter { it.isLetterOrDigit() }
+    private val TR = java.util.Locale("tr", "TR")
+    private fun norm(s: String) = s.lowercase(TR).filter { it.isLetterOrDigit() }
+
+    private val streetTypes = mapOf(
+        "cd" to "cd", "cad" to "cd", "caddesi" to "cd", "cadde" to "cd",
+        "sk" to "sk", "sok" to "sk", "sokak" to "sk", "sokağı" to "sk",
+        "blv" to "blv", "bulvarı" to "blv", "bulvar" to "blv",
+    )
+
+    private fun words(s: String) = s.lowercase(TR).split(Regex("""[^\p{L}\p{N}]+""")).filter { it.isNotEmpty() }
+        .map { streetTypes[it] ?: it }
+
+    /**
+     * Martı adresindeki sokak adı: "ATAŞEHIR, Sedef Cd 2/2B3, 34642 Ataşehir/İstanb..." → "sedefcd".
+     * Sokak türü (Cd/Sk/Blv) yoksa ya da ad çok kısaysa null: eşleşme aranmaz.
+     */
+    fun streetKey(martiAddr: String): String? {
+        val part = martiAddr.split(",").map { it.trim() }.drop(1).firstOrNull { p -> words(p).any { it in streetTypes.values } }
+            ?: return null
+        val w = words(part)
+        val i = w.indexOfFirst { it in streetTypes.values }
+        if (i <= 0) return null
+        val name = w.take(i).joinToString("")
+        return if (name.length >= 4) name + w[i] else null
+    }
+
+    /** Haritalar'ın hedefi Martı'nın yazdığı sokakta mı ("…Sedef Cd. N Fes Lounge Pub Blok No:2/2B4…"). */
+    fun sameStreet(martiAddr: String, hedef: String): Boolean {
+        val key = streetKey(martiAddr) ?: return false
+        return hedef.isNotBlank() && words(hedef).joinToString("").contains(key)
+    }
 
     /**
      * Haritalar'ın açtığı rota bu işin mi?
@@ -61,13 +94,15 @@ object RouteCheck {
      *  - [prevHedef]: bir önceki rotanın hedefi
      *  - [fresh]: Martı'nın mesafesi az önce yazıldı (kabulün / yolcu almanın hemen ardı). Değilse araç yol almış
      *    olabilir, Haritalar'ın daha kısa göstermesi doğaldır; yalnız fazlasına bakılır.
+     *  - [martiAddr]: Martı panelindeki adres. Haritalar'ın hedefi aynı sokaktaysa mesafe farkına bakılmaz.
      * Kayıtlar: 14.12 15:47 Haritalar 5,7 km · Martı 2,5 km (önceki işin adresi); 14.12 03:23 6,5 km · 5,0 km;
-     * 14.12 00:12 15 km · 4,7 km. Doğru rotalarda fark en çok 0,9 km (4,6 → 5,5).
+     * 14.12 00:12 15 km · 4,7 km. Doğru rotalarda fark en çok 1,1 km (3,5 → 4,6).
      */
-    fun check(martiKm: Double?, mapsKm: Double?, hedef: String, prevHedef: String, fresh: Boolean): Result {
+    fun check(martiKm: Double?, mapsKm: Double?, hedef: String, prevHedef: String, fresh: Boolean, martiAddr: String = ""): Result {
         if (hedef.isNotBlank() && prevHedef.isNotBlank() && norm(hedef) == norm(prevHedef))
-            return Result(false, "Haritalar önceki işin adresini gösteriyor ($hedef)")
+            return Result(false, "Haritalar önceki adresi gösteriyor ($hedef)")
         if (martiKm == null || mapsKm == null) return Result(true)
+        if (sameStreet(martiAddr, hedef)) return Result(true)
         val s = slack(martiKm)
         if (mapsKm > martiKm + s) return Result(false, "Haritalar ${fmt(mapsKm)} km gösteriyor, Martı ${fmt(martiKm)} km diyor")
         if (fresh && mapsKm < martiKm - s) return Result(false, "Haritalar ${fmt(mapsKm)} km gösteriyor, Martı ${fmt(martiKm)} km diyor")
