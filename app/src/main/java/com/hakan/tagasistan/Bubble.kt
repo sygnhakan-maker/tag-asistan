@@ -14,11 +14,16 @@ import kotlin.math.abs
 
 /**
  * Her uygulamanın üstünde duran, sürüklenebilir sade asistan baloncuğu.
- * Dokununca perde geri gelir, basılı tutunca uygulama açılır.
+ * Dokununca perde geri gelir; iki kez dokununca (ya da basılı tutunca) uygulama açılır.
  * Üzerinde sadece "Co-Pilot" yazar; rakam ya da uygulama adı göstermez.
  * Durum, çevresindeki ışık halkasının renginden anlaşılır.
  */
-class Bubble(private val ctx: Context, private val onTap: () -> Unit, private val onLongPress: () -> Unit = {}) {
+class Bubble(
+    private val ctx: Context,
+    private val onTap: () -> Unit,
+    private val onLongPress: () -> Unit = {},
+    private val onDoubleTap: () -> Unit = {},
+) {
 
     enum class Mode(val color: Int) {
         // Soluk tonlar: baloncuk dışarıdan bakınca göze batmasın
@@ -28,6 +33,8 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit, private va
         BAD(Ui.DANGER),
         BUSY(Ui.ACCENT),
     }
+
+    private companion object { const val DOUBLE_TAP_MS = 280L }
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val density = ctx.resources.displayMetrics.density
@@ -68,6 +75,9 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit, private va
     private fun attachDrag() {
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
         var downAt = 0L
+        // Tek dokunuş kısa bir süre bekletilir: ikincisi gelirse çift dokunuş sayılır
+        val single = Runnable { onTap() }
+        var tapPending = false
         view.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -85,7 +95,15 @@ class Bubble(private val ctx: Context, private val onTap: () -> Unit, private va
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        if (System.currentTimeMillis() - downAt > 700) onLongPress() else onTap()
+                        if (System.currentTimeMillis() - downAt > 700) onLongPress()
+                        else if (tapPending) {
+                            tapPending = false
+                            view.removeCallbacks(single)
+                            onDoubleTap()
+                        } else {
+                            tapPending = true
+                            view.postDelayed({ if (tapPending) { tapPending = false; single.run() } }, DOUBLE_TAP_MS)
+                        }
                     }
                     true
                 }

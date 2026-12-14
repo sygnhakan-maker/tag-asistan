@@ -173,8 +173,9 @@ class MartiAccessibilityService : AccessibilityService() {
         runner.onEnd = { name, ok, why -> onFlowEnd(name, ok, why) }
         Tracker.restore(this)
         speaker = Speaker(this, { prefs.speechRate }, { prefs.discreet })
-        bubble = Bubble(this, { onBubbleTap() }, { openApp() })
-        cover = Cover(this, onPeek = { peek() }, onSwipe = { goMaps() })
+        bubble = Bubble(this, { onBubbleTap() }, { openApp() }, { openApp() })
+        cover = Cover(this, onPeek = { peek() }, onSwipe = { goMaps() },
+            onOpenApp = { Recorder.log(this, "PERDE", "Düğme: Co-Pilot"); openApp() })
         cover?.onPress = { label, action -> coverPress(label, action) }
         voice = VoiceCode(this) { s -> cover?.setCodeStatus(s) }
         callGuard = CallGuard(this, prefs, { passengerPhones.toSet() },

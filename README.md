@@ -1,5 +1,7 @@
 # Co-Pilot (TAG Asistan)
 
+> **v0.9.23** · Perdenin alt satırında "Co-Pilot" düğmesi: basınca uygulama açılır. Baloncuğa iki kez dokununca da uygulama açılır (tek dokunuş perdeyi geri getirir, basılı tutma da çalışmaya devam eder).
+>
 > **v0.9.22** · Sıfırlama düğmesi ayarlara dokunmaz: yalnız kayıtlar silinir (işler, vardiyalar, harcamalar, gelen paralar, yakıt alımları, paket, saat istatistikleri). Otomatik kabul, otomatik yol tarifi, eşikler, mesajlar ve anahtarlar olduğu gibi kalır. (14.12 18:13 kaydı: sıfırlama otomatik kabulü kapatmış, iki iş perdede bekleyip kaçmıştı.)
 >
 > **v0.9.21** · Gelir-gider hesabı değişti: net = kazanç − ödenen giderler, günlük ve haftalık (Pazartesi–Pazar). Km × litre fiyatından yakıt hesabı tablodan çıktı (yalnız teklif değerlendirmesinde kalır). Gider = elle girdiklerin (yakıt, Martı paketi / üyelik, diğer) + Enpara kartından yakalananlar; vardiya ya da asistan kapalıyken girilen yakıt ve paket de sayılır. Depo ya da paket alınca gün ve hafta eksiyle başlar, kazandıkça yükselir. Elle girilen yakıt alımı ve paket artık Para sekmesinde birer gider satırı (dokunup düzeltilir, silinir); litre yazmadan yalnız tutarla yakıt girilebilir. Aynı yakıt ya da paket hem karttan gelip hem elle girildiyse bir kez sayılır. Gün kapalıyken girilen gider sıradaki güne yazılır. Ana ekranda ve perdede haftalık net görünür. Önceki sürümde elle girilmiş yakıt ve paketler güncellemede gidere alınır. Sıfırlamadan sonra otomasyon varsayılanları çalışan serviste yanlış okunuyordu (14.12 17:49 kaydı: otomatik selfie başlamadı); düzeltildi.

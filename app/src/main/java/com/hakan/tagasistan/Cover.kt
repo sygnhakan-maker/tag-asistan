@@ -45,6 +45,7 @@ class Cover(
     private val ctx: Context,
     private val onPeek: () -> Unit,
     private val onSwipe: () -> Unit,
+    private val onOpenApp: () -> Unit = {},
 ) {
     data class Btn(val label: String, val icon: Ico.Kind? = null, val color: Int = 0, val action: () -> Unit)
 
@@ -383,6 +384,13 @@ class Cover(
     private val rightPill = pill().apply {
         setOnClickListener { v -> shortcutActions.getOrNull(rightIdx)?.let { b -> press(v, b.label) { shortcutActions.getOrNull(rightIdx)?.action?.invoke() } } }
     }
+    /** Co-Pilot uygulamasına geçiş: her durumda aynı yerde, Harita'nın solunda. */
+    private val appPill = pill().apply {
+        text = "Co-Pilot"
+        contentDescription = "Co-Pilot'u aç"
+        visibility = View.VISIBLE
+        setOnClickListener { guarded(onOpenApp) }
+    }
     private val lockHint = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
@@ -409,6 +417,7 @@ class Cover(
         setPadding(0, dp(10), 0, 0)
         addView(leftPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(lockHint, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(appPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
         addView(rightPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
 
