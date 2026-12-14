@@ -62,6 +62,12 @@ class MartiAccessibilityService : AccessibilityService() {
     private var pendingAcceptKey: String? = null
     private var acceptAt = 0L
     private var lastUserTouchAt = 0L
+    /** Sürücü Martı'nın kendi ekranına en son ne zaman elle dokundu (perde düğmeleri sayılmaz). */
+    private var martiTouchAt = 0L
+    /** Sürücü Martı'nın sohbet ekranında en son ne zaman elle bir şeye bastı (yolcuya kendisi yazıyor). */
+    private var userChatAt = 0L
+    /** Kabul sonrası akışın başladığı an: bundan sonra sürücü kendi yazdıysa kabul mesajı gönderilmez. */
+    private var jobFlowAt = 0L
     private var ourClickAt = 0L
 
     // --- yolculuk
@@ -104,6 +110,8 @@ class MartiAccessibilityService : AccessibilityService() {
         var aborted = false
         var pressedAt = 0L         // Martı'da Yol Tarifi'ne basıldı
         var peeked = false         // rota beklenirken Haritalar bir kez öne alınıp bakıldı
+        val createdAt = System.currentTimeMillis()
+        var userPressed = false    // Yol Tarifi'ne sürücü kendi bastı
         var reopened = false       // önizleme beklenirken Haritalar arkaya düştü, bir kez geri getirildi
         var seen = ""              // rota beklenirken ekranda en son ne görüldü (değişince kayda yazılır)
         var hedef = ""             // Haritalar'ın yazdığı tam varış adresi
@@ -280,7 +288,8 @@ class MartiAccessibilityService : AccessibilityService() {
         val want = when {
             f.priority >= 4 || f.name == FLOW_CALL -> false
             inCall() && !passengerCallActive && isCallScreen(topPackage()) -> true
-            f.priority <= 2 && now < peekUntil && now - lastUserTouchAt < 12_000 -> true
+            // v0.9.13: perdenin durumu sayılmaz; sürücü Martı'ya elle dokunduysa 2 sn beklenir (eskiden 12 sn)
+            f.priority <= 2 && now - martiTouchAt < USER_TOUCH_MS -> true
             else -> false
         }
         if (!want) { pauseSince = 0L; return false }
@@ -719,6 +728,11 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun onUserTouchMarti(now: Long) {
         lastUserTouchAt = now
+        martiTouchAt = now
+        if (phase != Tracker.Phase.NONE && MartiScreen.isChat(mt())) {
+            if (now - userChatAt > 30_000) Recorder.log(this, "SOHBET", "Sohbette sen yazışıyorsun")
+            userChatAt = now
+        }
         if (pendingAccept != null) {
             cancelAccept()
             Recorder.log(this, "ASISTAN", "Martı'ya dokundun, otomatik kabul iptal")
@@ -1345,12 +1359,12 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /**
      * Bekçi: akış yokken Martı'da bir alt ekran (sohbet, kod ekranı, planlayıcı) 10 sn'den uzun açık kalırsa kapatır.
-     * Sen Martı'yı elle kullanıyorsan (son 60 sn'de dokunduysan, perdeyi kaldırdıysan) dokunmaz.
+     * Sen Martı'yı elle kullanıyorsan (son 60 sn'de dokunduysan) dokunmaz. Perdenin açık ya da kapalı olması sayılmaz.
      */
     private var strayAt = 0L
     private fun tidyWatch(now: Long) {
         val quiet = !runner.busy && phase != Tracker.Phase.NONE && martiTop() && !inCall() && !martiNeedsUser &&
-            now >= peekUntil && now - lastUserTouchAt > 60_000 && now - lastChatReadAt > 10_000
+            now - martiTouchAt > 60_000 && now - lastChatReadAt > 10_000
         val t = if (quiet) mt() else emptyList()
         val what = when {
             !quiet || MartiScreen.isTripSheet(t) -> null
@@ -1390,6 +1404,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Kabulden sonra (ya da sıradaki iş başlayınca): yol tarifi → süreyi oku → yolcuyu ara. */
     private fun startAfterAccept(prevPassenger: String?) {
+        jobFlowAt = System.currentTimeMillis()
         if (!Features.MARTI_AUTOMATION) return
         if (!prefs.autoRoute && prefs.acceptMode == 3) return
         val steps = ArrayList<Step>()
@@ -1425,7 +1440,7 @@ class MartiAccessibilityService : AccessibilityService() {
         // v0.9.11: önce rota (Yol Tarifi düğmesi etkinleşir etkinleşmez), sonra mesaj. Eski rota artık kapatılmadığı
         // için rota 5-10 sn'de açılıyor; mesaj hemen ardından gider.
         val mode = prefs.acceptMode
-        if (mode == 1 || mode == 2 || mode == 4) steps += messageSteps({ acceptMessage() }, "Yoldayım, geliyorum.")
+        if (mode == 1 || mode == 2 || mode == 4) steps += autoMessageSteps({ acceptMessage() }, "Yoldayım, geliyorum.", skipIf = { userChatAt > jobFlowAt })
         // Önce yaz, cevap gelmezse ara (yaklaşınca seçeneğindeki düzenin aynısı)
         if (mode == 4) steps += Step("Cevap bekle", act = {
             acceptMsgAt = System.currentTimeMillis()
@@ -1572,11 +1587,22 @@ class MartiAccessibilityService : AccessibilityService() {
         if (now != rr.seen) { rr.seen = now; routeLog("Bekleniyor · $now") }
     }
 
-    /** Yol tarifi alınıyor ve navigasyon henüz başlamadı: bu sırada Martı öne alınmaz (Haritalar'daki Başla beklenir). */
-    private fun routeInProgress(): Boolean {
-        val rr = routeRun ?: return false
-        return (runner.isRunning(FLOW_ROUTE) || runner.isRunning(FLOW_NEXT)) && !rr.aborted && !rr.started &&
-            rr.pressedAt > 0 && System.currentTimeMillis() - rr.pressedAt < 90_000
+    /**
+     * Sürücü Yol Tarifi'ne kendi bastı mı: asistan basmadan Haritalar üstte ve önizleme açık ya da navigasyon yeni
+     * başlamış. Öyleyse asistan bir daha basmaz, Martı'yı öne çekmez; kalan adımlar (Başla) oradan devam eder.
+     */
+    private fun userRoute(rr: RouteRun): Boolean {
+        if (rr.userPressed) return true
+        if (rr.pressedAt != 0L || rr.aborted || topPackage() != MAPS) return false
+        if (!mapsPreviewOn(mapsTexts()) && mapsNavStartNotifAt <= rr.createdAt) return false
+        rr.userPressed = true
+        rr.pressedAt = System.currentTimeMillis()
+        rr.dropLeg = phase == Tracker.Phase.DROPOFF
+        lastRouteLeg = if (rr.dropLeg) Tracker.Phase.DROPOFF else Tracker.Phase.PICKUP
+        lastRouteAt = rr.pressedAt
+        Nav.markRouteRequested()
+        routeLog("Yol Tarifi'ne sen basmışsın, atlandı")
+        return true
     }
 
     private fun pressStart(rr: RouteRun) {
@@ -1630,8 +1656,8 @@ class MartiAccessibilityService : AccessibilityService() {
         return km > bk + 0.25 || eta >= be + 2 || km < bk - 0.4 - sec * 0.035 || eta <= be - 3
     }
 
-    /** Dinlenme hâli perde mi (perde açık ve vardiya sürüyor): iş bitince Haritalar değil Martı + perde öne gelir. */
-    private fun restOnCover() = prefs.cover && KeepAwakeService.running
+    /** Dinlenme hâli: vardiya sürerken akış bitince altta Martı kalır (perde açık ya da kapalı, fark etmez). */
+    private fun restOnCover() = KeepAwakeService.running
 
     private fun routeButtonEnabled(): Boolean = martiRouteButton()?.let { clickTarget(it)?.isEnabled } == true
 
@@ -1707,13 +1733,13 @@ class MartiAccessibilityService : AccessibilityService() {
                 sayStatus("Yol tarifi alınıyor")
             }),
             st("Yolculuk paneli",
-                act = { if (!martiTop()) bringMarti() else leaveSubScreens() },
-                done = { held("r.sheet", martiTop() && sheetForRoute(), 300) },
+                act = { if (!userRoute(rr)) { if (!martiTop()) bringMarti() else leaveSubScreens() } },
+                done = { userRoute(rr) || held("r.sheet", martiTop() && sheetForRoute(), 300) },
                 doneMs = 3500, tries = 5, onMiss = { speaker?.say("Martı panelini bulamadım, yol tarifini alamadım.") }),
             // Düğme etkinleşir etkinleşmez basılır (kabulden hemen sonra bir an pasif olabiliyor)
             st("Yol Tarifi'ne bas",
-                ready = { martiTop() && sheetForRoute() && routeButtonEnabled() },
-                act = { Nav.markRouteRequested(); pressMartiRoute(rr, again = rr.pressedAt > 0) },
+                ready = { userRoute(rr) || (martiTop() && sheetForRoute() && routeButtonEnabled()) },
+                act = { if (!rr.userPressed) { Nav.markRouteRequested(); pressMartiRoute(rr, again = rr.pressedAt > 0) } },
                 done = { topPackage() == MAPS || freshRoute(rr) },
                 readyMs = 15_000, doneMs = 4000, tries = 2, fatal = false,
                 onMiss = { if (rr.pressedAt == 0L) rr.fallback = true }),
@@ -1792,7 +1818,7 @@ class MartiAccessibilityService : AccessibilityService() {
                     val t = mapsTexts()
                     if (!rr.direct && !rr.leaveToDriver && mapsNavOn(t) && !mapsPreviewOn(t)) {
                         rr.direct = true; rr.startAt = rr.pressedAt
-                        routeLog("Navigasyon kendiliğinden başladı (Başla'ya gerek kalmadı)")
+                        routeLog("Navigasyon başlamış (sen bastın ya da kendiliğinden): Başla atlandı")
                     } else pressStart(rr)
                 },
                 done = { rr.leaveToDriver || navRunning(rr) },
@@ -1896,6 +1922,7 @@ class MartiAccessibilityService : AccessibilityService() {
             act = {
                 val t = mt()
                 if (!MartiScreen.hasCodeButton(t) && !MartiScreen.isCodeScreen(t)) pressArrivedButton()
+                else Recorder.log(this, "ASISTAN", "Adresteyim'e sen basmışsın, atlandı")
             },
             done = { val t = mt(); MartiScreen.hasCodeButton(t) || MartiScreen.isCodeScreen(t) },
             readyMs = if (auto) 120_000 else 15_000, doneMs = 4000, tries = 3)
@@ -1908,11 +1935,13 @@ class MartiAccessibilityService : AccessibilityService() {
         when (prefs.arriveMode) {
             0 -> if (auto) steps += passengerCallSteps("adresteyim")
             1 -> {
-                steps += messageSteps({ arriveText }, "Adrese geldim.")
+                steps += autoMessageSteps({ arriveText }, "Adrese geldim.",
+                    skipIf = { System.currentTimeMillis() - userChatAt < 3 * 60_000 })
                 if (auto) steps += passengerCallSteps("adresteyim")
             }
             2 -> {
-                steps += messageSteps({ arriveText }, "Adrese geldim.")
+                steps += autoMessageSteps({ arriveText }, "Adrese geldim.",
+                    skipIf = { System.currentTimeMillis() - userChatAt < 3 * 60_000 })
                 steps += Step("Cevap bekle", act = {
                     h.removeCallbacks(arriveReplyCheck)
         h.removeCallbacks(acceptReplyCheck)
@@ -2147,6 +2176,20 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     /** Martı sohbetini açar, [text]i yazıp gönderir; yazamazsa hazır cevap [chip]e basar. Sohbet açık kalır (cevaplar canlı okunur). */
+    /** [skipIf] doğruysa (sürücü yolcuya kendi yazmış) mesaj adımlarının hepsi atlanır. */
+    private fun autoMessageSteps(text: () -> String, chip: String?, skipIf: () -> Boolean): List<Step> {
+        var skip = false
+        val first = Step("Mesaj hazırlığı", act = {
+            skip = skipIf()
+            if (skip) Recorder.log(this, "SOHBET", "Mesaj atlandı: yolcuya sen yazmışsın")
+        })
+        return listOf(first) + messageSteps(text, chip).map { st ->
+            Step(st.name, ready = { skip || st.ready() }, act = { if (!skip) st.act() }, done = { skip || st.done() },
+                readyMs = st.readyMs, doneMs = st.doneMs, tries = st.tries, optional = st.optional,
+                settleMs = st.settleMs, onSkip = { why -> if (!skip) st.onSkip(why) })
+        }
+    }
+
     private fun messageSteps(text: () -> String, chip: String?, onSent: () -> Unit = {}): List<Step> {
         var msg = ""
         var sent = false
@@ -3638,9 +3681,11 @@ class MartiAccessibilityService : AccessibilityService() {
         userMapsAt = 0L
         martiNeedsUser = false
         Recorder.log(this, "PERDE", "Baloncuk: perde geri geliyor")
-        // Yol tarifi alınırken Martı öne alınmaz: Haritalar'daki önizleme arkaya düşer, Başla'ya basılamaz
-        if (routeInProgress()) Recorder.log(this, "PERDE", "Yol tarifi alınıyor, Martı öne alınmadı")
-        else if (!martiTop()) bringMarti()
+        // v0.9.13: baloncuk yalnız perdeyi indirir, alttaki uygulamayı değiştirmez (14.12 05:50 kaydı: Martı öne
+        // çekilince Haritalar'daki önizleme arkaya düştü, Başla'ya basılamadı). Perdenin duramadığı bir uygulama
+        // üstteyse (Instagram gibi) perde inebilsin diye Martı öne alınır.
+        val top = topPackage()
+        if (!(prefs.matchesPackage(top) || top == MAPS || isCallScreen(top))) bringMarti()
         h.postDelayed({ refreshCover() }, 400)
     }
 
@@ -3686,6 +3731,8 @@ class MartiAccessibilityService : AccessibilityService() {
         const val PEEK_MS = 12 * 60 * 60_000L
         /** Perde yenilemeleri arasındaki en uzun bekleme: gözle fark edilmez, telefonu da yormaz. */
         const val COVER_MS = 100L
+        /** Sürücü Martı'ya elle dokununca akışların beklediği süre. */
+        const val USER_TOUCH_MS = 2000L
         const val FLOW_NEXT = "kabul sonrası"
         const val FLOW_DROP = "varışa rota"
         const val FLOW_ROUTE = "rota"
