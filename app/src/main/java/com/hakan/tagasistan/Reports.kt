@@ -261,9 +261,18 @@ object Reports {
         }
     }
 
+    /** Ayar dosyasında duran ama ayar olmayan kayıtlar: sıfırlamada yalnız bunlar silinir. */
+    private val RECORD_KEYS = listOf(
+        "dayKey", "dayJobs", "dayGross", "dayBonus", "dayKm",
+        "pkgStart", "pkgNet", "pkgKm", "pkgJobs", "pkgDoneAt", "pkgHistory",
+        "refuelHistory", "lastOffer", "autoWeekSaved", "autoMonthSaved",
+        "workDayStart", "workDayLastStart", "workDayLastEnd",
+    )
+
     /**
-     * Her şeyi sıfırlar: bütün kayıtlar (işler, vardiyalar, harcamalar, gelen paralar, yakıt alımları,
-     * paket, saat istatistikleri) ve bütün ayarlar. Yalnız Gemini ve GitHub anahtarları kalır.
+     * Kayıtları sıfırlar: işler, vardiyalar, harcamalar, gelen paralar, yakıt alımları, paket ve saat
+     * istatistikleri. Ayarlara dokunmaz (14.12 18:13 kaydı: sıfırlama otomatik kabulü ve otomatik yol tarifini
+     * de kapatmıştı, 220 ve 296 TL'lik işler perdede bekleyip kaçtı).
      * Önce yedek alınır; yedek alınamazsa hiçbir şey silinmez. Yedek dosyasını döner (silinmediyse null).
      */
     fun resetAll(ctx: Context): File? {
@@ -272,17 +281,10 @@ object Reports {
         Store.allFiles(ctx).forEach { it.delete() }
         Tracker.clearCaches()
         Expenses.resetMigration()
-        val sp = ctx.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE)
-        val keep = listOf("geminiKey", "geminiModel", "uploadRepo", "uploadToken")
-            .mapNotNull { k -> sp.getString(k, null)?.let { k to it } }
-        val ed = sp.edit().clear()
-        keep.forEach { (k, v) -> ed.putString(k, v) }
-        // Sıfırlamadan sonra otomasyon varsayılanları çalışan servisle yeniden başlayan servis arasında
-        // farklı okunuyordu (14.12 17:49 kaydı: sıfırlamadan sonra otomatik selfie başlamadı, servis
-        // yeniden başlayınca 17:53'te başladı). Varsayılan açıkça yazılır.
-        ed.putBoolean("safeDefaults", false)
+        val ed = ctx.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE).edit()
+        RECORD_KEYS.forEach { ed.remove(it) }
         ed.putLong("workDayLastEnd", System.currentTimeMillis()).commit()
-        Recorder.log(ctx, "RAPOR", "Her şey sıfırlandı · yedek: ${backup.name}")
+        Recorder.log(ctx, "RAPOR", "Kayıtlar sıfırlandı, ayarlar korundu · yedek: ${backup.name}")
         return backup
     }
 
