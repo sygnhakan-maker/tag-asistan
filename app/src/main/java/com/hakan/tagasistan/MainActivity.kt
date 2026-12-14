@@ -425,11 +425,29 @@ class MainActivity : Activity() {
         val todayExp = Expenses.list(this, Reports.todayFrom(this))
         val others = todayExp.filter { it.optString("category") != "Yakıt" }.sumOf { it.optDouble("amount", 0.0) }
         e.addView(tv("Yakıt hariç: ${money(others)}", 18f, true))
-        e.addView(tv("Vardiya açıkken Enpara harcama bildirimleri otomatik eklenir. Nakit harcamaları aşağıdan ekle.", 12f, false, dim))
+        e.addView(tv("Vardiya açıkken Enpara harcama bildirimleri otomatik eklenir. Nakit harcamaları aşağıdan ekle. Kategorisi yanlışsa harcamanın üstüne dokun.", 12f, false, dim))
         val f = SimpleDateFormat("HH:mm", tr)
-        todayExp.takeLast(12).reversed().forEach { o ->
-            e.addView(tv("${f.format(Date(o.optLong("t")))} · ${money(o.optDouble("amount", 0.0))} · ${o.optString("category")}" +
-                (if (o.optString("source") == "banka") " · " + o.optString("note").take(40) else ""), 13f).apply { setPadding(0, dp(3), 0, 0) })
+        todayExp.takeLast(30).reversed().forEach { o ->
+            val et = o.optLong("t"); val eAmt = o.optDouble("amount", 0.0)
+            e.addView(tv("${f.format(Date(et))} · ${money(eAmt)} · ${o.optString("category")} ›" +
+                (if (o.optString("source") == "banka") " · " + o.optString("note").take(40) else ""), 13f).apply {
+                setPadding(0, dp(9), 0, dp(9))
+                // Dokununca kategori değiştirilir ya da harcama silinir
+                setOnClickListener {
+                    val items = Expenses.CATEGORIES + "Harcamayı sil"
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("${money(eAmt)} · ${o.optString("note").take(40)}")
+                        .setItems(items.toTypedArray()) { _, i ->
+                            if (i < Expenses.CATEGORIES.size) {
+                                Expenses.setCategory(this@MainActivity, et, eAmt, items[i]); toast("${items[i]} yapıldı")
+                            } else {
+                                Expenses.remove(this@MainActivity, et, eAmt); toast("Silindi")
+                            }
+                            showTab(2)
+                        }
+                        .setNegativeButton("Vazgeç", null).show()
+                }
+            })
         }
         e.addView(label("Tutar (TL)"))
         val ea = num(null); e.addView(ea)

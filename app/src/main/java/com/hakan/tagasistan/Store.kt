@@ -47,6 +47,17 @@ object Store {
         } catch (_: Exception) {}
     }
 
+    /** Satır satır tutulan dosyayı baştan yazar (bir kaydı düzeltmek ya da silmek için). */
+    @Synchronized
+    fun writeAll(ctx: Context, name: String, items: List<JSONObject>) {
+        try {
+            val target = file(ctx, name)
+            val tmp = File(target.parentFile, target.name + ".tmp")
+            tmp.writeText(items.joinToString("") { it.toString() + "\n" })
+            if (!tmp.renameTo(target)) { target.writeText(tmp.readText()); tmp.delete() }
+        } catch (_: Exception) {}
+    }
+
     fun delete(ctx: Context, name: String) { file(ctx, name).delete() }
 
     /** Veri klasörü (yedekleme için). */

@@ -128,6 +128,29 @@ object Expenses {
     fun list(ctx: Context, from: Long, to: Long = Long.MAX_VALUE) =
         Store.readAll(ctx, FILE).filter { it.optLong("t") in from until to }
 
+    private fun same(o: JSONObject, t: Long, amount: Double) =
+        o.optLong("t") == t && o.optDouble("amount", 0.0) == amount
+
+    /** Kayıtlı bir harcamanın kategorisini değiştirir (banka yanlış sınıfladıysa sürücü düzeltir). */
+    fun setCategory(ctx: Context, t: Long, amount: Double, category: String): Boolean {
+        val all = Store.readAll(ctx, FILE)
+        val o = all.firstOrNull { same(it, t, amount) } ?: return false
+        val old = o.optString("category")
+        o.put("category", category).put("edited", true)
+        Store.writeAll(ctx, FILE, all)
+        Recorder.log(ctx, "HARCAMA", "Kategori düzeltildi: ₺$amount · $old → $category")
+        return true
+    }
+
+    fun remove(ctx: Context, t: Long, amount: Double): Boolean {
+        val all = Store.readAll(ctx, FILE)
+        val i = all.indexOfFirst { same(it, t, amount) }
+        if (i < 0) return false
+        Store.writeAll(ctx, FILE, all.filterIndexed { k, _ -> k != i })
+        Recorder.log(ctx, "HARCAMA", "Silindi: ₺$amount · ${all[i].optString("category")}")
+        return true
+    }
+
     const val FILE = "harcamalar.jsonl"
     const val INCOME = "gelenler.jsonl"
     const val PAYMENTS = "odemeler.jsonl"
