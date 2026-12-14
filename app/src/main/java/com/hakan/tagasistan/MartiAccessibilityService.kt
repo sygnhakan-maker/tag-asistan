@@ -3544,7 +3544,7 @@ class MartiAccessibilityService : AccessibilityService() {
     companion object {
         const val MAPS = "com.google.android.apps.maps"
         /** Martı'nın kod kutusundaki dört hane. */
-        private val CODE_RE = Regex("""\\d{4}""")
+        private val CODE_RE = Regex("""\d{4}""")
         /** Perdeyi kaldırdıysan sen geri çağırana (baloncuk) ya da yeni teklif gelene kadar gelmez. */
         const val PEEK_MS = 12 * 60 * 60_000L
         /** Perde yenilemeleri arasındaki en uzun bekleme: gözle fark edilmez, telefonu da yormaz. */
