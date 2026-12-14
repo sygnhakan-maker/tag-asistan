@@ -63,35 +63,6 @@
                 android:resource="@xml/accessibility_config" />
         </service>
 
-        <activity
-            android:name=".MapsLinkActivity"
-            android:exported="true"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:label="Co-Pilot (rota)"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="geo" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="google.navigation" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="maps.google.com" />
-                <data android:scheme="https" android:host="www.google.com" android:pathPrefix="/maps" />
-                <data android:scheme="https" android:host="maps.app.goo.gl" />
-                <data android:scheme="https" android:host="www.google.com.tr" android:pathPrefix="/maps" />
-            </intent-filter>
-        </activity>
-
         <provider
             android:name=".ShareProvider"
             android:authorities="com.hakan.tagasistan.paylas"

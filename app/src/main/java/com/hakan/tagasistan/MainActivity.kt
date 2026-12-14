@@ -474,8 +474,8 @@ class MainActivity : Activity() {
             "Yol tarifi ${onOff(prefs.autoRoute)} · Başla ${onOff(prefs.autoStartNav)} · Martı'nın rotası" },
 
         SetPage(P.CALLS, "Yolcu ve iletişim", "Aramalar ve mesajlar", Ico.Kind.PHONE,
-            "yolcu mesaj arama çağrı gelen martı hattı 0850 sms rehber reddet whatsapp ses hoparlör bluetooth kulaklık android auto", automation = true) {
-            "Arama yönetimi ${onOff(prefs.callGuard)} · WhatsApp ${onOff(prefs.whatsappAuto)}" },
+            "yolcu mesaj arama çağrı gelen martı hattı 0850 sms rehber reddet ses hoparlör bluetooth kulaklık android auto", automation = true) {
+            "Arama yönetimi ${onOff(prefs.callGuard)}" },
         SetPage(P.AI, "Yolcu ve iletişim", "Yapay zekâ", Ico.Kind.SPARK,
             "yapay zekâ gemini anahtar model cevap", automation = true) {
             "Otomatik cevap ${onOff(prefs.aiReplies)} · " + (if (prefs.geminiKey.isNotBlank()) "anahtar kayıtlı" else "anahtar yok") },
@@ -684,7 +684,7 @@ class MainActivity : Activity() {
     private fun pageArrive(col: LinearLayout) {
         col.addView(section("Adresteyim"))
         col.addView(sw("Yolcuya yaklaşınca Adresteyim'e otomatik bas", prefs.autoArrive) { prefs.autoArrive = it })
-        col.addView(label("Kaç metre kala (50–500)"))
+        col.addView(label("Kaç metre kala (50–500) · Haritalar'ın kalan mesafesine göre; yolcuya haber de bu mesafede verilir"))
         col.addView(num(prefs.arriveMeters).also { e -> onText(e) { t -> flt(t)?.let { prefs.arriveMeters = it.coerceIn(50f, 500f) } } })
         col.addView(section("Kod ve fotoğraflar"))
         col.addView(sw("Kodu sesle al (mikrofon)", prefs.voiceCode) { prefs.voiceCode = it })
@@ -696,7 +696,7 @@ class MainActivity : Activity() {
         col.addView(section("Yolcuyu arama ve mesaj"))
         col.addView(chooser("İş kabul edilince", listOf("Sadece ara", "Mesaj at + hemen ara", "Sadece mesaj at", "Hiçbir şey yapma", "Mesaj at, cevap gelmezse ara"),
             { prefs.acceptMode }) { prefs.acceptMode = it })
-        col.addView(chooser("Yaklaşınca (Adresteyim'den sonra)", listOf("Hemen ara", "\"Adrese geldim\" yaz + hemen ara", "Önce yaz, cevap gelmezse ara", "Arama yapma"),
+        col.addView(chooser("Yolcuya yaklaşınca (mesafe Haritalar'dan okunur)", listOf("Hemen ara", "Mesaj at + hemen ara", "Mesaj at, cevap gelmezse ara", "Hiçbir şey yapma"),
             { prefs.arriveMode }) { prefs.arriveMode = it })
         col.addView(label("\"Cevap gelmezse ara\" seçiliyse (kabulde ve yaklaşınca): kaç saniye beklesin (15–300)"))
         col.addView(num(prefs.arriveReplyWaitSec).also { e -> onText(e) { t -> flt(t)?.let { prefs.arriveReplyWaitSec = it.coerceIn(15f, 300f) } } })
@@ -714,11 +714,6 @@ class MainActivity : Activity() {
             onText(e) { t -> t.filter { it.isDigit() }.takeIf { it.length >= 10 }?.let { prefs.martiLine = it } } })
         col.addView(label("Rehberdekilere giden SMS"))
         col.addView(textField(prefs.busySms).also { e -> onText(e) { t -> t.trim().takeIf { it.length > 5 }?.let { prefs.busySms = it } } })
-
-        col.addView(section("WhatsApp"))
-        col.addView(sw("Yolcu sohbete numara yazarsa WhatsApp'tan konum iste (numaran yolcuya görünür)", prefs.whatsappAuto) { prefs.whatsappAuto = it })
-        col.addView(label("WhatsApp mesajı"))
-        col.addView(textField(prefs.whatsappText).also { e -> onText(e) { t -> t.trim().takeIf { it.length > 5 }?.let { prefs.whatsappText = it } } })
     }
 
     private fun pageAi(col: LinearLayout) {
@@ -852,12 +847,7 @@ class MainActivity : Activity() {
         col.addView(sw("Kabulden sonra Yol Tarifi'ne bas", prefs.autoRoute) { prefs.autoRoute = it })
         col.addView(sw("Haritalar'da Başla'ya bas", prefs.autoStartNav) { prefs.autoStartNav = it })
         col.addView(section("Nasıl çalışır"))
-        col.addView(tv("Asistan kendi rota planı yapmaz: Martı'daki Yol Tarifi'ne basar, Haritalar'ın açtığı rotayı başlatır. Rotayı Haritalar seçer.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
-        col.addView(section("Önerilen: kesin konum"))
-        col.addView(tv(
-            if (prefs.linkSeen) "Martı'nın Yol Tarifi bağlantısı Co-Pilot'a geliyor: navigasyon Martı'nın konumuna doğrudan başlar (Android Auto'da da) ve otomatik Adresteyim tam konuma göre çalışır."
-            else "Martı'da Yol Tarifi'ne bir kez kendin bas; çıkan listede \"Co-Pilot (rota)\" ve \"Her zaman\" seç. Böylece navigasyon Martı'nın kesin konumuna doğrudan başlar (Android Auto'da araç ekranında Başlat'a basmak gerekmez) ve otomatik Adresteyim tam konuma göre çalışır. Seçilmezse Martı Haritalar'ı kendisi açar, asistan Başla'ya basar.",
-            13.5f).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
+        col.addView(tv("Rota yalnız Martı'daki Yol Tarifi düğmesinden alınır. Önce Haritalar'da açık kalan eski rota kapatılır; yeni rotanın mesafesi Martı'nın yazdığıyla karşılaştırılır. Uyuşmazsa Başla'ya basılmaz, sana söylenir. Yolcuya giderken Haritalar önde kalır: yaklaşma mesafesi oradan okunur.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
     }
 
     private fun pageRecords(col: LinearLayout) {

@@ -81,7 +81,6 @@ class KeepAwakeService : Service(), LocationListener {
 
     override fun onLocationChanged(location: Location) {
         Tracker.onLocation(this, location)
-        MartiAccessibilityService.instance?.onLocation(location)
     }
 
     @Deprecated("Deprecated in Java")

@@ -11,8 +11,8 @@ android {
         applicationId = "com.hakan.tagasistan"
         minSdk = 26
         targetSdk = 34
-        versionCode = 50
-        versionName = "0.9.13"
+        versionCode = 51
+        versionName = "0.9.14"
     }
 
     // İmza anahtarı depoda durmaz: GitHub'daki gizli değerlerden (IMZA_ANAHTARI, IMZA_SIFRESI) derleme
@@ -53,4 +53,6 @@ dependencies {
     // Android Auto: panel (Car App Library) ve araç kartları (NotificationCompat)
     implementation("androidx.car.app:app:1.4.0")
     implementation("androidx.core:core-ktx:1.12.0")
+    // Çekirdek mantığın (rota doğrulama, iş sırası) kayıtlarla sınandığı testler
+    testImplementation("junit:junit:4.13.2")
 }
