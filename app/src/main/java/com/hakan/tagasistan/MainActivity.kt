@@ -349,6 +349,26 @@ class MainActivity : Activity() {
             shareFiles(files, t.title)
         })
 
+        col.addView(button("Raporları sıfırla (temiz sayfa)", card) {
+            if (KeepAwakeService.running || Tracker.shiftActive) { toast("Önce vardiyayı bitir, sonra sıfırla"); return@button }
+            AlertDialog.Builder(this).setTitle("Raporlar sıfırlansın mı?")
+                .setMessage("Bütün işler, vardiyalar, harcamalar, gelen paralar ve yakıt alımları silinir; günlük, haftalık ve aylık raporlar sıfırdan başlar.\n\nAyarlar, Martı paketi ve litre fiyatı kalır. Silmeden önce yedek alınır; istersen \"Yedekten geri yükle\" ile geri getirirsin.")
+                .setPositiveButton("Sıfırla") { _, _ ->
+                    AlertDialog.Builder(this).setTitle("Emin misin?")
+                        .setMessage("Bugüne kadarki bütün rapor verisi silinecek.")
+                        .setPositiveButton("Evet, sil") { _, _ ->
+                            val f = Reports.resetAll(this)
+                            if (f == null) toast("Yedek alınamadı, hiçbir şey silinmedi")
+                            else AlertDialog.Builder(this).setTitle("Raporlar sıfırlandı")
+                                .setMessage("Yedek: ${PublicFiles.WHERE}/${Backup.FOLDER}/${f.name}")
+                                .setPositiveButton("Tamam", null).show()
+                            showTab(1)
+                        }
+                        .setNegativeButton("Vazgeç", null).show()
+                }
+                .setNegativeButton("Vazgeç", null).show()
+        })
+
         col.addView(button("Yapay zekâ yorumu", card) {
             if (!Gemini.ready(prefs)) { toast("Ayarlar > Yapay zekâ bölümüne Gemini anahtarını gir"); return@button }
             toast("Yorumlanıyor…")

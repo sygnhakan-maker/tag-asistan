@@ -243,6 +243,23 @@ object Reports {
         }
     }
 
+    /**
+     * Raporları sıfırlar: işler, vardiyalar, harcamalar, gelen paralar ve yakıt alımları silinir.
+     * Ayarlar, Martı paketi, litre fiyatı ve saat istatistikleri kalır.
+     * Önce yedek alınır; yedek alınamazsa hiçbir şey silinmez. Yedek dosyasını döner (silinmediyse null).
+     */
+    fun resetAll(ctx: Context): File? {
+        if (Tracker.shiftActive) return null
+        val backup = Backup.export(ctx) ?: return null
+        listOf(Store.JOBS, Store.SHIFTS, Store.FUEL, Expenses.FILE, Expenses.INCOME, Expenses.PAYMENTS, Payments.CASH_FILE)
+            .forEach { Store.delete(ctx, it) }
+        ctx.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE).edit()
+            .remove("workDayStart").remove("workDayLastStart").putLong("workDayLastEnd", System.currentTimeMillis())
+            .remove("dayKey").apply()
+        Recorder.log(ctx, "RAPOR", "Raporlar sıfırlandı · yedek: ${backup.name}")
+        return backup
+    }
+
     private fun saveToDownloads(ctx: Context, name: String, mime: String, content: String) {
         PublicFiles.save(ctx, PublicFiles.REPORTS, name, mime) { it.write(content.toByteArray()) }
     }
