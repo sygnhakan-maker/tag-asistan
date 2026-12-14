@@ -244,19 +244,22 @@ object Reports {
     }
 
     /**
-     * Raporları sıfırlar: işler, vardiyalar, harcamalar, gelen paralar ve yakıt alımları silinir.
-     * Ayarlar, Martı paketi, litre fiyatı ve saat istatistikleri kalır.
+     * Her şeyi sıfırlar: bütün kayıtlar (işler, vardiyalar, harcamalar, gelen paralar, yakıt alımları,
+     * paket, saat istatistikleri) ve bütün ayarlar. Yalnız Gemini ve GitHub anahtarları kalır.
      * Önce yedek alınır; yedek alınamazsa hiçbir şey silinmez. Yedek dosyasını döner (silinmediyse null).
      */
     fun resetAll(ctx: Context): File? {
         if (Tracker.shiftActive) return null
         val backup = Backup.export(ctx) ?: return null
-        listOf(Store.JOBS, Store.SHIFTS, Store.FUEL, Expenses.FILE, Expenses.INCOME, Expenses.PAYMENTS, Payments.CASH_FILE)
-            .forEach { Store.delete(ctx, it) }
-        ctx.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE).edit()
-            .remove("workDayStart").remove("workDayLastStart").putLong("workDayLastEnd", System.currentTimeMillis())
-            .remove("dayKey").apply()
-        Recorder.log(ctx, "RAPOR", "Raporlar sıfırlandı · yedek: ${backup.name}")
+        Store.allFiles(ctx).forEach { it.delete() }
+        Tracker.clearCaches()
+        val sp = ctx.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE)
+        val keep = listOf("geminiKey", "geminiModel", "uploadRepo", "uploadToken")
+            .mapNotNull { k -> sp.getString(k, null)?.let { k to it } }
+        val ed = sp.edit().clear()
+        keep.forEach { (k, v) -> ed.putString(k, v) }
+        ed.putLong("workDayLastEnd", System.currentTimeMillis()).commit()
+        Recorder.log(ctx, "RAPOR", "Her şey sıfırlandı · yedek: ${backup.name}")
         return backup
     }
 

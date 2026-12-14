@@ -349,19 +349,22 @@ class MainActivity : Activity() {
             shareFiles(files, t.title)
         })
 
-        col.addView(button("Raporları sıfırla (temiz sayfa)", card) {
+        col.addView(button("Her şeyi sıfırla (temiz sayfa)", card) {
             if (KeepAwakeService.running || Tracker.shiftActive) { toast("Önce vardiyayı bitir, sonra sıfırla"); return@button }
-            AlertDialog.Builder(this).setTitle("Raporlar sıfırlansın mı?")
-                .setMessage("Bütün işler, vardiyalar, harcamalar, gelen paralar ve yakıt alımları silinir; günlük, haftalık ve aylık raporlar sıfırdan başlar.\n\nAyarlar, Martı paketi ve litre fiyatı kalır. Silmeden önce yedek alınır; istersen \"Yedekten geri yükle\" ile geri getirirsin.")
+            AlertDialog.Builder(this).setTitle("Her şey sıfırlansın mı?")
+                .setMessage("Bütün işler, vardiyalar, harcamalar, gelen paralar, yakıt alımları, Martı paketi, saat istatistikleri ve BÜTÜN AYARLAR silinir (yakıt tüketimi, kabul eşikleri, mesajlar dahil; hepsi ilk kurulumdaki haline döner).\n\nYalnız Gemini anahtarı ve GitHub anahtarı kalır. Silmeden önce yedek alınır; istersen \"Yedekten geri yükle\" ile geri getirirsin.")
                 .setPositiveButton("Sıfırla") { _, _ ->
                     AlertDialog.Builder(this).setTitle("Emin misin?")
-                        .setMessage("Bugüne kadarki bütün rapor verisi silinecek.")
+                        .setMessage("Bütün kayıtlar ve ayarlar silinecek.")
                         .setPositiveButton("Evet, sil") { _, _ ->
                             val f = Reports.resetAll(this)
                             if (f == null) toast("Yedek alınamadı, hiçbir şey silinmedi")
-                            else AlertDialog.Builder(this).setTitle("Raporlar sıfırlandı")
-                                .setMessage("Yedek: ${PublicFiles.WHERE}/${Backup.FOLDER}/${f.name}")
-                                .setPositiveButton("Tamam", null).show()
+                            else {
+                                MartiAccessibilityService.instance?.applyPrefs()
+                                AlertDialog.Builder(this).setTitle("Her şey sıfırlandı")
+                                    .setMessage("Ayarları yeniden yapman gerekir.\n\nYedek: ${PublicFiles.WHERE}/${Backup.FOLDER}/${f.name}")
+                                    .setPositiveButton("Tamam", null).show()
+                            }
                             showTab(1)
                         }
                         .setNegativeButton("Vazgeç", null).show()

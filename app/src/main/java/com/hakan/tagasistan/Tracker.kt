@@ -278,6 +278,10 @@ object Tracker {
         }
     }
 
+    /** Veri dosyaları silindikten sonra bellekteki kopyalar da boşaltılır. */
+    @Synchronized
+    fun clearCaches() { hoursCache = null; hoursDirty = 0 }
+
     fun flush(ctx: Context) {
         hoursCache?.let { Store.writeObj(ctx, Store.HOURS, it) }
         hoursDirty = 0

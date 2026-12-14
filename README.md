@@ -1,5 +1,7 @@
 # Co-Pilot (TAG Asistan)
 
+> **v0.9.19** · Sıfırlama düğmesi artık her şeyi siler: bütün kayıtlar (yakıt alımları, paket, saat istatistikleri dahil) ve bütün ayarlar. Yalnız Gemini ve GitHub anahtarları kalır. Önce yedek alınır.
+>
 > **v0.9.18** · Raporlar sekmesine "Raporları sıfırla (temiz sayfa)" düğmesi: işler, vardiyalar, harcamalar, gelen paralar ve yakıt alımları silinir; ayarlar, Martı paketi, litre fiyatı ve saat istatistikleri kalır. Vardiya kapalıyken çalışır, iki kez onay ister, silmeden önce yedek alır; yedek alınamazsa silmez.
 >
 > **v0.9.17** · Yakıt harcamasına litre yazılır: Para sekmesinde yakıt satırına dokunup "Litre yaz" seçilir (kategori Yakıt yapılınca da sorulur). Litre satırda görünür, litre fiyatı bu alımdan güncellenir ve alım yakıt geçmişine eklenir.
