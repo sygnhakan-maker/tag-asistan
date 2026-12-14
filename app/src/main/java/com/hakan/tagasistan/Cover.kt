@@ -110,8 +110,16 @@ class Cover(
         private val KEY_PRIMARY = Color.argb(58, 255, 255, 255)
         private val PILL = Color.argb(122, 0x0C, 0x0E, 0x12)
         private val SOFT_GREEN = Color.rgb(0x9C, 0xD3, 0xB4)
-        private val SOFT_AMBER = Color.rgb(0xDD, 0xC3, 0x8C)
+        val SOFT_AMBER = Color.rgb(0xDD, 0xC3, 0x8C)
         private val SOFT_RED = Color.rgb(0xE8, 0xA3, 0xA3)
+
+        /** Durum rengini koyu zeminde okunan açık tona çevirir (yazı için). Araç paneli de bunu kullanır. */
+        fun softTone(c: Int): Int = when (c) {
+            GREEN -> SOFT_GREEN
+            YELLOW -> SOFT_AMBER
+            RED -> SOFT_RED
+            else -> c
+        }
     }
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -195,13 +203,7 @@ class Cover(
 
     private fun show(v: View, on: Boolean) { v.visibility = if (on) View.VISIBLE else View.GONE }
 
-    /** Durum rengini koyu zeminde okunan açık tona çevirir (yazı için). */
-    private fun soft(c: Int): Int = when (c) {
-        GREEN -> SOFT_GREEN
-        YELLOW -> SOFT_AMBER
-        RED -> SOFT_RED
-        else -> c
-    }
+    private fun soft(c: Int): Int = softTone(c)
 
     /** Düğme zemini: durum rengi ne olursa olsun nötr cam; yalnız ana düğme biraz daha açık. */
     private fun fillFor(primary: Boolean): Int = if (primary) KEY_PRIMARY else KEY

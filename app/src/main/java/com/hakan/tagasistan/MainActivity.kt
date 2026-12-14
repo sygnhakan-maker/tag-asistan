@@ -867,7 +867,7 @@ class MainActivity : Activity() {
         col.addView(label("Plaka (örn. 34 ABC 123)"))
         col.addView(textField(prefs.carPlate).also { e -> onText(e) { t -> prefs.carPlate = t } })
         col.addView(section("Gemini anahtarı"))
-        col.addView(tv("aistudio.google.com → Get API key ile ücretsiz anahtar al ve buraya yapıştır. Yolcunun mesajı Google'a gönderilir; adı ve numarası gönderilmez. Raporlardaki yapay zekâ yorumu da bu anahtarı kullanır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(tv("aistudio.google.com → Get API key ile ücretsiz anahtar al ve buraya yapıştır. Yolcunun mesajı ve yukarıdaki araç bilgisi Google'a gönderilir; yolcunun adı ve numarası gönderilmez. Raporlardaki yapay zekâ yorumu da bu anahtarı kullanır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
         col.addView(label("API anahtarı" + (if (prefs.geminiKey.isNotBlank()) " (kayıtlı)" else "")))
         val keyE = secretField(prefs.geminiKey, "AIza...")
         col.addView(keyE)
@@ -973,7 +973,7 @@ class MainActivity : Activity() {
         })
         col.addView(section("Kartlar"))
         col.addView(tv("Araç bağlantısı: ${Car.label()}", 13.5f).apply { setPadding(0, dp(8), 0, 0) })
-        col.addView(tv("Araç ekranına yalnız üç kart gelir: yeni teklif, yolcunun mesajı, gelen ödeme. Her kart 8 sn sonra kendiliğinden silinir, yenisi eskisinin yerine geçer; bildirim merkezinde birikmez. 10 sn'den eski bir olay araca gönderilmez.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
+        col.addView(tv("Araç ekranına dört kart gelir: yeni teklif, yolcunun mesajı, gelen ödeme, yolcunun iptali. Her kart 8 sn sonra kendiliğinden silinir, yenisi eskisinin yerine geçer; bildirim merkezinde birikmez.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0); setLineSpacing(dp(3).toFloat(), 1f) })
         col.addView(button("Deneme kartı gönder", blue) {
             CarNotify.post(this, CarNotify.ID_TEST, "Deneme kartı: bunu araç ekranında görüyorsan kartlar çalışıyor.", important = true, force = true)
             Tones.play(this, Tones.Kind.NOTIFY)

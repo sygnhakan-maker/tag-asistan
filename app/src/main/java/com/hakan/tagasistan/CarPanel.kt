@@ -4,9 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.LinearGradient
 import android.graphics.Path
-import android.graphics.Shader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -198,20 +196,16 @@ object CarPanel {
                 ((wp.width + sw) / 2).toInt(), ((wp.height + sh) / 2).toInt())
             c.drawBitmap(wp, src, full, Paint(Paint.FILTER_BITMAP_FLAG))
             c.drawColor(Color.argb(112, 0, 0, 0))   // perdedeki karartma
-            // Yazıların durduğu alt yarı biraz daha koyu: açık renkli resimde de okunur
-            c.drawRect(0f, h * 0.42f, w.toFloat(), h.toFloat(), Paint().apply {
-                shader = LinearGradient(0f, h * 0.42f, 0f, h.toFloat(), Color.argb(0, 0, 0, 0), Color.argb(150, 0, 0, 0), Shader.TileMode.CLAMP)
-            })
         } else c.drawColor(Color.rgb(0x0A, 0x0E, 0x16))
         fun p(size: Float, col: Int, face: Typeface) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = size; color = col; typeface = face
-            if (wp != null) setShadowLayer(8f, 0f, 2f, Color.argb(160, 0, 0, 0))
+            setShadowLayer(4f, 0f, 1f, Color.argb(190, 0, 0, 0))   // perdedeki yazı gölgesi
         }
         val tr = Locale("tr", "TR")
         val left = 56f
         val maxW = w - 2 * left
         c.drawText(SimpleDateFormat("HH:mm", tr).format(Date()), left - 6f, 196f, p(168f, Cover.FG, Ui.LIGHT))
-        c.drawText(SimpleDateFormat("d MMMM EEEE", tr).format(Date()), left, 254f, p(36f, Cover.DIM, Ui.REGULAR))
+        c.drawText(SimpleDateFormat("d MMM EEE", tr).format(Date()), left, 254f, p(36f, Cover.FG, Ui.MEDIUM))
 
         // Durum hapı: renkli nokta + durum yazısı (perdedeki kart başlığı)
         val capP = p(32f, Cover.FG, Ui.MEDIUM)
@@ -225,14 +219,15 @@ object CarPanel {
         c.drawText(cap, left + 62f, pillTop + pillH / 2 + 11f, capP)
 
         var y = 478f
-        val bigP = p(66f, Cover.FG, Ui.MEDIUM)
+        // Perdede teklifin büyük satırı kalın, diğer durumlarda orta kalınlıkta
+        val bigP = p(66f, Cover.FG, if (i.verdict.isNotBlank()) Typeface.DEFAULT_BOLD else Ui.MEDIUM)
         wrap(i.big, 2) { bigP.measureText(it) <= maxW }.forEach { c.drawText(it, left, y, bigP); y += 74f }
         if (i.verdict.isNotBlank()) {
-            val vP = p(40f, i.tone, Ui.MEDIUM)
+            val vP = p(40f, Cover.softTone(i.tone), Ui.MEDIUM)
             c.drawText(wrap(i.verdict, 1) { vP.measureText(it) <= maxW }.firstOrNull().orEmpty(), left, y - 12f, vP)
             y += 46f
         }
-        val subP = p(34f, Cover.DIM, Ui.REGULAR)
+        val subP = p(34f, Cover.SOFT_AMBER, Ui.REGULAR)   // perdedeki not satırının rengi
         val room = if (y > 600f) 1 else 2
         y -= 14f
         wrap(i.sub, room) { subP.measureText(it) <= maxW }.forEach { if (y < h - 30f) { c.drawText(it, left, y, subP); y += 44f } }

@@ -348,7 +348,8 @@ class MartiAccessibilityService : AccessibilityService() {
                 }
                 // Haritalar "vardınız" ekranında: kalan mesafe okunamadan varılmış (14.12 21:06 kaydı: Martı öndeyken
                 // mesafe okunamadı, yaklaşma mesajı da Adresteyim de gitmedi)
-                if (v.kind == MapsScreen.Kind.ARRIVED && phase == Tracker.Phase.PICKUP && job.navAt > 0L && now - job.navAt > 20_000)
+                if (v.kind == MapsScreen.Kind.ARRIVED && phase == Tracker.Phase.PICKUP && job.navAt > 0L && now - job.navAt > 20_000 &&
+                    mapsNavSeenAt > job.navAt && now - mapsNavSeenAt < 15 * 60_000)
                     nearReached("Haritalar varış ekranını gösterdi (kalan mesafe okunamadan varıldı)")
             }
             isDialer -> {
@@ -969,6 +970,7 @@ class MartiAccessibilityService : AccessibilityService() {
         noAutoCall = false
         codeFullAt = 0L; adoptMapsUntil = 0L
         job = JobState(); queue.clear(); rerouteSeenAt = 0L
+        unpeekNav()
         h.removeCallbacks(jobTick); h.postDelayed(jobTick, 1000)
         clearConversation()
         cancelAccept()
@@ -1076,6 +1078,7 @@ class MartiAccessibilityService : AccessibilityService() {
         callAttempts = 0; passengerCallActive = false; noAutoCall = false
         codeFullAt = 0L; adoptMapsUntil = 0L
         job = JobState(); queue.clear(); prevPassengerKey = null
+        unpeekNav()
         h.removeCallbacks(jobTick); rerouteSeenAt = 0L
         scheduleCover()
     }
@@ -1350,8 +1353,6 @@ class MartiAccessibilityService : AccessibilityService() {
         var awaitNav: AwaitNav? = null
         /** Kabul mesajı / araması sıraya kondu (navigasyon başlayınca, işte bir kez). */
         var contacted = false
-        /** Önizlemeyi sürücü görsün diye perde kaldırıldı: navigasyon başlayınca geri gelir. */
-        var peekedForNav = false
         /** Rota Martı'yla uyuşmadı: perdede uyarı. */
         var routeWarn = ""
         var routeRetry = 0
@@ -1367,7 +1368,21 @@ class MartiAccessibilityService : AccessibilityService() {
     private var callOn = false
     private var callBeganAt = 0L
     private var lastCallEndAt = 0L
+    /** Son görüşme konuşma sayılacak kadar sürdü mü ([TALK_MS]). Kısa çalıp kapanan arama cevapları düşürmez. */
+    private var lastCallTalked = false
     private var mapsPullAt = 0L
+    /** Önizlemeyi sürücü görsün diye perde kaldırıldı: navigasyon başlayınca, beklenmeyince ya da iş kapanınca geri gelir. */
+    private var peekedForNav = false
+
+    private fun unpeekNav() {
+        if (!peekedForNav) return
+        peekedForNav = false
+        peekUntil = 0L
+        scheduleCover()
+    }
+
+    /** Navigasyon beklenmeye başlanırken Haritalar'da süren bir navigasyon var mıydı (varsa yenisi bildirimle ayırt edilir). */
+    private fun navRecently() = System.currentTimeMillis() - mapsNavSeenAt < 120_000
     private val queue = JobQueue()
     /** Haritalar'da açık bir rota olabilir (navigasyon, önizleme, varış ekranı): yeni rota istenmeden önce kapatılır. */
     private var mapsDirty = true
@@ -1501,19 +1516,30 @@ class MartiAccessibilityService : AccessibilityService() {
         pump()
     }
 
-    /** Görüşme başladı / bitti. Biten görüşmeden önce hazırlanmış cevaplar ve okuma işleri sıradan düşer. */
+    /**
+     * Görüşme başladı / bitti. Konuşma sayılacak kadar süren ([TALK_MS]) görüşmeden önce hazırlanmış cevaplar ve okuma
+     * işleri düşer; o sırada yazılmakta olan cevap da yarıda bırakılır. Kısa çalıp kapanan aramada hiçbir şey düşmez.
+     */
     private fun trackCall(now: Long) {
         val calling = inCall()
         if (calling && !callOn) { callOn = true; callBeganAt = now }
         else if (!calling && callOn) {
             callOn = false
             lastCallEndAt = now
-            val stale = queue.pending().filter {
-                (it.kind == JobQueue.Kind.MSG && it.why == "cevap") || (it.kind == JobQueue.Kind.CHAT_READ && it.createdAt < callBeganAt)
-            }
-            if (stale.isNotEmpty()) {
-                queue.remove { it in stale }
-                queueLog("Görüşme bitti (${(now - callBeganAt) / 1000} sn): öncesinde hazırlananlar düştü: " + stale.joinToString(", "))
+            lastCallTalked = now - callBeganAt >= TALK_MS
+            if (lastCallTalked) {
+                val stale = queue.pending().filter {
+                    (it.kind == JobQueue.Kind.MSG && it.why == "cevap") || (it.kind == JobQueue.Kind.CHAT_READ && it.createdAt < callBeganAt)
+                }
+                if (stale.isNotEmpty()) {
+                    queue.remove { it in stale }
+                    queueLog("Görüşme bitti (${(now - callBeganAt) / 1000} sn): öncesinde hazırlananlar düştü: " + stale.joinToString(", "))
+                }
+                val run = queue.running
+                if (run != null && run.kind == JobQueue.Kind.MSG && run.why == "cevap" && !run.done && runner.current == FLOW_MSG) {
+                    run.done = true   // yeniden sıraya konmasın
+                    runner.stop("görüşme bitti: cevap bayat")
+                }
             }
             scheduleCover()
         }
@@ -1536,10 +1562,16 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Önizlemede bırakılan rotada sürücü Başla'ya bastı mı? Bastıysa navigasyon bu işin sayılır. */
     private fun checkAwaitNav(now: Long) {
         val a = job.awaitNav ?: return
-        if (phase == Tracker.Phase.NONE || a.drop != (phase == Tracker.Phase.DROPOFF)) {
-            job.awaitNav = null; heldSince.remove("p.await"); return
+        // Yolcu alındı / iş kapandı / adrese varıldı: artık beklenmez
+        if (phase == Tracker.Phase.NONE || a.drop != (phase == Tracker.Phase.DROPOFF) || (!a.drop && (arrived || arriveStarted))) {
+            job.awaitNav = null; heldSince.remove("p.await"); unpeekNav(); return
         }
         if (runner.isRunning(FLOW_ROUTE)) return
+        // Önizleme için perde çekildiyse sonsuza kadar çekili kalmaz: Adresteyim ve Kod düğmeleri perdede
+        if (peekedForNav && now - a.since > 90_000) {
+            routeLog("Başla'ya 90 sn'de basılmadı: perde geri geliyor (navigasyon başlarsa yine devam edilir)")
+            unpeekNav()
+        }
         val notif = mapsNavStartNotifAt > a.since
         val v = if (topPackage() == MAPS) mapsView() else null
         val seen = v != null && v.kind == MapsScreen.Kind.NAV && v.km != null && (!a.needNotif || notif)
@@ -1547,11 +1579,15 @@ class MartiAccessibilityService : AccessibilityService() {
         val byNotif = notif && now - mapsNavStartNotifAt > 6000 && v?.kind != MapsScreen.Kind.PREVIEW
         if (!held("p.await", seen, 1500) && !byNotif) return
         heldSince.remove("p.await")
-        job.awaitNav = null
         val nav = v?.takeIf { it.kind == MapsScreen.Kind.NAV }
-        if (a.previewKm == null && nav?.km != null) {
-            val r = RouteCheck.check(a.martiKm, nav.km, "", "", false)
+        // Görülen navigasyon bu rotanın mı: önizlemedeki (yoksa Martı'nın yazdığı) mesafeyle karşılaştırılır
+        val ref = a.previewKm ?: a.martiKm
+        if (ref != null && nav?.km != null) {
+            val r = RouteCheck.check(ref, nav.km, "", "", false)
             if (!r.ok) {
+                if (a.previewKm != null) return   // önizlemenin altında kalan eski navigasyon: beklemeye devam
+                job.awaitNav = null
+                unpeekNav()
                 job.routeWarn = r.why
                 routeLog("UYUŞMADI (sürücünün başlattığı navigasyon): ${r.why}")
                 sayStatus("Rota uyuşmuyor: ${r.why}")
@@ -1561,7 +1597,6 @@ class MartiAccessibilityService : AccessibilityService() {
         }
         routeLog("Başla'ya sürücü bastı, navigasyon sürüyor")
         navConfirmed(a.drop, nav, a.hedef)
-        if (job.peekedForNav) { job.peekedForNav = false; peekUntil = 0L }
         if (!restOnMaps() && restOnCover() && topPackage() == MAPS) { routeLog("Martı'ya dönülüyor"); bringMarti() }
         scheduleCover()
     }
@@ -1576,6 +1611,7 @@ class MartiAccessibilityService : AccessibilityService() {
         lastMapsNavAt = now
         job.routeRetry = 0
         job.awaitNav = null
+        unpeekNav()
         if (!drop) job.navAt = now
         routeLog("Navigasyon başladı (doğrulandı)" + (v?.etaMin?.let { " · $it dk" } ?: "") + (v?.km?.let { " · ${fmtKm(it)} km" } ?: ""))
         sayStatus("")
@@ -1641,7 +1677,7 @@ class MartiAccessibilityService : AccessibilityService() {
         // v0.9.26: yolcuya haber (mesaj / arama) navigasyon başlayınca verilir, bkz. [navConfirmed]. Başla'ya sürücü basar;
         // navigasyon başlamazsa mesaj gitmez.
         if (prefs.autoRoute) enqueue(JobQueue.Kind.ROUTE, "kabul")
-        else job.awaitNav = AwaitNav(false, null, null, "", jobFlowAt, needNotif = true)
+        else job.awaitNav = AwaitNav(false, null, null, "", jobFlowAt, needNotif = navRecently())
     }
 
     /**
@@ -1775,8 +1811,11 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun restOnCover() = KeepAwakeService.running
 
     /** Alışa gidiliyor ve navigasyon doğrulandı: Haritalar önde kalır ki kalan mesafe okunabilsin. */
-    private fun restOnMaps() = job.awaitNav?.needNotif == false ||
-        (phase == Tracker.Phase.PICKUP && !arrived && !arriveStarted && job.navAt > 0L)
+    private fun restOnMaps(): Boolean {
+        val atPickup = phase == Tracker.Phase.PICKUP && (arrived || arriveStarted)
+        return (job.awaitNav?.needNotif == false && !atPickup) ||
+            (phase == Tracker.Phase.PICKUP && !arrived && !arriveStarted && job.navAt > 0L)
+    }
 
     /**
      * Yol tarifi. Her adım ekranda gördüğüyle ilerler:
@@ -1936,7 +1975,7 @@ class MartiAccessibilityService : AccessibilityService() {
                         sayStatus("Rota hazır: Başla'ya bas")
                         speaker?.say("Rota hazır. Başla'ya bas.")
                         // Araç bağlı değilse önizleme telefonda: perde çekilir ki Başla görünsün
-                        if (Car.connected != true && cover?.isShown == true) { job.peekedForNav = true; peek() }
+                        if (Car.connected != true && cover?.isShown == true) { peekedForNav = true; peek() }
                     }
                 },
                 done = { leave || held("r.navOn", mapsView().kind == MapsScreen.Kind.NAV, 1500) },
@@ -1963,7 +2002,7 @@ class MartiAccessibilityService : AccessibilityService() {
             if (again) h.post { mapsDirty = true; enqueue(JobQueue.Kind.ROUTE, "yeniden", front = true) }
             // Rota açılamadı / uyuşmadı: sürücü navigasyonu kendi başlatırsa yolcuya yine haber verilir
             else if (!drop && job.navAt == 0L && job.awaitNav == null && phase == Tracker.Phase.PICKUP)
-                job.awaitNav = AwaitNav(false, null, martiKm, "", if (pressedAt > 0) pressedAt else jobFlowAt, needNotif = true)
+                job.awaitNav = AwaitNav(false, null, martiKm, "", System.currentTimeMillis(), needNotif = navRecently())
             scheduleCover()
         })
     }
@@ -2051,6 +2090,7 @@ class MartiAccessibilityService : AccessibilityService() {
             readyMs = if (auto) 120_000 else 15_000, doneMs = 4000, tries = 3)
         steps += Step("Adresteyim tamam", act = {
             arrived = true
+            job.awaitNav = null; unpeekNav()
             t.done = true
             arrivedAt = System.currentTimeMillis()
             Recorder.log(this, "ASISTAN", "Adresteyim gönderildi")
@@ -2084,7 +2124,8 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Yolcuya mesaj (yapay zekâ cevabı, "neredesiniz" cevabı): sıraya girer, kaybolmaz. */
     private fun sendChat(text: String, chip: String?, askedAt: Long) {
         // Yolcunun mesajından sonra görüşme olduysa cevap bayattır: konu telefonda konuşuldu (14.12 20:27 kaydı)
-        if (inCall() || lastCallEndAt > askedAt) {
+        // Görüşme sürüyorsa sıraya girer (görüşmede gönderilmez); görüşme konuşmaya dönerse [trackCall] düşürür
+        if (lastCallEndAt > askedAt && lastCallTalked) {
             Recorder.log(this, "SOHBET", "Cevap gönderilmedi (arada görüşme oldu): $text")
             return
         }
@@ -2531,7 +2572,7 @@ class MartiAccessibilityService : AccessibilityService() {
         Gemini.ask(this, prefs, Gemini.passengerSystem(prefs.carInfo), prompt, json = true) { out ->
             h.post {
                 if (out == null) return@post
-                if (inCall() || lastCallEndAt > askedAt) {
+                if (lastCallEndAt > askedAt && lastCallTalked) {
                     Recorder.log(this, "YZ", "Cevap kullanılmadı: arada görüşme oldu")
                     return@post
                 }
@@ -3413,8 +3454,8 @@ class MartiAccessibilityService : AccessibilityService() {
                 note = flowNote.ifBlank {
                     when {
                         job.routeWarn.isNotBlank() -> "Rota uyuşmuyor: ${job.routeWarn}"
-                        job.awaitNav?.needNotif == false -> "Rota hazır · Başla'ya basınca yolcuya haber verilecek"
                         arrived -> "Adresteyim gönderildi · kod için Kod'a bas"
+                        job.awaitNav?.needNotif == false -> "Rota hazır · Başla'ya basınca yolcuya haber verilecek"
                         job.waitFrom > 0L -> "Yolcuya yazıldı, cevap bekleniyor"
                         job.navAt > 0L -> "${prefs.arriveMeters.roundToInt()} m kala (Haritalar'a göre) yolcuya haber verilecek"
                         else -> ""
@@ -3689,6 +3730,8 @@ class MartiAccessibilityService : AccessibilityService() {
         const val COVER_MS = 100L
         /** Sürücü Martı'ya elle dokununca akışların beklediği süre. */
         const val USER_TOUCH_MS = 2000L
+        /** Bu kadar süren görüşme "konuşuldu" sayılır (daha kısası: çaldı, açılmadı / meşgule düştü). */
+        const val TALK_MS = 20_000L
         const val FLOW_ROUTE = "rota"
         const val FLOW_ARRIVE = "adresteyim"
         const val FLOW_CODE = "kod"
