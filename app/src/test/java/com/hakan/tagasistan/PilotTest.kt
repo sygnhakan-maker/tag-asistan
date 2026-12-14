@@ -116,4 +116,34 @@ class PilotTest {
         assertFalse(q.finished(true))                                      // üçüncü kesintide bırakılır
         assertEquals("Geliyorum", q.take({ true })!!.text)
     }
+
+    // 14.12 19:27 — sohbet yerine Martı'nın sol menüsü açıldı, Geri kapatmadı
+    private val menu = listOf("Gümüş\nHakan Saygın\nProfilini Görüntüle", "Yolculuk Geçmişi", "Martı Pro", "Ödüller",
+        "1.000 TL sana, 1.000 TL arkadaşına YAKIT HEDİYE!", "Davet Et", "Sürücü Merkezi", "Yardım", "Çıkış Yap", "v2.48.3+916")
+    private val sheet = screen("İptal Et | Güvenlik | TAG | S. Ç.(4.83 ★)\n₺220 | Ödeme Yöntemi | Nakit | Yolculuk Tercihleri | 4 dk (1 km) uzaklıkta | Yol Tarifi | Adresteyim")
+
+    @Test fun solMenuTaninir() {
+        assertTrue(MartiScreen.isMenu(menu))
+        assertFalse(MartiScreen.isMenu(sheet))
+        assertFalse(MartiScreen.isTripSheet(menu))
+        assertFalse(MartiScreen.isChat(menu))
+    }
+
+    /** Panel ikonları: [menü, sohbet, planlayıcı] sol kenarları; yalnız son ikisi seçilmeli. */
+    @Test fun ikonlarPaneleGoreSecilir() {
+        fun pick(sheetL: Int, sheetR: Int, lefts: List<Int>) = lefts.filter { MartiScreen.inRightHalf(it, sheetL, sheetR) }
+        // 19:00:05 — pencere yerinde: panel [68…1013]
+        assertEquals(listOf(799, 917), pick(68, 1013, listOf(68, 799, 917)))
+        // 19:27:44 — pencere kayarak geliyor: panel [873…1731]; ekranın yarısına (540) göre menü düğmesi de seçiliyordu
+        assertEquals(listOf(1537, 1644), pick(873, 1731, listOf(873, 1537, 1644)))
+        // 18:58:24 — panel [941…1797]
+        assertEquals(listOf(1603, 1710), pick(941, 1797, listOf(941, 1603, 1710)))
+    }
+
+    @Test fun pencereOturduMu() {
+        assertTrue(MartiScreen.windowSettled(0, 1080, 1080))
+        assertFalse(MartiScreen.windowSettled(811, 1792, 1080))     // 19:27:44 kayarken
+        assertFalse(MartiScreen.windowSettled(36, 1108, 1080))      // 18:54:29 son kareler
+        assertFalse(MartiScreen.windowSettled(29, 1051, 1080))      // 18:55:47 küçülmüş
+    }
 }

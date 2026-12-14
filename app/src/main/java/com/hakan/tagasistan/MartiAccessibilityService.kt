@@ -1109,6 +1109,8 @@ class MartiAccessibilityService : AccessibilityService() {
             MartiScreen.isChat(t) || MartiScreen.isPlanner(t) -> {
                 if (martiTop()) { ourClickAt = System.currentTimeMillis(); performGlobalAction(GLOBAL_ACTION_BACK) }
             }
+            // Sol menü: yalnız iş sürerken kapatılır (iş yokken sürücü kendi açmıştır)
+            MartiScreen.isMenu(t) -> if (phase != Tracker.Phase.NONE && martiTop()) closeMenu(root)
             // Dokunulmayacak ekranlar: iptal (sürücü seçiyor), teklif, selfie/kamera, açılış, boş ana ekran
             phase == Tracker.Phase.NONE || !martiTop() || MartiScreen.isCancelReasons(t) || MartiScreen.isCancelConfirm(t) ||
                 OfferParser.isOfferScreen(t) || isSelfieish(t) || MartiScreen.isCarPhotoRequest(t) ||
@@ -1121,6 +1123,44 @@ class MartiAccessibilityService : AccessibilityService() {
                     ourClickAt = System.currentTimeMillis(); performGlobalAction(GLOBAL_ACTION_BACK)
                 }
             }
+        }
+    }
+
+    private var menuCloseTry = 0
+    private var menuCloseAt = 0L
+
+    /**
+     * Martı'nın sol menüsünü kapatır. Geri tuşu işlemediği için menünün dışındaki karartılmış şeride dokunulur;
+     * sonraki denemede menü sola kaydırılır. Dokunuş için perde kısa süre çekilir (tapAt), baloncuğa denk getirilmez.
+     */
+    private fun closeMenu(root: AccessibilityNodeInfo) {
+        val now = System.currentTimeMillis()
+        if (now - menuCloseAt < 1200) return          // önceki dokunuş daha sonuçlanmadı
+        if (!martiSettled(root)) return               // pencere kayarken yerler yanlış okunur
+        if (now - menuCloseAt > 60_000) menuCloseTry = 0
+        val win = Rect(); root.getBoundsInScreen(win)
+        val head = findNodeWhere(root) { it.contains("Profilini Görüntüle", true) }
+        val panel = Rect(); head?.parent?.getBoundsInScreen(panel)
+        // Menü panelinin sağ kenarı; okunamazsa pencerenin %80'i (14.12 kaydı: 783 / 978)
+        val edge = if (head != null && panel.right > win.left + win.width() / 2 && panel.right < win.right - 40) panel.right
+            else win.left + (win.width() * 0.8f).toInt()
+        menuCloseAt = now
+        val a = menuCloseTry++
+        if (a % 2 == 0) {
+            val x = (edge + win.right) / 2
+            val bub = bubble?.rect()
+            val y = listOf(0.55f, 0.8f, 0.3f).map { win.top + (win.height() * it).toInt() }
+                .firstOrNull { bub == null || !bub.contains(x, it) } ?: (win.top + win.height() / 2)
+            tidyLog("Martı menüsü kapatılıyor: dışına dokunuluyor")
+            tapAt(Rect(x - 1, y - 1, x + 1, y + 1), "menünün dışı")
+        } else {
+            val y = win.top + win.height() * 0.6f
+            val path = Path().apply { moveTo(edge - 60f, y); lineTo(win.left + 20f, y) }
+            tidyLog("Martı menüsü kapatılıyor: sola kaydırılıyor")
+            hideCoverFor(1500)
+            ourClickAt = now
+            h.postDelayed({ dispatchGesture(GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0, 250)).build(), null, null) }, 200)
         }
     }
 
@@ -2158,11 +2198,19 @@ class MartiAccessibilityService : AccessibilityService() {
         )
     }
 
-    private fun openChat() {
+    /** Martı penceresi yerine oturdu mu (öne gelirken kayar; o sırada düğme yerleri yanlış okunur). */
+    private fun martiSettled(root: AccessibilityNodeInfo): Boolean {
+        val b = Rect(); root.getBoundsInScreen(b)
+        return MartiScreen.windowSettled(b.left, b.right, resources.displayMetrics.widthPixels)
+    }
+
+    private fun openChat(waited: Int = 0) {
         val r = martiRoot() ?: return
         val t = textsOf(r)
         if (MartiScreen.isChat(t)) return
         if (MartiScreen.isPlanner(t)) { clickByText(r, "Yolcuyla mesajlaş", exact = true); return }
+        // Pencere hâlâ kayıyorsa basılmaz, kısa aralıklarla en çok 3 kez beklenir (toplam ~1 sn)
+        if (waited < 3 && !martiSettled(r)) { h.postDelayed({ openChat(waited + 1) }, 350); return }
         val icons = sheetIcons(r)
         if (icons.isEmpty()) { leaveSubScreens(); return }
         icons.getOrNull(chatOpenTry++ % icons.size)?.let { clickNode(it) }
@@ -2802,12 +2850,14 @@ class MartiAccessibilityService : AccessibilityService() {
             val d = n.contentDescription?.toString()?.trim() ?: ""
             d == "TAG" || d.startsWith("TAG\n")
         } ?: return emptyList()
-        val half = resources.displayMetrics.widthPixels / 2
+        // Panelin kendi sınırlarına göre: pencere kayarak gelirken ekranın yarısı yanıltır (bkz. MartiScreen.inRightHalf)
+        val sr = Rect(); sheet.getBoundsInScreen(sr)
         val out = ArrayList<AccessibilityNodeInfo>()
         for (i in 0 until sheet.childCount) {
             val c = sheet.getChild(i) ?: continue
             val r = Rect(); c.getBoundsInScreen(r)
-            if (c.isClickable && c.text.isNullOrBlank() && c.contentDescription.isNullOrBlank() && r.left > half) out += c
+            if (c.isClickable && c.text.isNullOrBlank() && c.contentDescription.isNullOrBlank() &&
+                MartiScreen.inRightHalf(r.left, sr.left, sr.right)) out += c
         }
         return out.sortedBy { val r = Rect(); it.getBoundsInScreen(r); r.left }
     }

@@ -122,6 +122,24 @@ object MartiScreen {
 
     fun isCodeScreen(t: List<String>) = t.any { it.contains("Yolculuk Doğrulaması", true) }
 
+    /**
+     * Martı'nın sol menüsü (profil çekmecesi): "Gümüş\nHakan Saygın\nProfilini Görüntüle | Yolculuk Geçmişi | … | Çıkış Yap".
+     * Geri tuşu bu menüyü kapatmıyor (14.12 19:27 kaydı: 17 kez basıldı, menü 4,5 dk açık kaldı).
+     */
+    fun isMenu(t: List<String>) =
+        t.any { it.contains("Profilini Görüntüle", true) } && t.any { it.equals("Çıkış Yap", true) }
+
+    /**
+     * Öğe yolculuk panelinin sağ yarısında mı (sohbet ve planlayıcı ikonları). Ekranın yarısına göre bakılmaz:
+     * Martı öne gelirken pencere kayarak açılır, o sırada soldaki menü düğmesi de ekranın sağ yarısında okunur.
+     * (14.12 19:27:44 kaydı: panel [873…1731], menü düğmesi 873'te; sohbet yerine menü açıldı.)
+     */
+    fun inRightHalf(left: Int, sheetLeft: Int, sheetRight: Int) = left > (sheetLeft + sheetRight) / 2
+
+    /** Pencere yerine oturdu mu: öne gelirken kayar / küçülür, kökü ekranı tam kaplamaz. */
+    fun windowSettled(left: Int, right: Int, screenW: Int) =
+        left >= 0 && right <= screenW && right - left >= screenW - 2
+
     fun isFinished(t: List<String>) = t.any { it.contains("Yolculuk sona erdi", true) }
 
     fun isPrefsDialog(t: List<String>) = t.any { it.contains("Bu tercihlere uyum", true) }

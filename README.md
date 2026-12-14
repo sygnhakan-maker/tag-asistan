@@ -1,5 +1,7 @@
 # Co-Pilot (TAG Asistan)
 
+> **v0.9.24** · Sohbet yerine Martı'nın sol menüsü açılmaz (14.12 18:59 ve 19:27 kayıtları: Martı öne gelirken pencere kayarak açılıyor, o sırada soldaki menü düğmesi ekranın sağ yarısında okunup sohbet ikonu sanılıyordu). İkon artık yolculuk panelinin kendi sınırlarına göre seçilir; pencere yerine oturmadan basılmaz. Menü yine de açılırsa kapatılır: Geri tuşu bu menüde işlemediği için (17 kez basıldı, menü 4,5 dk açık kaldı; karşılama mesajı, yolcuya cevap, otomatik Adresteyim ve arama yapılamadı) menünün dışına dokunulur, olmazsa menü sola kaydırılır. İş yokken açtığın menüye dokunulmaz.
+>
 > **v0.9.23** · Perdenin alt satırında "Co-Pilot" düğmesi: basınca uygulama açılır. Baloncuğa iki kez dokununca da uygulama açılır (tek dokunuş perdeyi geri getirir, basılı tutma da çalışmaya devam eder).
 >
 > **v0.9.22** · Sıfırlama düğmesi ayarlara dokunmaz: yalnız kayıtlar silinir (işler, vardiyalar, harcamalar, gelen paralar, yakıt alımları, paket, saat istatistikleri). Otomatik kabul, otomatik yol tarifi, eşikler, mesajlar ve anahtarlar olduğu gibi kalır. (14.12 18:13 kaydı: sıfırlama otomatik kabulü kapatmış, iki iş perdede bekleyip kaçmıştı.)

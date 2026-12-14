@@ -112,6 +112,9 @@ class Bubble(
         }
     }
 
+    /** Baloncuğun ekrandaki yeri (asistanın kendi dokunuşu baloncuğa gelmesin diye). */
+    fun rect() = android.graphics.Rect(lp.x, lp.y, lp.x + size, lp.y + size)
+
     fun show() {
         if (shown) return
         try { wm.addView(view, lp); shown = true } catch (_: Exception) {}
