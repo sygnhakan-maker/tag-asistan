@@ -125,6 +125,10 @@ class MartiAccessibilityService : AccessibilityService() {
     private var chatTypeAttempt = 0
     private var chatOpenTry = 0
     private var codeSubmittedAt = 0L
+    /** Martı'nın kod ekranında dört hane en son ne zaman görüldü (kodu sürücü elle de yazmış olabilir). */
+    private var codeFullAt = 0L
+    /** Kod girilince Martı'nın Haritalar'da kendi açtığı varış rotası bu ana kadar olduğu gibi kullanılır. */
+    private var adoptMapsUntil = 0L
     private var lastDismissAt = 0L
 
     // --- Meşgul / Müsait ve fotoğraf istekleri
@@ -926,7 +930,10 @@ class MartiAccessibilityService : AccessibilityService() {
             if (sheetFinish || planner) onPickedUp(root, pkg)
         }
 
-        if (MartiScreen.isCodeScreen(texts)) Recorder.tree(this, root, pkg, "kod_ekrani")
+        if (MartiScreen.isCodeScreen(texts)) {
+            if (phase == Tracker.Phase.PICKUP && texts.any { CODE_RE.matches(it.trim()) }) codeFullAt = now
+            Recorder.tree(this, root, pkg, "kod_ekrani")
+        }
     }
 
     private fun readLegs(t: List<String>) {
@@ -953,6 +960,7 @@ class MartiAccessibilityService : AccessibilityService() {
         statusNote = ""
         Nav.reset()
         noAutoCall = false
+        codeFullAt = 0L; adoptMapsUntil = 0L
         job = JobState(); queue.clear(); rerouteSeenAt = 0L
         h.removeCallbacks(jobTick); h.postDelayed(jobTick, 1000)
         clearConversation()
@@ -1059,6 +1067,7 @@ class MartiAccessibilityService : AccessibilityService() {
         cover?.closeCode()
         Nav.reset()
         callAttempts = 0; passengerCallActive = false; noAutoCall = false
+        codeFullAt = 0L; adoptMapsUntil = 0L
         job = JobState(); queue.clear(); prevPassengerKey = null
         h.removeCallbacks(jobTick); rerouteSeenAt = 0L
         scheduleCover()
@@ -1424,6 +1433,13 @@ class MartiAccessibilityService : AccessibilityService() {
         val interrupted = !ok && !t.done && phase != Tracker.Phase.NONE && (why.startsWith("yerine") || t.kind == JobQueue.Kind.MSG)
         val back = queue.finished(interrupted)
         queueLog((if (ok) "Bitti: $t" else "Olmadı: $t · $why") + if (back) " · sıranın başına geri kondu" else "")
+        // Mesaj üç denemede de gönderilemedi: yolcu habersiz kalmasın, cevap beklemeden aranır
+        // (14.12 19:27 kaydı: sohbet açılamadı, ne mesaj gitti ne arama yapıldı).
+        if (!ok && !back && !t.done && t.kind == JobQueue.Kind.MSG && (t.why == "kabul" || t.why == "yaklaşma" || t.why == "adres") &&
+            phase == Tracker.Phase.PICKUP && !noAutoCall) {
+            Recorder.log(this, "YOLCULUK", "${t.why} mesajı gönderilemedi, yolcu aranacak")
+            enqueue(JobQueue.Kind.CALL, "${t.why} mesajı gönderilemedi")
+        }
     }
 
     /** İş sürerken saniyede bir: cevap bekleme süresi, yaklaşma, sıradaki iş. */
@@ -1441,6 +1457,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 }
             }
             checkNear(now)
+            checkCodePickup(now)
         }
         pump()
     }
@@ -1459,28 +1476,51 @@ class MartiAccessibilityService : AccessibilityService() {
         if (km * 1000 > prefs.arriveMeters) return
         job.nearDone = true
         Recorder.log(this, "YOLCULUK", "Haritalar'a göre yolcuya ${(km * 1000).roundToInt()} m kaldı (eşik ${prefs.arriveMeters.roundToInt()} m)")
-        if (prefs.autoArrive) enqueue(JobQueue.Kind.ARRIVE, "yaklaşma")
+        // Yaklaşma ayrı bir aşamadır: kabuldeki görüşme ya da kapatılan arama buradaki aramayı engellemez
+        noAutoCall = false
+        job.waitFrom = 0L
+        queue.remove { it.kind == JobQueue.Kind.CALL && !it.byDriver || (it.kind == JobQueue.Kind.MSG && it.why == "kabul") }
+        // Sıra: mesaj → Adresteyim (kod kartı açılır) → cevap gelmezse arama (bkz. [messageFlow], [onJobTick])
         nearContact(auto = true)
+        if (prefs.autoArrive) enqueue(JobQueue.Kind.ARRIVE, "yaklaşma")
     }
 
-    /** Yaklaşınca (ya da sürücü Adresteyim'e basınca) yolcuya haber: ayara göre mesaj ve arama. */
+    /** Yaklaşınca (ya da sürücü Adresteyim'e basınca) yolcuya mesaj; cevap gelmezse aranır. */
     private fun nearContact(auto: Boolean) {
-        if (job.nearMsgSent) return
-        val mode = prefs.arriveMode
-        if (mode == 1 || mode == 2) enqueue(JobQueue.Kind.MSG, if (auto) "yaklaşma" else "adres",
-            text = if (auto) "Yaklaştım, birazdan oradayım." else "Adrese geldim, sizi bekliyorum.", chip = "Adrese geldim.")
-        if (auto && (mode == 0 || mode == 1)) enqueue(JobQueue.Kind.CALL, "yaklaşma")
+        if (job.nearMsgSent || prefs.acceptMode == Prefs.ACCEPT_NONE) return
+        val m = (prefs.arriveMeters / 10f).roundToInt() * 10
+        enqueue(JobQueue.Kind.MSG, if (auto) "yaklaşma" else "adres",
+            text = if (auto) "Merhaba, sizi almama yaklaşık $m metre kaldı." else "Adrese geldim, sizi bekliyorum.", chip = "Adrese geldim.")
     }
 
-    /** İş kabul edildi (ya da sıradaki iş başladı): rota, mesaj, arama sıraya girer. */
+    /** İş kabul edildi (ya da sıradaki iş başladı): önce rota, sonra ayara göre mesaj ya da arama. */
     private fun startAfterAccept(prevPassenger: String?) {
         jobFlowAt = System.currentTimeMillis()
         prevPassengerKey = prevPassenger
         if (!Features.MARTI_AUTOMATION) return
         if (prefs.autoRoute) enqueue(JobQueue.Kind.ROUTE, "kabul")
-        val mode = prefs.acceptMode
-        if (mode == 1 || mode == 2 || mode == 4) enqueue(JobQueue.Kind.MSG, "kabul", chip = "Yoldayım, geliyorum.")
-        if (mode == 0 || mode == 1) enqueue(JobQueue.Kind.CALL, "kabul")
+        when (prefs.acceptMode) {
+            Prefs.ACCEPT_MSG -> enqueue(JobQueue.Kind.MSG, "kabul", chip = "Yoldayım, geliyorum.")
+            Prefs.ACCEPT_CALL -> enqueue(JobQueue.Kind.CALL, "kabul")
+        }
+    }
+
+    /**
+     * Kod girildi ve Martı varış rotasını Haritalar'da kendisi açtı: Martı'nın Bitir'li paneli hiç görünmeden yolcu alınmış
+     * sayılır. (14.12 19:34 kaydı: sürücü kodu elle girdi, Haritalar hemen öne geldi, asistan alış aşamasında kaldı ve
+     * önizlemedeki Başla'ya basmadı.)
+     */
+    private fun checkCodePickup(now: Long) {
+        val codeAt = maxOf(codeFullAt, codeSubmittedAt)
+        if (codeAt <= jobFlowAt || now - codeAt > 120_000 || runner.isRunning(FLOW_CODE)) { heldSince.remove("p.code"); return }
+        val v = if (topPackage() == MAPS) mapsView() else null
+        val fresh = v != null && (v.kind == MapsScreen.Kind.PREVIEW ||
+            (v.kind == MapsScreen.Kind.NAV && (mapsNavStartNotifAt > codeAt || (v.km ?: 0.0) > 0.6)))
+        if (!held("p.code", fresh, 1200)) return
+        heldSince.remove("p.code")
+        Recorder.log(this, "YOLCULUK", "Kod girildi, Martı varış rotasını Haritalar'da açtı (Bitir paneli görülmeden)")
+        adoptMapsUntil = now + 20_000
+        onPickedUp(martiRoot(), prefs.martiPackage)
     }
 
     /** Yolcu alındı: alışa ait bekleyen işler düşer, varış rotası sıranın başına girer. */
@@ -1618,6 +1658,8 @@ class MartiAccessibilityService : AccessibilityService() {
         var view = MapsScreen.View(MapsScreen.Kind.NONE)
         var peeked = false
         var needClose = false
+        /** Kod girilince Martı'nın Haritalar'da kendi açtığı varış rotası: kapatılıp yeniden istenmez, doğrulanıp başlatılır. */
+        var adopt = false
         fun st(
             name: String, ready: () -> Boolean = { true }, act: () -> Unit = {}, done: () -> Boolean = { true },
             readyMs: Long = 10_000, doneMs: Long = 4_000, tries: Int = 2, onMiss: () -> Unit = {},
@@ -1651,9 +1693,16 @@ class MartiAccessibilityService : AccessibilityService() {
             st("Rota hazırlığı", act = {
                 heldSince.clear()
                 job.routeWarn = ""
-                needClose = mapsDirty
+                adopt = System.currentTimeMillis() < adoptMapsUntil && topPackage() == MAPS &&
+                    mapsView().kind.let { it == MapsScreen.Kind.PREVIEW || it == MapsScreen.Kind.NAV }
+                adoptMapsUntil = 0L
+                needClose = mapsDirty && !adopt
                 Car.refresh(this)
-                routeLog("Martı'dan yol tarifi alınıyor (${task.why}) · Haritalar'da eski rota: " +
+                if (adopt) {
+                    drop = true
+                    pressedAt = System.currentTimeMillis()
+                    routeLog("Varış rotasını Martı Haritalar'da kendi açtı (${task.why}): kapatılmadan kullanılıyor · Android Auto: ${Car.label()}")
+                } else routeLog("Martı'dan yol tarifi alınıyor (${task.why}) · Haritalar'da eski rota: " +
                     (if (needClose) "olabilir, önce kapatılacak" else "yok") + " · Android Auto: ${Car.label()}")
                 sayStatus("Yol tarifi alınıyor")
             }),
@@ -1670,13 +1719,14 @@ class MartiAccessibilityService : AccessibilityService() {
                 if (needClose && mapsClean()) { mapsDirty = false; routeLog("Haritalar temiz (ekrandan doğrulandı)") }
             }),
             st("Yolculuk paneli",
-                act = { if (!martiTop()) bringMarti() else leaveSubScreens() },
-                done = { held("r.sheet", martiTop() && sheetOk(), 1000) },
+                act = { if (!adopt) { if (!martiTop()) bringMarti() else leaveSubScreens() } },
+                done = { adopt || held("r.sheet", martiTop() && sheetOk(), 1000) },
                 doneMs = 4000, tries = 5,
                 onMiss = { giveUp("Yol tarifi alınamadı: Martı paneli yok", "Martı panelini bulamadım, yol tarifini alamadım.") }),
             st("Yol Tarifi'ne bas",
-                ready = { martiTop() && sheetOk() && routeButtonEnabled() },
+                ready = { adopt || (martiTop() && sheetOk() && routeButtonEnabled()) },
                 act = {
+                    if (adopt) return@st
                     val t = mt()
                     drop = phase == Tracker.Phase.DROPOFF || MartiScreen.hasFinishButton(t)
                     MartiScreen.passengerKey(t)?.let { tripPassenger = it }
@@ -1691,7 +1741,7 @@ class MartiAccessibilityService : AccessibilityService() {
                         "(${if (drop) "varış" else "alış"}) · Martı: ${martiKm?.let { fmtKm(it) } ?: "?"} km · " +
                         MartiScreen.shortAddress(if (drop) Nav.dropAddr else Nav.pickupAddr))
                 },
-                done = { topPackage() == MAPS || mapsNavStartNotifAt > pressedAt },
+                done = { adopt || topPackage() == MAPS || mapsNavStartNotifAt > pressedAt },
                 readyMs = 15_000, doneMs = 5000, tries = 2,
                 onMiss = {
                     if (pressedAt == 0L) giveUp("Yol tarifi alınamadı: düğme pasif", "Yol Tarifi düğmesine basamadım. Martı'dan sen aç.")
@@ -1798,16 +1848,14 @@ class MartiAccessibilityService : AccessibilityService() {
             val now = System.currentTimeMillis()
             t.done = true
             when (t.why) {
-                "kabul" -> if (prefs.acceptMode == 4) {
+                "kabul" -> {
                     job.waitFrom = now; job.waitWhy = "kabul"
                     Recorder.log(this, "YOLCULUK", "Kabul mesajına ${replyWaitMs() / 1000} sn cevap beklenecek, gelmezse aranacak")
                 }
                 "yaklaşma", "adres" -> {
                     job.nearMsgSent = true
-                    if (prefs.arriveMode == 2) {
-                        job.waitFrom = now; job.waitWhy = "yaklaşma"
-                        Recorder.log(this, "YOLCULUK", "Yaklaşma mesajına ${replyWaitMs() / 1000} sn cevap beklenecek, gelmezse aranacak")
-                    }
+                    job.waitFrom = now; job.waitWhy = "yaklaşma"
+                    Recorder.log(this, "YOLCULUK", "Yaklaşma mesajına ${replyWaitMs() / 1000} sn cevap beklenecek, gelmezse aranacak")
                 }
             }
         }) + tidySteps("mesaj"), onFail = { st -> Recorder.log(this, "SOHBET", "Mesaj akışı durdu: $st") })
@@ -3495,6 +3543,8 @@ class MartiAccessibilityService : AccessibilityService() {
 
     companion object {
         const val MAPS = "com.google.android.apps.maps"
+        /** Martı'nın kod kutusundaki dört hane. */
+        private val CODE_RE = Regex("""\\d{4}""")
         /** Perdeyi kaldırdıysan sen geri çağırana (baloncuk) ya da yeni teklif gelene kadar gelmez. */
         const val PEEK_MS = 12 * 60 * 60_000L
         /** Perde yenilemeleri arasındaki en uzun bekleme: gözle fark edilmez, telefonu da yormaz. */

@@ -823,7 +823,7 @@ class MainActivity : Activity() {
     private fun pageArrive(col: LinearLayout) {
         col.addView(section("Adresteyim"))
         col.addView(sw("Yolcuya yaklaşınca Adresteyim'e otomatik bas", prefs.autoArrive) { prefs.autoArrive = it })
-        col.addView(label("Kaç metre kala (50–500) · Haritalar'ın kalan mesafesine göre; yolcuya haber de bu mesafede verilir"))
+        col.addView(label("Kaç metre kala (50–500) · Haritalar'ın kalan mesafesine göre; yolcuya mesaj da bu mesafede gider"))
         col.addView(num(prefs.arriveMeters).also { e -> onText(e) { t -> flt(t)?.let { prefs.arriveMeters = it.coerceIn(50f, 500f) } } })
         col.addView(section("Kod ve fotoğraflar"))
         col.addView(sw("Kodu sesle al (mikrofon)", prefs.voiceCode) { prefs.voiceCode = it })
@@ -833,11 +833,11 @@ class MainActivity : Activity() {
 
     private fun pageCalls(col: LinearLayout) {
         col.addView(section("Yolcuyu arama ve mesaj"))
-        col.addView(chooser("İş kabul edilince", listOf("Sadece ara", "Mesaj at + hemen ara", "Sadece mesaj at", "Hiçbir şey yapma", "Mesaj at, cevap gelmezse ara"),
-            { prefs.acceptMode }) { prefs.acceptMode = it })
-        col.addView(chooser("Yolcuya yaklaşınca (mesafe Haritalar'dan okunur)", listOf("Hemen ara", "Mesaj at + hemen ara", "Mesaj at, cevap gelmezse ara", "Hiçbir şey yapma"),
-            { prefs.arriveMode }) { prefs.arriveMode = it })
-        col.addView(label("\"Cevap gelmezse ara\" seçiliyse (kabulde ve yaklaşınca): kaç saniye beklesin (15–300)"))
+        val acceptModes = listOf(Prefs.ACCEPT_MSG, Prefs.ACCEPT_CALL, Prefs.ACCEPT_NONE)
+        col.addView(chooser("Yol tarifi alındıktan sonra", listOf("Mesaj at, cevap gelmezse ara", "Sadece ara", "Hiçbir şey yapma"),
+            { acceptModes.indexOf(prefs.acceptMode).coerceAtLeast(0) }) { prefs.acceptMode = acceptModes[it] })
+        col.addView(label("Yolcuya yaklaşınca (mesafe Haritalar'dan okunur) sıra hep aynıdır: Martı öne gelir, \"yaklaşık … metre kaldı\" mesajı gider, Adresteyim'e basılır, kod kartı açılır; cevap gelmezse yolcu aranır."))
+        col.addView(label("Mesaja cevap gelmezse aramadan önce kaç saniye beklesin (15–300)"))
         col.addView(num(prefs.arriveReplyWaitSec).also { e -> onText(e) { t -> flt(t)?.let { prefs.arriveReplyWaitSec = it.coerceIn(15f, 300f) } } })
 
         col.addView(section("Arama sesi"))

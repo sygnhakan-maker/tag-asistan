@@ -128,36 +128,26 @@ class Prefs(private val context: Context) {
     // --- Yolcuyla iletişim (v0.6.5) ---
     private fun str(k: String, d: String) = sp.getString(k, d) ?: d
     private fun putS(k: String, v: String) = sp.edit().putString(k, v).apply()
-    /** Kabulde aramak yerine önce Martı sohbetinden yaz; varınca cevap gelmezse ara. */
-    var messageFirst: Boolean get() = b("messageFirst", true); set(v) = putB("messageFirst", v)
     /** Yolcu mesajlarını sesli oku. */
     var speakChat: Boolean get() = b("speakChat", true); set(v) = putB("speakChat", v)
-    /** "Önce yaz, cevap gelmezse ara" (kabulde ve varışta): mesaja kaç saniye cevap gelmezse aransın. */
+    /** Kabulde ve yaklaşınca: mesaja kaç saniye cevap gelmezse aransın. */
     var arriveReplyWaitSec: Float get() = f("arriveReplyWaitSec", 60f); set(v) = putF("arriveReplyWaitSec", v)
-    /** Yolcu sohbete numara yazınca WhatsApp'tan konum iste. */
-    var whatsappAuto: Boolean get() = auto("whatsappAuto", true); set(v) = putB("whatsappAuto", v)
-    var whatsappText: String
-        get() = str("whatsappText", "Merhaba, Martı TAG sürücünüzüm. Bulunduğunuz yerin konumunu buradan atar mısınız?")
-        set(v) = putS("whatsappText", v)
     /** Vardiya açıkken gelen aramaları yönet (Martı cevapla, rehber SMS+reddet, bilinmeyen reddet). */
     var callGuard: Boolean get() = auto("callGuard", true); set(v) = putB("callGuard", v)
     var busySms: String
         get() = str("busySms", "Şu an araç kullanıyorum, seni sonra arayayım. Acil bir şey varsa mesaj at.")
         set(v) = putS("busySms", v)
-    /** Kabulde: 0 sadece ara, 1 mesaj + ara, 2 sadece mesaj, 3 hiçbiri, 4 önce yaz, cevap yoksa ara. */
-    var acceptMode: Int get() = if (safeMode) 3 else sp.getInt("acceptMode", if (safeDefaults) 3 else 1); set(v) = sp.edit().putInt("acceptMode", v).apply()
-    /** Yaklaşınca (Adresteyim'den sonra): 0 hemen ara, 1 "Adrese geldim" + ara, 2 önce yaz, cevap yoksa ara, 3 aramadan sadece Adresteyim. */
-    var arriveMode: Int get() = if (safeMode) 3 else sp.getInt("arriveMode", if (safeDefaults) 3 else 0); set(v) = sp.edit().putInt("arriveMode", v).apply()
-    // --- Rota planı ---
-    /** Kendi rota planı: ücretli yollardan kaçın, yaka değişiyorsa 15 Temmuz/FSM üzerinden iki aşamalı. */
     /**
-     * Kendi rota planı (ücretli yoldan kaçın, köprü seçimi, adrese yedek rota) v0.9.8'de kaldırıldı:
-     * Yalnız Martı'nın Yol Tarifi kullanılır. Eski kodlar bu bayrağa baktığı için hep false döner.
+     * Rota alındıktan sonra yolcuyla ilk temas: [ACCEPT_MSG] mesaj at, cevap gelmezse ara · [ACCEPT_CALL] sadece ara ·
+     * [ACCEPT_NONE] hiçbiri. (v0.9.25: eski "mesaj + hemen ara" ve "sadece mesaj" seçenekleri mesaj → cevap yoksa ara oldu.)
      */
-    @Suppress("UNUSED_PARAMETER")
-    var ownRoute: Boolean get() = false; set(v) {}
-    /** Köprü: 0 kısa olan, 1 hep FSM, 2 hep 15 Temmuz. */
-    var bridgeChoice: Int get() = sp.getInt("bridgeChoice", 0); set(v) = sp.edit().putInt("bridgeChoice", v).apply()
+    var acceptMode: Int
+        get() = if (safeMode) ACCEPT_NONE else when (sp.getInt("acceptMode", if (safeDefaults) ACCEPT_NONE else ACCEPT_MSG)) {
+            ACCEPT_CALL -> ACCEPT_CALL
+            ACCEPT_NONE -> ACCEPT_NONE
+            else -> ACCEPT_MSG
+        }
+        set(v) = sp.edit().putInt("acceptMode", v).apply()
     // --- Yapay zekâ ---
     var geminiKey: String get() = str("geminiKey", ""); set(v) = putS("geminiKey", v.trim())
     /** Kayıtların yüklendiği gizli GitHub deposu ("kullanıcı/depo") ve sadece o depoya yazabilen anahtar. */
@@ -186,8 +176,6 @@ class Prefs(private val context: Context) {
     var autoAccept: Boolean get() = !safeMode && b("autoAccept", false); set(v) = putB("autoAccept", v)
     var autoRoute: Boolean get() = !safeMode && b("autoRoute", false); set(v) = putB("autoRoute", v)
     var autoStartNav: Boolean get() = !safeMode && b("autoStartNav", true); set(v) = putB("autoStartNav", v)
-    var bringMartiBack: Boolean get() = b("bringMartiBack", false); set(v) = putB("bringMartiBack", v)
-    var autoCall: Boolean get() = b("autoCall", false); set(v) = putB("autoCall", v)
     /** Yolculuk sürerken gelen "sıradaki" işleri de otomatik kabul et. Varsayılan kapalı. */
     var autoAcceptQueued: Boolean get() = !safeMode && b("autoAcceptQueued", false); set(v) = putB("autoAcceptQueued", v)
     /** Otomatik kabulden önce bekleme (sn). Bu sürede perdeye/baloncuğa dokununca iptal. */
@@ -199,8 +187,6 @@ class Prefs(private val context: Context) {
     /** Yolcuya bu kadar metre kala Adresteyim'e otomatik bas. */
     var autoArrive: Boolean get() = auto("autoArrive", true); set(v) = putB("autoArrive", v)
     var arriveMeters: Float get() = f("arriveMeters", 150f); set(v) = putF("arriveMeters", v)
-    /** Adresteyim'den sonra yolcuyu ara. */
-    var callOnArrive: Boolean get() = b("callOnArrive", true); set(v) = putB("callOnArrive", v)
     /** Kodu sesle al (mikrofon). */
     var voiceCode: Boolean get() = b("voiceCode", true); set(v) = putB("voiceCode", v)
     /** Selfie doğrulamasını perdeden çık(ma)dan yap: kamera penceresi + otomatik çekim. */
@@ -303,5 +289,12 @@ class Prefs(private val context: Context) {
             sp.getInt("dayJobs", 0), sp.getFloat("dayGross", 0f),
             sp.getFloat("dayBonus", 0f), km, km * fuelTlPerKm
         )
+    }
+
+    companion object {
+        /** [acceptMode] değerleri (eski sürümlerin kayıtlı sayılarıyla uyumlu). */
+        const val ACCEPT_CALL = 0
+        const val ACCEPT_NONE = 3
+        const val ACCEPT_MSG = 4
     }
 }
