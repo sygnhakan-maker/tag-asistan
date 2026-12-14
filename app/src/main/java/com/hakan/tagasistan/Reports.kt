@@ -111,7 +111,24 @@ object Reports {
         )
     }
 
-    fun today(ctx: Context) = period(ctx, "Günlük rapor (Z)", dayStart())
+    /**
+     * "Bugün" = çalışma günü: sürücü "Günü bitir" diyene kadar sürer, gece yarısında sıfırlanmaz.
+     * Açık gün yoksa en son kapatılan gün gösterilir.
+     */
+    fun today(ctx: Context): Totals {
+        val s = WorkDay.start(ctx)
+        if (s > 0L) return period(ctx, "Günlük rapor (Z)", s)
+        val ls = WorkDay.lastStart(ctx); val le = WorkDay.lastEnd(ctx)
+        if (ls > 0L && le >= ls) return period(ctx, "Günlük rapor (Z)", ls, le + 1)
+        return period(ctx, "Günlük rapor (Z)", dayStart())
+    }
+
+    /** Açık çalışma gününün başlangıcı; açık gün yoksa takvim gününün başı. */
+    fun todayFrom(ctx: Context): Long = WorkDay.start(ctx).takeIf { it > 0L } ?: dayStart()
+
+    fun dayText(t: Totals, end: Long): String =
+        "Gün ${dtFmt.format(Date(t.from))} – ${timeFmt.format(Date(end))}\n" +
+            "Net ${money(t.net)} · ${t.jobsDone} iş · ${km(t.gpsKm)} · ${hm(t.onlineMin)}"
     fun week(ctx: Context) = period(ctx, "Haftalık rapor", weekStart())
     fun month(ctx: Context) = period(ctx, "Aylık rapor", monthStart())
 
@@ -206,12 +223,7 @@ object Reports {
         try {
             val sp = ctx.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE)
             if (includeToday) {
-                // Vardiya gece yarısını geçtiyse başladığı günün raporu da yenilenir
-                val last = Store.readAll(ctx, Store.SHIFTS).maxOfOrNull { it.optLong("start") } ?: 0L
-                if (last in 1 until dayStart()) {
-                    val d = dayStart(last)
-                    export(ctx, period(ctx, "Günlük rapor (Z)", d, d + 24L * 3600 * 1000))
-                }
+                // Günlük rapor çalışma gününe göre yazılır (gece yarısını geçse de tek gün)
                 export(ctx, today(ctx))
             }
             val thisWeek = weekStart()
@@ -286,5 +298,52 @@ object Reports {
         val kmTotal = shifts.sumOf { it.optDouble("empty", 0.0) + it.optDouble("pickup", 0.0) + it.optDouble("trip", 0.0) }
         val perWeek = kmTotal / (days / 7.0)
         if (perWeek > 50) Prefs(ctx).expectedKmPerWeek = perWeek.toFloat()
+    }
+}
+
+/**
+ * Çalışma günü: ilk vardiya başlayınca açılır, sürücü "Günü bitir" diyene kadar açık kalır.
+ * Mola için vardiyayı bitirmek günü kapatmaz; gece yarısı da kapatmaz.
+ */
+object WorkDay {
+    private const val STALE_GAP_MS = 4 * 3_600_000L
+    private fun sp(ctx: Context) = ctx.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE)
+
+    fun start(ctx: Context): Long = sp(ctx).getLong("workDayStart", 0L)
+    fun isOpen(ctx: Context) = start(ctx) > 0L
+    fun lastStart(ctx: Context): Long = sp(ctx).getLong("workDayLastStart", 0L)
+    fun lastEnd(ctx: Context): Long = sp(ctx).getLong("workDayLastEnd", 0L)
+
+    /** Gün açık değilse açar. İlk kullanımda bugün daha önce yapılan işler de güne dahil edilir. */
+    fun open(ctx: Context, now: Long) {
+        if (isOpen(ctx)) return
+        val first = !sp(ctx).contains("workDayLastEnd")
+        val from = if (first) minOf(now, Reports.dayStart(now)) else now
+        sp(ctx).edit().putLong("workDayStart", from).apply()
+        Recorder.log(ctx, "GÜN", "Yeni gün başladı")
+    }
+
+    fun lastShiftEnd(ctx: Context): Long =
+        Store.readAll(ctx, Store.SHIFTS).maxOfOrNull { it.optLong("end") } ?: 0L
+
+    /** Önceki bir tarihte başlamış ve uzun süredir çalışılmamış açık gün: sürücüye sorulur. */
+    fun stale(ctx: Context, now: Long = System.currentTimeMillis()): Boolean {
+        val s = start(ctx)
+        if (s <= 0L || Tracker.shiftActive) return false
+        if (Reports.dayStart(s) >= Reports.dayStart(now)) return false
+        return now - maxOf(lastShiftEnd(ctx), s) >= STALE_GAP_MS
+    }
+
+    /** Günü [end] anında kapatır, günlük raporu yazar, özet metni döner. Vardiya açıkken çağrılmaz. */
+    fun close(ctx: Context, end: Long): String {
+        val s = start(ctx)
+        if (s <= 0L || Tracker.shiftActive) return ""
+        val e = end.coerceAtLeast(s)
+        sp(ctx).edit().putLong("workDayLastStart", s).putLong("workDayLastEnd", e).remove("workDayStart").apply()
+        val t = Reports.period(ctx, "Günlük rapor (Z)", s, e + 1)
+        val summary = Reports.dayText(t, e)
+        Recorder.log(ctx, "GÜN", "Bitti · " + summary.replace("\n", " · "))
+        try { Reports.export(ctx, t) } catch (ex: Exception) { Recorder.log(ctx, "RAPOR", "Gün raporu yazılamadı: ${ex.message}") }
+        return summary
     }
 }

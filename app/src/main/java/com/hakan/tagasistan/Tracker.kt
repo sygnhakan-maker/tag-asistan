@@ -59,6 +59,7 @@ object Tracker {
             jobKmAtStart = o.optDouble("jobKmAtStart", shiftKm)
             jobKmAtPickup = o.optDouble("jobKmAtPickup", shiftKm)
         }
+        WorkDay.open(ctx, shiftStart)
         // Telefon vardiya açıkken kapandıysa eski vardiya günler sonra devam etmesin.
         val saved = o.optLong("saved", 0L)
         val now = System.currentTimeMillis()
@@ -91,6 +92,7 @@ object Tracker {
         emptyKm = 0.0; pickupKm = 0.0; tripKm = 0.0
         shiftJobs = 0; shiftGross = 0.0; shiftBonus = 0.0; shiftPayments = 0.0
         lastLoc = null
+        WorkDay.open(ctx, shiftStart)
         saveLive(ctx, true)
         Recorder.log(ctx, "VARDİYA", "Başladı")
     }

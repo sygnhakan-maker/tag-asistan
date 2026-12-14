@@ -69,6 +69,8 @@ class MainActivity : Activity() {
     private var liveLine: TextView? = null
     private var dayNet: TextView? = null
     private var dayLine: TextView? = null
+    private var dayCap: TextView? = null
+    private var dayEndBtn: Button? = null
     private var lastOfferTv: TextView? = null
     private var pkgShort: TextView? = null
 
@@ -169,7 +171,7 @@ class MainActivity : Activity() {
             tabIcons[j].setColor(if (on) fg else dim)
             tabBars[j].setBackgroundColor(if (on) Ui.ACCENT else Color.TRANSPARENT)
         }
-        shiftBtn = null; liveNet = null; liveLine = null; dayNet = null; dayLine = null; lastOfferTv = null; pkgShort = null
+        shiftBtn = null; dayEndBtn = null; dayCap = null; liveNet = null; liveLine = null; dayNet = null; dayLine = null; lastOfferTv = null; pkgShort = null
         val col = column()
         when (i) {
             0 -> buildShiftTab(col)
@@ -186,13 +188,27 @@ class MainActivity : Activity() {
 
     private fun buildShiftTab(col: LinearLayout) {
         shiftBtn = button("", card) {
-            // Vardiyayı yanlışlıkla bitirmemek için onay iste.
             if (KeepAwakeService.running) {
+                // Mola ile gün sonu ayrı: mola günün raporunu sıfırlamaz.
                 AlertDialog.Builder(this)
-                    .setTitle("Vardiya bitsin mi?")
-                    .setMessage("Vardiya kapanır, rapor yazılır.")
-                    .setPositiveButton("Bitir") { _, _ -> toggleShift() }
-                    .setNegativeButton("Vazgeç", null)
+                    .setTitle("Mola mı, gün bitti mi?")
+                    .setMessage("Mola: vardiya kapanır, günün raporu birikmeye devam eder.\n\nGünü bitir: günün raporu kapanır, bir sonraki başlangıç yeni gün sayılır.")
+                    .setPositiveButton("Mola") { _, _ -> toggleShift() }
+                    .setNegativeButton("Günü bitir") { _, _ -> toggleShift(endDay = true) }
+                    .setNeutralButton("Vazgeç", null)
+                    .show()
+            } else if (WorkDay.stale(this)) {
+                // Önceki gün kapatılmamış: sürücüye sor, kendiliğinden kapatma.
+                val since = SimpleDateFormat("dd.MM HH:mm", tr).format(Date(WorkDay.start(this)))
+                AlertDialog.Builder(this)
+                    .setTitle("Önceki gün açık kalmış")
+                    .setMessage("$since'de başlayan günü bitirmemişsin. Kapatıp yeni gün başlatayım mı?")
+                    .setPositiveButton("Kapat, yeni gün başlat") { _, _ ->
+                        WorkDay.close(this, maxOf(WorkDay.lastShiftEnd(this), WorkDay.start(this)))
+                        toggleShift()
+                    }
+                    .setNegativeButton("Aynı güne devam et") { _, _ -> toggleShift() }
+                    .setNeutralButton("Vazgeç", null)
                     .show()
             } else toggleShift()
         }.apply {
@@ -200,13 +216,30 @@ class MainActivity : Activity() {
         }
         col.addView(shiftBtn)
 
+        // Vardiya kapalıyken (molada) günü bitirmek için
+        dayEndBtn = button("Günü bitir", card) {
+            AlertDialog.Builder(this)
+                .setTitle("Gün bitsin mi?")
+                .setMessage("Günün raporu kapanır. Bir sonraki vardiya yeni gün olarak başlar.")
+                .setPositiveButton("Günü bitir") { _, _ ->
+                    val s = WorkDay.close(this, maxOf(WorkDay.lastShiftEnd(this), WorkDay.start(this)))
+                    if (s.isNotBlank()) AlertDialog.Builder(this).setTitle("Gün bitti").setMessage(s)
+                        .setPositiveButton("Tamam", null)
+                        .setNeutralButton("Günlük rapor") { _, _ -> reportKind = 0; showTab(1) }.show()
+                    refreshLive()
+                }
+                .setNegativeButton("Vazgeç", null)
+                .show()
+        }
+        col.addView(dayEndBtn)
+
         val c1 = cardBox(); col.addView(c1)
         c1.addView(cap("BU VARDİYA"))
         liveNet = tv("", 34f).apply { typeface = Ui.MEDIUM }; c1.addView(liveNet)
         liveLine = tv("", 14f, false, dim); c1.addView(liveLine)
 
         val c2 = cardBox(); col.addView(c2)
-        c2.addView(cap("BUGÜN"))
+        dayCap = cap("BUGÜN"); c2.addView(dayCap)
         dayNet = tv("", 24f).apply { typeface = Ui.MEDIUM }; c2.addView(dayNet)
         dayLine = tv("", 14f, false, dim); c2.addView(dayLine)
 
@@ -233,6 +266,13 @@ class MainActivity : Activity() {
             it.setCompoundDrawablesRelative(Ui.icon(this, if (active) Ico.Kind.STOP else Ico.Kind.PLAY, if (active) red else green, 18f), null, null, null)
             it.compoundDrawablePadding = dp(10)
         }
+        val dayOpen = WorkDay.isOpen(this)
+        dayEndBtn?.visibility = if (dayOpen && !KeepAwakeService.running) View.VISIBLE else View.GONE
+        dayCap?.text = when {
+            dayOpen -> "BU GÜN (sen \"Günü bitir\" diyene kadar sürer)"
+            WorkDay.lastEnd(this) > 0L -> "SON GÜN (kapatıldı)"
+            else -> "BUGÜN"
+        }
         liveNet?.let { tvNet ->
             val t = Reports.live(this)
             if (t == null) {
@@ -253,21 +293,21 @@ class MainActivity : Activity() {
         pkgShort?.text = prefs.pkgSummary()
     }
 
-    private fun toggleShift(force: Boolean = false) {
+    private fun toggleShift(force: Boolean = false, endDay: Boolean = false) {
         val i = Intent(this, KeepAwakeService::class.java)
         if (KeepAwakeService.running && !force && Tracker.phase != Tracker.Phase.NONE) {
             // İş sürerken vardiya biterse o işin km'si ve kazancı eksik yazılır
             AlertDialog.Builder(this).setTitle("Süren bir yolculuk var")
                 .setMessage("Vardiyayı şimdi bitirirsen bu işin km ve kazancı eksik hesaplanır. Yolculuk bitince bitirmen daha doğru.")
                 .setPositiveButton("Vazgeç", null)
-                .setNegativeButton("Yine de bitir") { _, _ -> toggleShift(force = true) }.show()
+                .setNegativeButton("Yine de bitir") { _, _ -> toggleShift(force = true, endDay = endDay) }.show()
             return
         }
         if (KeepAwakeService.running) {
-            startService(i.setAction(KeepAwakeService.ACTION_STOP))
+            startService(i.setAction(if (endDay) KeepAwakeService.ACTION_END_DAY else KeepAwakeService.ACTION_STOP))
             h.postDelayed({
                 val s = KeepAwakeService.lastSummary
-                if (s.isNotBlank()) AlertDialog.Builder(this).setTitle("Vardiya bitti").setMessage(s)
+                if (s.isNotBlank()) AlertDialog.Builder(this).setTitle(if (endDay) "Gün bitti" else "Mola · vardiya kapandı").setMessage(s)
                     .setPositiveButton("Tamam", null)
                     .setNeutralButton("Günlük rapor") { _, _ -> reportKind = 0; showTab(1) }.show()
                 refreshLive()
@@ -301,7 +341,7 @@ class MainActivity : Activity() {
         if (t.otherExpenses > 0) c.addView(tv("Harcamalar sonrası cebinde: ${money(t.pocket)}", 15f, true, if (t.pocket >= 0) fg else red))
         c.addView(tv(Reports.text(t), 13f, false, dim).apply { typeface = Typeface.MONOSPACE; setPadding(0, dp(10), 0, 0) })
 
-        col.addView(tv("Raporlar otomatik kaydedilir: vardiya bitince günlük, hafta ve ay dolunca haftalık ve aylık (Belgeler/Asistan/Raporlar; kayıt zip'leri Belgeler/Asistan/Debug).", 12f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
+        col.addView(tv("Raporlar otomatik kaydedilir: vardiya ve gün bitince günlük, hafta ve ay dolunca haftalık ve aylık (Belgeler/Asistan/Raporlar; kayıt zip'leri Belgeler/Asistan/Debug).", 12f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
         col.addView(button("Asistan klasörünü aç", card) { openAsistanFolder() })
         col.addView(button("Paylaş", blue) {
             val files = Reports.export(this, t)
@@ -381,8 +421,8 @@ class MainActivity : Activity() {
 
         // --- Harcamalar
         val e = cardBox(); col.addView(e)
-        e.addView(cap("HARCAMALAR (BUGÜN)"))
-        val todayExp = Expenses.list(this, Reports.dayStart())
+        e.addView(cap("HARCAMALAR (BU GÜN)"))
+        val todayExp = Expenses.list(this, Reports.todayFrom(this))
         val others = todayExp.filter { it.optString("category") != "Yakıt" }.sumOf { it.optDouble("amount", 0.0) }
         e.addView(tv("Yakıt hariç: ${money(others)}", 18f, true))
         e.addView(tv("Vardiya açıkken Enpara harcama bildirimleri otomatik eklenir. Nakit harcamaları aşağıdan ekle.", 12f, false, dim))

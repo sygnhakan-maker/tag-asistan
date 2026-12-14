@@ -41,8 +41,13 @@ class KeepAwakeService : Service(), LocationListener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        if (intent?.action == ACTION_STOP || intent?.action == ACTION_END_DAY) {
+            // STOP = mola: vardiya kapanır, gün açık kalır. END_DAY: gün de kapanır.
             lastSummary = Tracker.endShift(this)
+            if (intent.action == ACTION_END_DAY) {
+                val day = WorkDay.close(this, System.currentTimeMillis())
+                if (day.isNotBlank()) lastSummary = day
+            }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -122,7 +127,7 @@ class KeepAwakeService : Service(), LocationListener {
             .setContentTitle("Asistan · vardiya açık")
             .setContentText(text)
             .setContentIntent(openIntent)
-            .addAction(Notification.Action.Builder(null, "Vardiyayı bitir", stopIntent).build())
+            .addAction(Notification.Action.Builder(null, "Mola (vardiyayı bitir)", stopIntent).build())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
@@ -166,6 +171,7 @@ class KeepAwakeService : Service(), LocationListener {
         const val ID = 42
         const val ACTION_STOP = "com.hakan.tagasistan.STOP"
         const val ACTION_START = "com.hakan.tagasistan.START"
+        const val ACTION_END_DAY = "com.hakan.tagasistan.END_DAY"
         @Volatile var running = false
         @Volatile var gpsOn = false
         @Volatile var lastSummary: String = ""
