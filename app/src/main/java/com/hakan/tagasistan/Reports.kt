@@ -99,7 +99,8 @@ object Reports {
         val kmForFuel = if (gps > 0.5) gps else done.sumOf { it.optDouble("offerKm", 0.0) }
         val online = shifts.sumOf { (it.optLong("end") - it.optLong("start")).coerceAtLeast(0L) } / 60_000
 
-        val exp = Expenses.list(ctx, from, to).groupBy { it.optString("category", "Diğer") }
+        // Paket olarak işlenen Martı harcaması zaten "Martı paketi" satırında düşülür; ikinci kez gider sayılmaz.
+        val exp = Expenses.list(ctx, from, to).filter { it.optString("pkg").isBlank() }.groupBy { it.optString("category", "Diğer") }
             .mapValues { (_, l) -> l.sumOf { it.optDouble("amount", 0.0) } }
 
         return Totals(

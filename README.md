@@ -1,5 +1,7 @@
 # Co-Pilot (TAG Asistan)
 
+> **v0.9.20** · Bankadan yakalanan Martı ödemesinin paket türü seçilir: Para sekmesinde Martı satırına dokunup "Paket türünü seç" → 3 saatlik / günlük / haftalık. Paket o tutar ve ödeme saatiyle başlar; paket olarak işlenen ödeme ayrıca gider sayılmaz. Martı ödemesi vardiya kapalıyken de kaydedilir. Elle "3 saatlik paket aldım" düğmesi eklendi.
+>
 > **v0.9.19** · Sıfırlama düğmesi artık her şeyi siler: bütün kayıtlar (yakıt alımları, paket, saat istatistikleri dahil) ve bütün ayarlar. Yalnız Gemini ve GitHub anahtarları kalır. Önce yedek alınır.
 >
 > **v0.9.18** · Raporlar sekmesine "Raporları sıfırla (temiz sayfa)" düğmesi: işler, vardiyalar, harcamalar, gelen paralar ve yakıt alımları silinir; ayarlar, Martı paketi, litre fiyatı ve saat istatistikleri kalır. Vardiya kapalıyken çalışır, iki kez onay ister, silmeden önce yedek alır; yedek alınamazsa silmez.

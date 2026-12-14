@@ -66,8 +66,8 @@ object Expenses {
             BankParser.Type.OUT_CARD -> {
                 if (amount == null) { Recorder.log(ctx, "BANKA", "Harcama, tutar okunamadı: $raw"); return null }
                 val note = tx.party ?: raw.take(120)
-                // Yakıt vardiyadan hemen önce/sonra da alınır: vardiya kapalı olsa da kaydedilir
-                if (!Tracker.shiftActive && categorize(note) != "Yakıt") {
+                // Yakıt ve Martı paketi vardiyadan önce/sonra da alınır: vardiya kapalı olsa da kaydedilir
+                if (!Tracker.shiftActive && categorize(note) !in setOf("Yakıt", "Martı")) {
                     Recorder.log(ctx, "BANKA", "Vardiya kapalı, harcama kaydedilmedi: ₺$amount · $note")
                     return null
                 }
@@ -168,6 +168,31 @@ object Expenses {
             Store.writeAll(ctx, Store.FUEL, f2)
         }
         Recorder.log(ctx, "YAKIT", "$liters L · ₺$amount (harcamadan)")
+        return true
+    }
+
+    val PKG_TYPES = listOf("3 saatlik", "günlük", "haftalık")
+
+    /**
+     * Martı harcamasını paket alımı olarak işler: paket o tutar ve türle başlar.
+     * Aynı harcamaya ikinci kez tür seçilirse yeni paket açılmaz, yalnız tür düzeltilir.
+     */
+    fun setPackage(ctx: Context, t: Long, amount: Double, type: String): Boolean {
+        val all = Store.readAll(ctx, FILE)
+        val o = all.firstOrNull { same(it, t, amount) } ?: return false
+        val had = o.optString("pkg").isNotBlank()
+        o.put("pkg", type)
+        Store.writeAll(ctx, FILE, all)
+        val prefs = Prefs(ctx)
+        if (had) {
+            val pk = Store.readAll(ctx, Store.PKGS)
+            pk.filter { it.optLong("exp", 0L) == t }.forEach { it.put("type", type) }
+            Store.writeAll(ctx, Store.PKGS, pk)
+            if (prefs.pkgStart == t) prefs.pkgType = type
+        } else {
+            prefs.startPackage(amount.toFloat(), type, at = t, exp = t)
+        }
+        Recorder.log(ctx, "PAKET", "$type ₺$amount (harcamadan)")
         return true
     }
 

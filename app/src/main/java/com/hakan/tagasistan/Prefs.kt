@@ -89,16 +89,22 @@ class Prefs(private val context: Context) {
     val packageTlPerKm: Float
         get() {
             if (!pkgActive || pkgAmortized) return 0f
-            val km = if (pkgType == "günlük") expectedKmPerWeek / 7f else expectedKmPerWeek
+            // Beklenen km: haftalık pakette haftalık, günlükte günlük, 3 saatlikte günün üçte biri kadar
+            val km = when (pkgType) {
+                "günlük" -> expectedKmPerWeek / 7f
+                "3 saatlik" -> expectedKmPerWeek / 21f
+                else -> expectedKmPerWeek
+            }
             return if (km > 0f) pkgAmount / km else 0f
         }
 
-    fun startPackage(amount: Float, type: String) {
+    /** [at]: paketin alındığı an (banka harcamasından geliyorsa harcamanın zamanı); [exp]: bağlı harcamanın zamanı. */
+    fun startPackage(amount: Float, type: String, at: Long = System.currentTimeMillis(), exp: Long = 0L) {
         if (pkgActive) pkgHistory = (pkgSummary() + "\n" + pkgHistory).lines().take(20).joinToString("\n")
         Store.append(context, Store.PKGS, org.json.JSONObject()
-            .put("t", System.currentTimeMillis()).put("amount", amount.toDouble()).put("type", type))
+            .put("t", at).put("amount", amount.toDouble()).put("type", type).put("exp", exp))
         sp.edit().putFloat("pkgAmount", amount).putString("pkgType", type)
-            .putLong("pkgStart", System.currentTimeMillis())
+            .putLong("pkgStart", at)
             .putFloat("pkgNet", 0f).putFloat("pkgKm", 0f).putInt("pkgJobs", 0)
             .putLong("pkgDoneAt", 0L).apply()
     }

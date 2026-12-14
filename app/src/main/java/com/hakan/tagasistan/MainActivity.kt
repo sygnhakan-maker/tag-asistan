@@ -448,7 +448,7 @@ class MainActivity : Activity() {
         val todayExp = Expenses.list(this, Reports.todayFrom(this))
         val others = todayExp.filter { it.optString("category") != "Yakıt" }.sumOf { it.optDouble("amount", 0.0) }
         e.addView(tv("Yakıt hariç: ${money(others)}", 18f, true))
-        e.addView(tv("Vardiya açıkken Enpara harcama bildirimleri otomatik eklenir. Nakit harcamaları aşağıdan ekle. Kategorisi yanlışsa ya da yakıta litre yazacaksan harcamanın üstüne dokun.", 12f, false, dim))
+        e.addView(tv("Vardiya açıkken Enpara harcama bildirimleri otomatik eklenir. Nakit harcamaları aşağıdan ekle. Kategorisi yanlışsa yakıta litre yazacaksan ya da Martı ödemesinin paket türünü seçeceksen harcamanın üstüne dokun.", 12f, false, dim))
         val f = SimpleDateFormat("HH:mm", tr)
         todayExp.takeLast(30).reversed().forEach { o ->
             val et = o.optLong("t"); val eAmt = o.optDouble("amount", 0.0)
@@ -469,7 +469,20 @@ class MainActivity : Activity() {
                     }
                     .setNegativeButton("Vazgeç") { _, _ -> showTab(2) }.show()
             }
+            val isMarti = o.optString("category") == "Martı"
+            val ePkg = o.optString("pkg")
+            fun askPackage() {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("${money(eAmt)} Martı · hangi paket?")
+                    .setItems(Expenses.PKG_TYPES.map { "${it.replaceFirstChar { c -> c.uppercase() }} paket" }.toTypedArray()) { _, i ->
+                        Expenses.setPackage(this@MainActivity, et, eAmt, Expenses.PKG_TYPES[i])
+                        toast("${Expenses.PKG_TYPES[i]} paket ${money(eAmt)}")
+                        showTab(2)
+                    }
+                    .setNegativeButton("Vazgeç") { _, _ -> showTab(2) }.show()
+            }
             val litTxt = when {
+                isMarti -> if (ePkg.isNotBlank()) " · $ePkg paket" else " · paket türü seçilmedi"
                 !isFuel -> ""
                 eLit > 0 -> " · ${f1(eLit.toFloat())} L (₺${f2((eAmt / eLit).toFloat())}/L)"
                 else -> " · litre yazılmadı"
@@ -479,7 +492,7 @@ class MainActivity : Activity() {
                 setPadding(0, dp(9), 0, dp(9))
                 // Dokununca kategori değiştirilir ya da harcama silinir
                 setOnClickListener {
-                    val head = if (isFuel) listOf("Litre yaz") else emptyList()
+                    val head = if (isFuel) listOf("Litre yaz") else if (isMarti) listOf("Paket türünü seç") else emptyList()
                     val items = head + Expenses.CATEGORIES + "Harcamayı sil"
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("${money(eAmt)} · ${o.optString("note").take(40)}")
@@ -487,11 +500,13 @@ class MainActivity : Activity() {
                             val pick = items[i]
                             when {
                                 pick == "Litre yaz" -> { askLiters(); return@setItems }
+                                pick == "Paket türünü seç" -> { askPackage(); return@setItems }
                                 pick == "Harcamayı sil" -> { Expenses.remove(this@MainActivity, et, eAmt); toast("Silindi") }
                                 else -> {
                                     Expenses.setCategory(this@MainActivity, et, eAmt, pick)
                                     // Yakıt seçildiyse litreyi de sor
                                     if (pick == "Yakıt") { askLiters(); return@setItems }
+                                    if (pick == "Martı") { askPackage(); return@setItems }
                                     toast("$pick yapıldı")
                                 }
                             }
@@ -538,6 +553,7 @@ class MainActivity : Activity() {
         }
         p.addView(button("Haftalık paket aldım", blue) { start("haftalık") })
         p.addView(button("Günlük paket aldım", card) { start("günlük") })
+        p.addView(button("3 saatlik paket aldım", card) { start("3 saatlik") })
         p.addView(tv("Haftalık km, vardiyalardaki GPS ölçümünden otomatik hesaplanır (en az 7 günlük veri olunca).", 12f, false, dim))
         if (prefs.pkgHistory.isNotBlank()) p.addView(tv("Önceki paketler:\n" + prefs.pkgHistory, 13f, false, dim))
     }
