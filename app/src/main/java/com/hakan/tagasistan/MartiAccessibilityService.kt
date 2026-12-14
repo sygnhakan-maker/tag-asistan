@@ -622,6 +622,10 @@ class MartiAccessibilityService : AccessibilityService() {
         CarNotify.post(this, CarNotify.ID_JOB, (if (queuedNow) "Sıradaki teklif · " else "Teklif · ") + v.summary() +
             if (auto) " · kabul ediliyor" else "", important = v.level != Verdict.Level.BAD)
         if (auto) scheduleAccept(mode, key)
+        // Teklif perdeye beklemeden düşsün; ne kadar sürdüğü kayda yazılır
+        refreshCover()
+        Recorder.log(this, "PERDE", if (cover?.isShown == true) "Teklif perdede · okunduktan ${System.currentTimeMillis() - now} ms sonra"
+            else "Teklif geldi, perde kapalı")
 
         // Navigasyondayken gelen sıradaki teklif: karar verilince Haritalar'a dön
         if (queuedNow && now - lastMapsNavAt < 5 * 60_000) backToMapsPending = true
@@ -3150,9 +3154,18 @@ class MartiAccessibilityService : AccessibilityService() {
 
     // ------------------------------------------------------------------ perde
 
+    /** Yakında bir perde yenilemesi kurulu mu (o zamanın bitişi). Kuruluysa yeni istek onu ertelemez. */
+    private var coverDueAt = 0L
+
+    // v0.9.13: eskiden her ekran olayı 250 ms'lik beklemeyi baştan başlatıyordu. Teklif ekranındaki sayaç ~220 ms'de bir
+    // olay ürettiği için bekleme hiç dolmuyor, teklif perdeye geç düşüyordu. Artık kurulu yenileme ertelenmez:
+    // perde, olaylar sürerken de en geç COVER_MS'de bir yenilenir.
     private fun scheduleCover() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now < coverDueAt) return
+        coverDueAt = now + COVER_MS
         h.removeCallbacks(coverRefresh)
-        h.postDelayed(coverRefresh, 250)
+        h.postDelayed(coverRefresh, COVER_MS)
     }
 
     /** Perdeyi kaldırır; baloncuğa basınca geri gelir. */
@@ -3181,6 +3194,7 @@ class MartiAccessibilityService : AccessibilityService() {
     } catch (_: Exception) { false }
 
     private fun refreshCover() {
+        coverDueAt = 0L
         val c = cover ?: return
         val now = System.currentTimeMillis()
         if (Features.MARTI_AUTOMATION && KeepAwakeService.running) tidyWatch(now)
@@ -3632,6 +3646,8 @@ class MartiAccessibilityService : AccessibilityService() {
         const val MAPS = "com.google.android.apps.maps"
         /** Perdeyi kaldırdıysan sen geri çağırana (baloncuk) ya da yeni teklif gelene kadar gelmez. */
         const val PEEK_MS = 12 * 60 * 60_000L
+        /** Perde yenilemeleri arasındaki en uzun bekleme: gözle fark edilmez, telefonu da yormaz. */
+        const val COVER_MS = 100L
         const val FLOW_NEXT = "kabul sonrası"
         const val FLOW_DROP = "varışa rota"
         const val FLOW_ROUTE = "rota"
