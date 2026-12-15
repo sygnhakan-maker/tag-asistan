@@ -61,15 +61,25 @@ class Prefs(private val context: Context) {
         get() = sp.getString("refuelHistory", "") ?: ""
         set(v) = sp.edit().putString("refuelHistory", v).apply()
 
-    /** Yakıt alımı: litre fiyatını günceller, geçmişe yazar. */
-    fun refuel(liters: Float, amountTl: Float) {
-        if (liters <= 0f || amountTl <= 0f) return
-        fuelPrice = amountTl / liters
-        Store.append(context, Store.FUEL, org.json.JSONObject()
+    /**
+     * Yakıt alımı: geçmişe yazar, litre fiyatını günceller. Çıkan fiyat olağan değilse ([Earnings.priceOk]) alım yine
+     * yazıldığı gibi kaydedilir ama litre fiyatı eskisi kalır (kapanan vardiyalar fiyatı kalıcı saklar).
+     * Fiyat ayar olduysa true döner.
+     */
+    fun refuel(liters: Float, amountTl: Float): Boolean {
+        if (liters <= 0f || amountTl <= 0f) return false
+        val price = amountTl / liters
+        val ok = Earnings.priceOk(price.toDouble())
+        if (ok) fuelPrice = price
+        val rec = org.json.JSONObject()
             .put("t", System.currentTimeMillis()).put("liters", liters.toDouble())
-            .put("amount", amountTl.toDouble()).put("price", fuelPrice.toDouble()))
-        val line = "${stamp()} · ${fmt1(liters)} L · ₺${amountTl.toInt()} · ₺${fmt2(fuelPrice)}/L"
+            .put("amount", amountTl.toDouble()).put("price", price.toDouble())
+        if (!ok) rec.put("priceKept", fuelPrice.toDouble())
+        Store.append(context, Store.FUEL, rec)
+        val line = "${stamp()} · ${fmt1(liters)} L · ₺${amountTl.toInt()} · ₺${fmt2(price)}/L" +
+            (if (ok) "" else " (olağan değil, fiyat değişmedi)")
         refuelHistory = (line + "\n" + refuelHistory).lines().take(30).joinToString("\n")
+        return ok
     }
 
     // --- Martı paketi ---

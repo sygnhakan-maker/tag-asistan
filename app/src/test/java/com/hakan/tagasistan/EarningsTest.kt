@@ -377,4 +377,14 @@ class EarningsTest {
         assertEquals("₺0", Earnings.money(-0.4))
         assertEquals("₺0", Earnings.money(0.0))
     }
+
+    @Test fun olagandisiLitreFiyati() {
+        // 3494,59 ₺ için 41,9 yerine 4,19 L yazılırsa litre 834 ₺ çıkar: ayar olmaz
+        assertTrue(Earnings.priceOk(3494.59 / 41.9))
+        assertFalse(Earnings.priceOk(3494.59 / 4.19))
+        assertNull(Earnings.priceWarning(3494.59, 41.9))
+        assertTrue(Earnings.priceWarning(3494.59, 4.19)!!.startsWith("Litre fiyatı ₺834,03 çıktı"))
+        assertTrue(Earnings.consumptionOk(6.0))
+        assertFalse(Earnings.consumptionOk(60.0))
+    }
 }

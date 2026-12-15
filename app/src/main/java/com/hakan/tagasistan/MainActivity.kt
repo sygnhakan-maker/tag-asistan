@@ -437,13 +437,16 @@ class MainActivity : Activity() {
         c.addView(tv("Yakıt hesabı: ₺${f2(prefs.fuelPrice)}/L × ${f1(prefs.consumption)} L/100 km = ₺${f2(prefs.fuelTlPerKm)}/km", 13f, false, dim))
         c.addView(button("Yakıtı kaydet", green) {
             fun v(e: EditText) = e.text.toString().replace(',', '.').toDoubleOrNull()
-            v(cons)?.let { prefs.consumption = it.toFloat() }
+            // Olağan dışı tüketim ayar olmaz: kapanan vardiyalar yakıt hesabını kalıcı saklar
+            val badCons = v(cons)?.let { c -> if (Earnings.consumptionOk(c)) { prefs.consumption = c.toFloat(); false } else true } ?: false
             val l = v(lit); val a = v(amt)
+            if (badCons) toast("Tüketim ${Earnings.CONS_MIN.toInt()}–${Earnings.CONS_MAX.toInt()} L/100 km arası olmalı, kaydedilmedi")
             if (a != null && a > 0) {
                 Expenses.addFuel(this, a, l?.takeIf { it > 0 })
-                toast("Yakıt alımı ${money(a)} kaydedildi")
+                val warn = l?.takeIf { it > 0 }?.let { Earnings.priceWarning(a, it) }
+                toast(warn ?: "Yakıt alımı ${money(a)} kaydedildi")
             } else if (l != null && l > 0) toast("Ödenen tutarı da yaz")
-            else toast("Tüketim kaydedildi")
+            else if (!badCons) toast("Tüketim kaydedildi")
             showTab(2)
         })
         if (prefs.refuelHistory.isNotBlank()) {
@@ -477,7 +480,7 @@ class MainActivity : Activity() {
                         val l = inp.text.toString().replace(',', '.').toDoubleOrNull()
                         if (l != null && l > 0) {
                             Expenses.setLiters(this@MainActivity, et, eAmt, l)
-                            toast("${f1(l.toFloat())} L · ₺${f2((eAmt / l).toFloat())}/L")
+                            toast(Earnings.priceWarning(eAmt, l) ?: "${f1(l.toFloat())} L · ₺${f2((eAmt / l).toFloat())}/L")
                         } else toast("Litre yazılmadı")
                         showTab(2)
                     }

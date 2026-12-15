@@ -37,6 +37,34 @@ object Earnings {
         val tlPerKm: Double get() = price * consumption / 100.0
     }
 
+    // Olağan sınırlar. Kapanan her vardiya o anki litre fiyatını ve tüketimi kendi kaydına yazar ve bir daha
+    // yeniden fiyatlanmaz: yanlış yazılmış bir litre (ör. 4,19 yerine 41,9) kalıcı yanlış yakıt gideri olur.
+    // Bu yüzden sınır dışı değer ayar olmaz; alım yine de yazıldığı gibi kaydedilir.
+    /** Litre fiyatı alt sınırı, ₺/L. */
+    const val PRICE_MIN = 20.0
+    /** Litre fiyatı üst sınırı, ₺/L. */
+    const val PRICE_MAX = 300.0
+    /** Tüketim alt sınırı, L/100 km. */
+    const val CONS_MIN = 3.0
+    /** Tüketim üst sınırı, L/100 km. */
+    const val CONS_MAX = 25.0
+
+    /** Litre fiyatı ayar olacak kadar olağan mı ([PRICE_MIN]–[PRICE_MAX]). */
+    fun priceOk(price: Double): Boolean = price.isFinite() && price >= PRICE_MIN && price <= PRICE_MAX
+    /** Tüketim ayar olacak kadar olağan mı ([CONS_MIN]–[CONS_MAX]). */
+    fun consumptionOk(cons: Double): Boolean = cons.isFinite() && cons >= CONS_MIN && cons <= CONS_MAX
+
+    /**
+     * Yakıt alımından çıkan litre fiyatı olağan değilse sürücüye söylenecek cümle, olağansa null.
+     * "Litre fiyatı ₺838,00 çıktı, olağan değil; yakıt hesabı eski fiyatla sürüyor. Litreyi kontrol et."
+     */
+    fun priceWarning(amount: Double, liters: Double): String? {
+        if (amount <= 0.0 || liters <= 0.0) return null
+        val p = amount / liters
+        return if (priceOk(p)) null
+        else "Litre fiyatı ₺${f2(p)} çıktı, olağan değil; yakıt hesabı eski fiyatla sürüyor. Litreyi kontrol et."
+    }
+
     /** Vardiya kaydı. [fuel]: vardiya kapanırken saklanan yakıt hesabı; eski kayıtlarda ve açık vardiyada null. */
     data class Shift(
         val start: Long, val end: Long,
@@ -230,8 +258,13 @@ object Earnings {
         // --- İşler ve ödemeleri
         val jobs = i.jobs.filter { it.accepted >= i.from && it.accepted < i.to }
         val done = jobs.filter { it.done }
+        // Havale yalnız kayıtlarda tamamlanmış görünen bir işe aitse işin ödemesidir. Sürmekte olan işle eşleşip
+        // sonra iptal olan (ya da hiç kaydedilmeyen) işin havalesi hem tablodan hem "Eşleşmeyen havale"den
+        // kayboluyordu: böyle havale eşleşmemiş sayılır.
+        val doneAt = i.jobs.filter { it.done }.map { it.accepted }.toHashSet()
+        val (matched, orphan) = i.transfers.partition { it.job in doneAt }
         val paidBy = HashMap<Long, Double>()
-        i.transfers.forEach { paidBy[it.job] = (paidBy[it.job] ?: 0.0) + it.amount }
+        matched.forEach { paidBy[it.job] = (paidBy[it.job] ?: 0.0) + it.amount }
         var passenger = 0.0; var tips = 0.0; var shortfall = 0.0; var cash = 0.0; var transfer = 0.0
         for (j in done) {
             val got = paidBy[j.accepted]
@@ -244,10 +277,14 @@ object Earnings {
                 if (got >= owed) tips += got - owed else shortfall += owed - got
             }
         }
+        fun same(a: Long, x: Double, b: Long, y: Double) = a == b && abs(x - y) < 0.005
         val unmatched = i.incoming.filter { inc ->
-            inc.t >= i.from && inc.t < i.to &&
-                i.transfers.none { it.t == inc.t && abs(it.amount - inc.amount) < 0.005 }
-        }
+            inc.t >= i.from && inc.t < i.to && matched.none { same(it.t, it.amount, inc.t, inc.amount) }
+        }.map { it.t to it.amount } +
+            // Gelen para kaydı olmayan (eski) eşleşmesiz havale de bilgi satırına girer
+            orphan.filter { o ->
+                o.t >= i.from && o.t < i.to && i.incoming.none { same(it.t, it.amount, o.t, o.amount) }
+            }.map { it.t to it.amount }
 
         // --- Harcamalar
         val inPeriod = i.expenses.filter { it.t >= i.expFrom && it.t < i.to }
@@ -271,7 +308,7 @@ object Earnings {
             passenger = passenger, tips = tips, shortfall = shortfall,
             bonus = done.sumOf { it.bonus },
             cash = cash, transfer = transfer,
-            unmatchedIn = unmatched.sumOf { it.amount }, unmatchedCount = unmatched.size,
+            unmatchedIn = unmatched.sumOf { it.second }, unmatchedCount = unmatched.size,
             fuelKm = fuelKm, fuelLiters = liters, fuelBurned = burned, fuelFromJobs = fromJobs,
             fuel = when (used.size) { 0 -> i.fuel; 1 -> used.first(); else -> null },
             martiShare = marti, weeklyDays = weekly,

@@ -107,7 +107,8 @@ object Reports {
     fun todayPending(ctx: Context): Boolean {
         if (WorkDay.isOpen(ctx)) return false
         val le = WorkDay.lastEnd(ctx)
-        return le > 0L && Expenses.counted(ctx, le + 1).isNotEmpty()
+        // Yakıt alımı gider değil (yaktıkça düşülür): yalnız yakıt alındıysa kapanan günün sonucu ekranda kalır
+        return le > 0L && Expenses.counted(ctx, le + 1).any { it.optString("category") != "Yakıt" }
     }
 
     /** Bu günün giderlerinin sayılmaya başladığı an ([today] ile aynı kural). */

@@ -140,13 +140,18 @@ object Expenses {
         if (liters != null && liters > 0.0) o.put("liters", liters)
         Store.append(ctx, FILE, o)
         if (liters != null && liters > 0.0) {
-            Prefs(ctx).refuel(liters.toFloat(), amount.toFloat())
+            // Olağan olmayan litre fiyatı ayar olmaz (Prefs.refuel); sürücüye MainActivity söyler
+            if (!Prefs(ctx).refuel(liters.toFloat(), amount.toFloat())) priceRejected(ctx, amount, liters)
             val f = Store.readAll(ctx, Store.FUEL)
             f.lastOrNull()?.put("exp", t)
             Store.writeAll(ctx, Store.FUEL, f)
         }
         Recorder.log(ctx, "YAKIT", (if (liters != null && liters > 0.0) "$liters L · " else "") + "₺$amount (elle, depoya alınan)")
     }
+
+    private fun priceRejected(ctx: Context, amount: Double, liters: Double) =
+        Recorder.log(ctx, "YAKIT", "Litre fiyatı ₺${String.format(java.util.Locale("tr", "TR"), "%.2f", amount / liters)} olağan değil " +
+            "(${Earnings.PRICE_MIN.toInt()}–${Earnings.PRICE_MAX.toInt()} ₺/L dışı): fiyat güncellenmedi, alım kaydedildi")
 
     /** Elle girilen Martı paketi / üyelik alımı: gider olarak yazılır ve paket o tutarla başlar. */
     fun addPackage(ctx: Context, amount: Double, type: String) {
@@ -283,10 +288,13 @@ object Expenses {
         val rec = fuel.firstOrNull { it.optLong("exp", 0L) == t }
         if (had && rec != null) {
             rec.put("liters", liters).put("amount", amount).put("price", amount / liters)
+            // Düzeltilen litre olağan bir fiyat veriyorsa ayar olur; vermiyorsa eski fiyat kalır
+            val ok = Earnings.priceOk(amount / liters)
+            if (ok) rec.remove("priceKept") else rec.put("priceKept", prefs.fuelPrice.toDouble())
             Store.writeAll(ctx, Store.FUEL, fuel)
-            prefs.fuelPrice = (amount / liters).toFloat()
+            if (ok) prefs.fuelPrice = (amount / liters).toFloat() else priceRejected(ctx, amount, liters)
         } else {
-            prefs.refuel(liters.toFloat(), amount.toFloat())
+            if (!prefs.refuel(liters.toFloat(), amount.toFloat())) priceRejected(ctx, amount, liters)
             // Son eklenen alım kaydını bu harcamaya bağla
             val f2 = Store.readAll(ctx, Store.FUEL)
             f2.lastOrNull()?.put("exp", t)
