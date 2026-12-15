@@ -10,7 +10,9 @@ import android.os.Looper
 
 /**
  * Co-Pilot'un kendi sesleri (v0.9.11: telefonun bildirim sesi kullanılmaz, her olayın ayrı sesi var):
- *  - [Kind.JOB] yeni iş / teklif: yükselen üç nota
+ *  - [Kind.JOB] kârlı iş teklifi: yükselen üç nota
+ *  - [Kind.JOB_OK] makul iş teklifi: aynı perdede iki nota
+ *  - [Kind.JOB_BAD] zarar iş teklifi: alçalan iki kalın nota
  *  - [Kind.CANCEL] yolcu işi iptal etti: alçalan üç nota
  *  - [Kind.CASH] para geldi / nakit ödendi: yazar kasa
  *  - [Kind.NOTIFY] diğer her şey: yumuşak tek "ding"
@@ -38,7 +40,9 @@ object Tones {
 
     enum class Kind(val res: Int, val label: String) {
         NOTIFY(R.raw.bildirim, "Bildirim"),
-        JOB(R.raw.is_geldi, "Yeni iş"),
+        JOB(R.raw.is_geldi, "Kârlı iş"),
+        JOB_OK(R.raw.is_makul, "Makul iş"),
+        JOB_BAD(R.raw.is_zarar, "Zarar iş"),
         CANCEL(R.raw.iptal, "İptal"),
         CASH(R.raw.kasa, "Ödeme (kasa)"),
     }

@@ -697,8 +697,10 @@ class MartiAccessibilityService : AccessibilityService() {
         val speech = if (multiStop) (if (queuedNow) "Sıradaki. " else "") +
             "Çoklu duraklı iş. ${offer.fareTl.roundToInt()} lira, mesafe belirsiz. Kararı sen ver."
             else v.speech(queuedNow) + if (auto) " Kabul ediyorum." else ""
-        if (prefs.speakOffers) speaker?.say(speech, chime = true, tone = Tones.Kind.JOB)
-        else if (prefs.discreet) Sounds.newJob(this)
+        // Kârlı / makul / zarar işin sesi ayrı (çoklu durakta karar sürücünün: makul sesi)
+        val toneLevel = if (multiStop && v.level != Verdict.Level.BAD) Verdict.Level.OK else v.level
+        if (prefs.speakOffers) speaker?.say(speech, chime = true, tone = Sounds.jobTone(toneLevel))
+        else if (prefs.discreet) Sounds.newJob(this, toneLevel)
         // Araç ekranına kısa kart: zarar işler için uyarı çıkarılmaz (sessizce güncellenir)
         CarNotify.post(this, CarNotify.ID_JOB, (if (queuedNow) "Sıradaki teklif · " else "Teklif · ") +
             (if (multiStop) "ÇOKLU DURAK, mesafe belirsiz · " else "") + v.summary() +

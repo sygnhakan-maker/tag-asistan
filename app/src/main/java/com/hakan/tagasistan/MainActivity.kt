@@ -1140,12 +1140,22 @@ class MainActivity : Activity() {
         col.addView(sw("Konuşma yerine bildirim sesi çal (araçtaki yolcu duymasın)", prefs.discreet) {
             prefs.discreet = it; showTab(3)
         })
-        col.addView(tv("Açıkken asistan konuşmaz. Telefonun bildirim sesi kullanılmaz; Co-Pilot'un kendi sesleri çalar (Android Auto'da araç hoparlöründen, müziği kısa süre kısar):\n• Yeni iş: yükselen üç nota\n• Yolcu işi iptal etti: alçalan notalar\n• Ödeme (Enpara'dan para ya da Nakit ödendi): kasa sesi\nDiğer her şey perdede ve araç ekranında yazılı görünür.", 13f, false, dim))
+        col.addView(tv("Açıkken asistan konuşmaz. Telefonun bildirim sesi kullanılmaz; Co-Pilot'un kendi sesleri çalar (Android Auto'da araç hoparlöründen, müziği kısa süre kısar):\n• Kârlı iş: yükselen üç nota\n• Makul iş: aynı perdede iki nota\n• Zarar iş: alçalan iki kalın nota\n• Yolcu işi iptal etti: alçalan notalar\n• Ödeme (Enpara'dan para ya da Nakit ödendi): kasa sesi\nDiğer her şey perdede ve araç ekranında yazılı görünür.", 13f, false, dim))
         col.addView(section("Sesleri dene"))
         Tones.Kind.values().forEach { k -> col.addView(button("${k.label} sesi", card) { Tones.play(this, k) }) }
         col.addView(section("Ne okunsun (gizli mod kapalıyken)"))
-        col.addView(sw("Teklifleri sesli söyle", prefs.speakOffers) { prefs.speakOffers = it })
-        col.addView(sw("Yolcu mesajlarını sesli oku", prefs.speakChat) { prefs.speakChat = it })
+        val quiet = prefs.discreet
+        listOf(
+            sw("Teklifleri sesli söyle", prefs.speakOffers) { prefs.speakOffers = it },
+            sw("Yolcu mesajlarını sesli oku", prefs.speakChat) { prefs.speakChat = it },
+        ).forEach { s ->
+            // Gizli modda asistan zaten konuşmaz: anahtarlar kilitli ve soluk (ayar silinmez, gizli mod kapanınca geri gelir)
+            s.isEnabled = !quiet
+            s.alpha = if (quiet) 0.4f else 1f
+            col.addView(s)
+        }
+        if (quiet) col.addView(tv("Gizli mod açık: sesli okuma kapalı. Teklif gelince yalnız işin sesi çalar.", 12f, false, dim)
+            .apply { setPadding(0, dp(6), 0, 0) })
         col.addView(section("Konuşma"))
         col.addView(label("Konuşma hızı (1,0 normal · 1,4 hızlı)"))
         col.addView(num(prefs.speechRate).also { e -> onText(e) { t -> flt(t)?.let { prefs.speechRate = it.coerceIn(0.6f, 2.5f) } } })
