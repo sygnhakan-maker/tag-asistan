@@ -203,4 +203,12 @@ object AutoCall {
      */
     fun keepOffAtNear(talkedAt: Long, legStartAt: Long, now: Long): Boolean =
         talkedAt > 0L && talkedAt >= legStartAt && now - talkedAt in 0..TALK_MEMORY_MS
+
+    /**
+     * Kabulde (ya da sıradaki işe geçerken) yolcu zaten yakında mı? 15.12 20:10 kaydı: yolcu 300-430 m ötedeydi, 13 sn
+     * içinde "1 dk içinde oradayım" + "350 metre kaldı" + Adresteyim gitti. Kalan mesafe yaklaşma eşiğinin altındaysa ya
+     * da süre ≤ 1 dk ise kabul mesajı yerine doğrudan yaklaşma akışı (yaklaşma mesajı + Adresteyim) çalışır.
+     */
+    fun nearAtStart(km: Double?, etaMin: Int?, thresholdM: Float): Boolean =
+        (km != null && km > 0.0 && km * 1000 <= thresholdM) || (etaMin != null && etaMin <= 1)
 }

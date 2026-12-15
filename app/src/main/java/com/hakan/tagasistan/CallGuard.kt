@@ -22,7 +22,8 @@ import java.util.Locale
  * Vardiya açıkken gelen aramalar:
  *  - Martı hattı (ayarlardaki tam numara) ya da yolcunun sohbete yazdığı numara → 3 sn sonra cevapla, hoparlör aç
  *  - Rehberde kayıtlı → reddet + "araç kullanıyorum" SMS'i
- *  - Bilinmeyen → reddet (SMS yok); yolcuya giderken reddedilmez (yolcu kendi numarasından arıyor olabilir), çalar
+ *  - Bilinmeyen → her zaman reddet (SMS yok). Tek istisna: yolcuya giderken AYNI numara 3 dk içinde ikinci kez
+ *    ararsa çalar (yolcu kendi numarasından ısrarla arıyor olabilir). Yolcu aramaları normalde Martı hattından gelir.
  */
 class CallGuard(
     private val ctx: Context,
@@ -34,6 +35,59 @@ class CallGuard(
     private val onEvent: (String) -> Unit,
 ) {
     enum class Kind { MARTI, PASSENGER, CONTACT, UNKNOWN }
+
+    companion object {
+        /** Bilinmeyen numara için aynı numaranın "ikinci arama" sayılacağı süre. */
+        const val UNKNOWN_REPEAT_MS = 3 * 60_000L
+
+        /**
+         * Bilinmeyen numara çalsın mı (true) yoksa reddedilsin mi (false)?
+         * 15.12 kaydı: 20:45'te sürücünün arkadaşı "yolcu olabilir" diye reddedilmedi. Yolcu aramaları Martı hattından
+         * gelir; bilinmeyen numara artık hep reddedilir. Yalnız yolcuya giderken aynı numara 3 dk içinde tekrar ararsa çalar.
+         * [lastRejectedAt]: bu numaranın son reddedildiği an (yoksa null).
+         */
+        fun letUnknownRing(onPickup: Boolean, lastRejectedAt: Long?, now: Long): Boolean =
+            onPickup && lastRejectedAt != null && now - lastRejectedAt in 0..UNKNOWN_REPEAT_MS
+
+        // ---------------------------------------------------------------- WhatsApp aramaları
+        val WHATSAPP_PACKAGES = setOf("com.whatsapp", "com.whatsapp.w4b")
+        private val WA_INCOMING = listOf("Gelen sesli arama", "Gelen görüntülü arama", "Incoming voice call", "Incoming video call")
+        /** Gelen değil: süren, giden ya da cevapsız arama bildirimleri. */
+        private val WA_NOT_INCOMING = listOf("Devam eden", "Ongoing", "Aranıyor", "Calling", "Çalıyor", "Ringing",
+            "Cevapsız", "Missed")
+        private val WA_REJECT = listOf("Reddet", "Decline", "Reject", "Meşgul")
+
+        /**
+         * WhatsApp'tan gelen sesli/görüntülü GELEN arama bildirimi mi? [category]: Notification.category.
+         * Metinde açıkça "Gelen ... arama" yazıyorsa evet; yalnız kategori "call" ise süren/giden/cevapsız olmamalı.
+         */
+        fun isWhatsAppIncomingCall(pkg: String, category: String?, texts: List<String>): Boolean {
+            if (pkg !in WHATSAPP_PACKAGES) return false
+            val all = texts.joinToString(" ")
+            if (WA_INCOMING.any { all.contains(it, true) }) return true
+            return category == "call" && WA_NOT_INCOMING.none { all.contains(it, true) }
+        }
+
+        /** Bildirim aksiyon başlıklarından reddetme aksiyonunun sırası; yoksa -1. */
+        fun whatsAppRejectAction(titles: List<String?>): Int =
+            titles.indexOfFirst { t -> t != null && WA_REJECT.any { t.trim().equals(it, true) } }
+
+        /** Arayanın adı: normalde başlıktadır; başlık "WhatsApp" ya da "Gelen ... arama" ise metindedir. */
+        fun whatsAppCaller(title: String, text: String): String {
+            val t = title.trim()
+            val generic = t.isEmpty() || t.equals("WhatsApp", true) || t.equals("WhatsApp Business", true) ||
+                WA_INCOMING.any { t.contains(it, true) }
+            return if (generic && WA_INCOMING.none { text.contains(it, true) }) text.trim() else t
+        }
+
+        /** Kayıt için ad baş harfleri ("Ali Veli" → "A.V."); ad yoksa "?". */
+        fun initials(name: String): String =
+            name.split(Regex("\\s+")).mapNotNull { w -> w.firstOrNull { it.isLetter() }?.uppercaseChar() }
+                .joinToString("") { "$it." }.ifEmpty { "?" }
+    }
+
+    /** Bilinmeyen numara (son 10 hane) → son reddedildiği an. */
+    private val unknownRejectedAt = HashMap<String, Long>()
 
     private val h = Handler(Looper.getMainLooper())
     private var lastNumber = ""
@@ -110,12 +164,18 @@ class CallGuard(
                 val sent = sendSms(number)
                 remember(if (sent) "$name · reddedildi, SMS gitti" else "$name · reddedildi")
             }
-            Kind.UNKNOWN -> if (onPickup()) {
-                Recorder.log(ctx, "ARAMA", "Yolcuya giderken bilinmeyen numara: yolcu olabilir, reddedilmedi")
-                onEvent("Bilinmeyen numara arıyor ($masked) · yolcu olabilir")
-            } else {
-                reject()
-                remember("Bilinmeyen numara ($masked) · reddedildi")
+            Kind.UNKNOWN -> {
+                val key = Chat.last10(number).ifEmpty { number }
+                unknownRejectedAt.entries.removeAll { now - it.value > UNKNOWN_REPEAT_MS }
+                if (letUnknownRing(onPickup(), unknownRejectedAt[key], now)) {
+                    unknownRejectedAt.remove(key)
+                    Recorder.log(ctx, "ARAMA", "Aynı bilinmeyen numara ikinci kez arıyor (yolcuya gidiliyor): reddedilmedi")
+                    onEvent("Aynı numara ikinci kez arıyor ($masked) · yolcu olabilir, çalıyor")
+                } else {
+                    reject()
+                    unknownRejectedAt[key] = now
+                    remember("Bilinmeyen numara ($masked) · reddedildi")
+                }
             }
         }
     }
@@ -172,6 +232,11 @@ class CallGuard(
             Recorder.log(ctx, "ARAMA", "SMS gönderilemedi: ${e.message}")
             false
         }
+    }
+
+    /** WhatsApp araması reddedildi: perdede görünür. Ad bildirim başlığından gelir (rehberle eşleştirilmez, SMS yok). */
+    fun rememberWhatsApp(name: String) {
+        remember("WhatsApp · ${name.ifBlank { "Bilinmeyen" }} · reddedildi")
     }
 
     private fun remember(line: String) {

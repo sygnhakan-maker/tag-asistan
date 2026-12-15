@@ -6,8 +6,9 @@ package com.hakan.tagasistan
  *      o kadar süre KESİNTİSİZ doğru kalmasını bekler (ekran oturmadan düğmeye basılmasın)
  *   2) [Step.act] bir kez çalışır
  *   3) [Step.done] doğru olana kadar bekler (en çok [Step.doneMs]); olmazsa [Step.tries] kadar yeniden dener
- * Bir adım tutmazsa: [Step.optional] ise [Step.onSkip] çağrılıp sonraki adıma geçilir, değilse akış durur
- * ve [onFail] çağrılır.
+ * Bir adım tutmazsa önce [FlowRunner.unblock] sorulur (önü kapanmış olabilir: beklenmedik pencere kapatılır); evet
+ * derse adım ([Step.retryFrom] verilmişse o adımdan itibaren) bir kez daha denenir. Yine tutmazsa: [Step.optional]
+ * ise [Step.onSkip] çağrılıp sonraki adıma geçilir, değilse akış durur ve [onFail] çağrılır.
  * Aynı anda tek akış çalışır; yenisi başlayınca eskisi durur (öncelik daha yüksekse).
  */
 class Flow(
@@ -31,6 +32,12 @@ class Step(
     /** Yalnız hesap yapan adım: [act]'tan hemen sonra [done]'a bakılır, bir tur ([FlowRunner.STEP_MS]) beklenmez. */
     val quick: Boolean = false,
     val onSkip: (why: String) -> Unit = {},
+    /**
+     * Adım tutmayıp [FlowRunner.unblock] tekrar izni verirse akış bu addaki adımdan (geriye doğru en yakını) yeniden
+     * başlar. null: yalnız bu adım tekrarlanır. (15.12 21:21: "Haritalar rotayı açsın" tutmayınca Yol Tarifi'ne
+     * yeniden basılması gerekir.)
+     */
+    val retryFrom: String? = null,
 )
 
 class FlowRunner(
@@ -52,6 +59,14 @@ class FlowRunner(
         private set
     var refused = 0
         private set
+
+    /**
+     * Adım tutmadı: önünü kapatan bir şey kapatıldıysa (ya da adım baştan denenmeye değerse) true → adım bir kez daha
+     * denenir. Her adım için akış başına en çok bir kez sorulur. (15.12 21:21 ve 21:26 kayıtları: Martı'nın "Yolculuk
+     * Tercihleri" sayfası ve "rota değişti" penceresi önü kapattı, adımlar ilk denemede bırakıldı.)
+     */
+    var unblock: (flow: Flow, step: Step, why: String) -> Boolean = { _, _, _ -> false }
+    private val unblocked = HashSet<Int>()
 
     /** Doğruysa akış olduğu yerde bekler (görüşme sürüyor, sürücü Martı'da elle iş yapıyor). */
     var paused: (Flow) -> Boolean = { false }
@@ -79,6 +94,7 @@ class FlowRunner(
         pausedLogged = false
         flow = f
         idx = 0
+        unblocked.clear()
         gen++
         enter()
         return true
@@ -165,6 +181,19 @@ class FlowRunner(
     }
 
     private fun fail(f: Flow, s: Step, why: String) {
+        if (idx !in unblocked) {
+            unblocked += idx
+            val again = try { unblock(f, s, why) } catch (_: Exception) { false }
+            if (flow !== f) return   // unblock akışı durdurdu
+            if (again) {
+                val from = s.retryFrom?.let { n -> (idx downTo 0).firstOrNull { f.steps[it].name == n } } ?: idx
+                log("Adım yeniden deneniyor (${f.name}): ${s.name} · $why" +
+                    if (from != idx) " · '${f.steps[from].name}' adımından" else "")
+                idx = from
+                enter()
+                return
+            }
+        }
         if (s.optional) {
             log("Adım atlandı (${f.name}): ${s.name} · $why")
             try { s.onSkip(why) } catch (_: Exception) {}

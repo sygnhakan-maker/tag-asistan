@@ -279,4 +279,134 @@ object MartiScreen {
     /** "O. T.(4.0 ★)\n₺380" → "O. T." */
     fun passengerName(t: List<String>): String? =
         t.firstOrNull { it.contains("★") && it.contains("(") }?.substringBefore("(")?.trim()?.takeIf { it.isNotBlank() }
+
+    /**
+     * Telefonun arama ekranı (Samsung incallui) görüşmenin bittiğini yazıyor. 15.12 21:13 kaydı: "Arama sonlandırıldı"
+     * 21:13:43'te göründü, asistan ancak 21:13:49'da anladı (ekran güncellendikçe bekleme yeniden başlıyordu).
+     */
+    fun isCallEnded(t: List<String>) = t.any { s ->
+        s.length < 40 && (s.contains("Arama sonlandırıldı", true) || s.contains("Arama bitti", true) ||
+            s.equals("Call ended", true))
+    }
+
+    /** Önü kapatan ama tanınan Martı pencereleri/sayfaları (kapatma yolu bilinir, bkz. leaveSubScreens). */
+    fun isKnownBlocker(t: List<String>) =
+        isRerouteDialog(t) || isPrefsDialog(t) || isBonusNotice(t) || isPlanner(t) || isMenu(t) || isRequestGone(t)
+
+    /** Akışın kendi başına dokunmaması gereken ya da olağan Martı ekranları (panel, sohbet, kod, iptal, selfie…). */
+    fun isNormalScreen(t: List<String>) =
+        isTripSheet(t) || isCodeScreen(t) || isChat(t) || isCancelReasons(t) || isCancelConfirm(t) ||
+            isSelfieRequest(t) || isCamera(t) || isCarPhotoRequest(t) || isPhotoConfirm(t) || isSplash(t) || isIdle(t) ||
+            isHome(t) || isSearching(t) || isFinished(t) || isFinishConfirm(t) || isStopConfirm(t)
+
+    /**
+     * Akış adımı tutmadığında Martı'da tanınmayan bir pencere/sayfa mı açık? (15.12 21:21 ve 21:26 kayıtları.)
+     * Tanınan engeller ve olağan ekranlar sayılmaz.
+     */
+    fun isUnknownBlocker(t: List<String>) = t.isNotEmpty() && !isKnownBlocker(t) && !isNormalScreen(t)
+
+    /** Tanınmayan pencerede sırayla denenen kapatma düğmeleri (en son Geri tuşu). */
+    val CLOSE_LABELS = listOf("Kapat", "Tamam", "Anladım", "Vazgeç", "Geri")
+
+    /**
+     * Martı'nın selfie ekranında kamerayı açan düğmenin yazısı mı (kısa yazılar; uyarı metinleri sayılmaz).
+     * 15.12 20:30 kaydı: Martı selfie'yi ikinci kez istedi, "Fotoğraf Çek" dışındaki yollar denenmedi.
+     */
+    fun isCameraButtonLabel(s: String): Boolean {
+        val x = s.trim()
+        if (x.isEmpty() || x.length > 30 || x.contains("gerekli", true) || x.contains("geçersiz", true)) return false
+        return CAMERA_LABELS.any { x.equals(it, true) }
+    }
+    val CAMERA_LABELS = listOf("Fotoğraf Çek", "Selfie çek", "Selfie Çek", "Kamerayı aç", "Kamerayı Aç", "Tekrar çek", "Yeniden çek", "Selfie'ye başla", "Başla")
+
+    /** Kamera düğmesi olabilecek görünüm kimliği (yazısız ikon düğmesi). */
+    fun isCameraButtonId(id: String?) = id != null &&
+        listOf("camera", "photo", "selfie", "capture", "take_pic", "shoot").any { id.substringAfter(":id/").contains(it, true) }
+
+    /**
+     * Selfie çekilmiş, Martı yalnız onay bekliyor ("Selfie çek … Yolculuğa Hazırım"): kamera açılmaz, onaya basılır.
+     * 15.12 20:30:13 kaydı: bu ekranda selfie akışı yeniden başladı, "Kamera açılıyor: düğme yok" deyip bırakıldı.
+     */
+    fun isSelfieAwaitingConfirm(t: List<String>) =
+        isSelfieRequest(t) && isPhotoContinue(t) && t.none { it.equals("Fotoğraf Çek", true) } && !isCamera(t)
+
+    /**
+     * Martı'nın fotoğraf uyarıları: "Araçlarım menüsünden doğru aracı seçtiğinden ve plakanın göründüğünden emin ol!",
+     * "Çektiğin selfie geçersiz! …". 15.12 02:55:09 kaydı: araç fotoğrafı uyarısı hiç işlenmedi (sürücü yanlışlıkla
+     * selfie göndermişti, Martı aradı). Uyarı yazısını döndürür, yoksa null.
+     */
+    fun photoWarning(t: List<String>): String? = t.firstOrNull { s ->
+        s.length in 10..220 && PHOTO_WARNINGS.any { s.contains(it, true) }
+    }?.trim()
+    private val PHOTO_WARNINGS = listOf("plakanın göründüğünden", "Araçlarım menüsünden", "doğru aracı seç",
+        "selfie geçersiz", "fotoğraf geçersiz", "fotoğrafın geçersiz", "plaka okunamadı", "plaka görünmüyor",
+        "yüzünün açıkça göründüğünden")
+
+    /**
+     * Kamera hangi yönde: true ön, false arka, null okunamadı. Samsung kamerasında geçiş düğmesi gidilecek yönü yazar:
+     * önde "Arka kameraya geç", arkada "Ön kameraya geç". Okunamazsa kamera çevrilmez (yanlış yöne çevirmemek için).
+     */
+    fun cameraFacing(t: List<String>): Boolean? {
+        val toBack = t.any { s -> TO_BACK.any { s.contains(it, true) } }
+        val toFront = t.any { s -> TO_FRONT.any { s.contains(it, true) } }
+        return when {
+            toBack && !toFront -> true
+            toFront && !toBack -> false
+            else -> null
+        }
+    }
+    private val TO_BACK = listOf("Arka kameraya geç", "Switch to rear", "Switch to back")
+    private val TO_FRONT = listOf("Ön kameraya geç", "Switch to front")
+    private val SWITCH_TO_FRONT = TO_FRONT + listOf("Ön kamera", "Selfie kamera")
+    private val SWITCH_TO_BACK = TO_BACK + listOf("Arka kamera")
+
+    /** Kamera geçiş düğmesi mi ([wantFront]: ön kameraya geçmek isteniyor). Yazı/açıklama ya da görünüm kimliğiyle. */
+    fun isCameraSwitch(text: String, id: String?, wantFront: Boolean): Boolean {
+        val x = text.trim()
+        if (x.isNotEmpty() && x.length < 60) {
+            val dir = if (wantFront) SWITCH_TO_FRONT else SWITCH_TO_BACK
+            if (dir.any { x.contains(it, true) }) return true
+            if (SWITCH_ANY.any { x.contains(it, true) }) return true
+        }
+        val i = id?.substringAfter(":id/")?.lowercase() ?: return false
+        return i.contains("switch") || i.contains("flip") || (wantFront && i.contains("front")) || (!wantFront && i.contains("rear"))
+    }
+    private val SWITCH_ANY = listOf("kamera değiştir", "Kamerayı değiştir", "kamerayı çevir", "Switch camera", "Flip")
+}
+
+/**
+ * Çekilen fotoğrafın içeriği doğru mu (cihaz üstünde yüz arama sonucuna göre)?
+ * 15.12 02:56 kaydı: Martı araç fotoğrafı (plaka dahil) istedi, sürücü selfie sandı ve yüzünü çekti, asistan
+ * "Yolculuğa Hazırım"a kendisi bastı; yanlış fotoğraf gitti, Martı aradı (tekrarlanırsa hesap askıya alınabilir).
+ */
+object PhotoCheck {
+    enum class Verdict {
+        /** Asistan onaylayabilir (yalnız selfie, yüz bulundu). */
+        SEND,
+        /** Sürücü perdede açıkça onaylamalı. */
+        ASK_DRIVER,
+        /** Yanlış fotoğraf: gönderilmez, yeniden çekilmeli (araç fotoğrafında yüz var). */
+        WRONG,
+    }
+
+    /** [faces]: bulunan yüz sayısı; null = kontrol yapılamadı. Araç fotoğrafı ASLA kendiliğinden gönderilmez. */
+    fun verdict(car: Boolean, faces: Int?): Verdict = when {
+        car && faces != null && faces > 0 -> Verdict.WRONG
+        car -> Verdict.ASK_DRIVER
+        faces != null && faces > 0 -> Verdict.SEND
+        else -> Verdict.ASK_DRIVER
+    }
+
+    /** android.media.FaceDetector çift genişlik ister; büyük resim küçültülür. Döner: (genişlik, yükseklik). */
+    fun detectorSize(w: Int, h: Int, maxW: Int = 480): Pair<Int, Int> {
+        if (w <= 0 || h <= 0) return 0 to 0
+        val scale = if (w > maxW) maxW.toFloat() / w else 1f
+        var nw = (w * scale).toInt()
+        if (nw % 2 == 1) nw -= 1
+        val nh = maxOf(1, (h * scale).toInt())
+        return nw to nh
+    }
+
+    /** Güveni yeterli yüz sayısı (FaceDetector.Face.confidence; eşik 0,3). */
+    fun countFaces(confidences: List<Float>, min: Float = 0.3f) = confidences.count { it >= min }
 }
