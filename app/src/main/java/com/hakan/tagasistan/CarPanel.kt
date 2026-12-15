@@ -94,9 +94,10 @@ object CarPanel {
         if (s.idle && weekLine.isNotBlank()) lines += Line(Ico.Kind.CHART, "Bu hafta", weekLine)
         // Düğmeler: perdenin kart düğmeleri önce, sonra kısayollar (Harita hariç: harita zaten araç ekranında)
         // İptal düğmesi araç ekranında başlıkta durur (sebep listesi ayrı ekranda); sebep seçilirken yalnız "vazgeç"
+        // Kartın düğmeleri (teklifte Kabul et / Reddet) her zaman önce: yeşil bir kısayol (Meşgul ol) Reddet'in yerini almasın
+        val card = s.cardButtons.filter { it.label != "İşi iptal et" }.sortedByDescending { it.color == Cover.GREEN }
         val btns = (if (s.cancelPicking) s.cardButtons.filter { it.color == Cover.GREEN }
-            else (s.cardButtons + s.shortcuts.filter { it.label != "Harita" }).filter { it.label != "İşi iptal et" })
-            .sortedByDescending { it.color == Cover.GREEN }
+            else card + s.shortcuts.filter { it.label != "Harita" && it.label != "İşi iptal et" }.sortedByDescending { it.color == Cover.GREEN })
             .take(2)
         return Info(
             caption = s.caption.ifBlank { "Durum" } + (if (s.headNote.isNotBlank()) " · ${s.headNote}" else ""),

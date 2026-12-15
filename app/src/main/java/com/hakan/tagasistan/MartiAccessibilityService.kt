@@ -3805,7 +3805,7 @@ class MartiAccessibilityService : AccessibilityService() {
         if (now - Car.checkedAt > 30_000) Car.refresh(this)
         if (Car.connected == true) {
             CarPanel.publish(
-                if (shift) CarPanel.fromCover(coverState(now, top), todayLine(now),
+                if (shift) CarPanel.fromCover(coverState(now, top), carToday(now),
                     cover?.week?.let { "${Earnings.money(it.net)} net · ${it.jobsDone} iş" } ?: "") else CarPanel.Info()
             )
         }
@@ -3948,7 +3948,12 @@ class MartiAccessibilityService : AccessibilityService() {
                     pick?.let { "Alış: ${it.short}" + (v.offer.pickupKm?.let { k -> " · ${Verdict.fmtKm(k)} km" } ?: "") },
                     drop?.let { (if (offerMultiStop) "Son varış: " else "Varış: ") + it.short },
                 ),
-                headNote = if (offerMultiStop && note.isBlank()) "Çoklu durak: kararı sen ver" else note,
+                headNote = when {
+                    note.isNotBlank() -> note
+                    offerMultiStop -> "Çoklu durak: kararı sen ver"
+                    offerNoAuto != null -> "Otomatik kabul yok: $offerNoAuto"
+                    else -> ""
+                },
                 verdict = v.label(), offerNet = offerNet, offerMin = offerMin,
                 glance = Cover.OfferGlance(
                     level = v.level, netTl = v.netTl, fareTl = v.offer.fareTl, km = v.realKm,
@@ -3962,7 +3967,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 ),
                 cardButtons = listOf(
                     Cover.Btn("Kabul et", Ico.Kind.CHECK, Cover.GREEN) { userAccept() },
-                    Cover.Btn("Geç", Ico.Kind.CLOSE, Cover.GRAY) { userSkip() },
+                    Cover.Btn("Reddet", Ico.Kind.CLOSE, Cover.GRAY) { userSkip() },
                 ),
                 today = today, extra = extra,
             )
@@ -4131,6 +4136,14 @@ class MartiAccessibilityService : AccessibilityService() {
         if (!enqueue(JobQueue.Kind.ROUTE, "perde", front = true, byDriver = true)) cover?.feedback("Yol tarifi zaten alınıyor", Cover.FB_OK, 3000)
     }
 
+    /** Araç ekranının günlük satırı: "₺1.234 net · 5 iş · 68,4 km · 3 sa 40 dk". */
+    private fun carToday(now: Long): String {
+        val line = todayLine(now)
+        val d = cover?.totals ?: return line
+        return listOf("${Earnings.money(d.net)} net", "${d.jobsDone} iş",
+            Earnings.km(d.fuelKm.takeIf { it > 0 } ?: d.gpsKm), Earnings.hm(d.onlineMin)).joinToString(" · ")
+    }
+
     private fun todayLine(now: Long): String {
         if (now - todayAt > 30_000 || todayCache.isEmpty()) {
             todayAt = now
@@ -4169,7 +4182,7 @@ class MartiAccessibilityService : AccessibilityService() {
         // Geç'e kabulden 1,1 ve 0,2 sn sonra basıldı, "Geçildi" dendi ama iş alınmıştı)
         val sinceTap = System.currentTimeMillis() - acceptTapAt
         if (sinceTap < 6000 && acceptTapKey == lastOfferKey) {
-            Recorder.log(this, "ASISTAN", "Perdeden GEÇ: geç kaldı, kabul düğmesine $sinceTap ms önce basılmıştı")
+            Recorder.log(this, "ASISTAN", "REDDET: geç kaldı, kabul düğmesine $sinceTap ms önce basılmıştı")
             // İş yokken: kabul gerçekleşirse iptal sebebi sorulur. İş sürerken gelen sıradaki teklifte yalnız söylenir.
             if (phase == Tracker.Phase.NONE) { lateSkipAt = System.currentTimeMillis(); lateSkipKey = lastOfferKey }
             else speaker?.say("Geç kaldı, kabul düğmesine basılmıştı.")
@@ -4177,8 +4190,8 @@ class MartiAccessibilityService : AccessibilityService() {
             refreshCover()
             return
         }
-        Recorder.log(this, "ASISTAN", "Perdeden GEÇ")
-        speaker?.say("Geçildi.")
+        Recorder.log(this, "ASISTAN", "REDDET")
+        speaker?.say("Reddedildi.")
         if (backToMapsPending) backToMaps()
         refreshCover()
     }

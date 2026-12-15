@@ -86,7 +86,7 @@ class ScreenTest {
         headNote = if (countdown != null) "Otomatik kabul: 3 sn" else "",
         verdict = when (level) { Verdict.Level.GOOD -> "Kârlı iş"; Verdict.Level.OK -> "Makul iş"; else -> "Zarar iş" },
         offerNet = net, offerMin = 38,
-        cardButtons = listOf(Cover.Btn("Kabul et", Ico.Kind.CHECK, Cover.GREEN) {}, Cover.Btn("Geç", Ico.Kind.CLOSE, Cover.GRAY) {}),
+        cardButtons = listOf(Cover.Btn("Kabul et", Ico.Kind.CHECK, Cover.GREEN) {}, Cover.Btn("Reddet", Ico.Kind.CLOSE, Cover.GRAY) {}),
         shortcuts = buttons,
         glance = Cover.OfferGlance(
             level = level, netTl = net, fareTl = 506.0, km = 19.6, netPerKm = perKm,
@@ -148,6 +148,20 @@ class ScreenTest {
             col.addView(b.cardForTest, LinearLayout.LayoutParams(568, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 24 })
         }
         assertPainted(draw(col, "is_karti", 600))
+    }
+
+    @Test fun aracPaneliTeklif() {
+        val st = Cover.State(caption = "Yeni teklif", big = "₺245", bigColor = Cover.GREEN,
+            lines = listOf("7,6 km · 32 TL/km", "Alış: Şişli · 5,6 km", "Varış: Beyoğlu"),
+            headNote = "Otomatik kabul yok: yolcu 5,6 km uzakta (sınır 4)", verdict = "Kârlı iş",
+            cardButtons = listOf(Cover.Btn("Kabul et", Ico.Kind.CHECK, Cover.GREEN) {}, Cover.Btn("Reddet", Ico.Kind.CLOSE, Cover.GRAY) {}),
+            shortcuts = buttons)
+        val i = CarPanel.fromCover(st, "₺1.234 net · 5 iş · 68,4 km · 3 sa 40 dk")
+        assertTrue(i.buttons.map { it.label } == listOf("Kabul et", "Reddet"))
+        assertTrue(i.caption, i.caption.contains("yolcu 5,6 km"))
+        assertTrue(i.lines.any { it.title == "Bugün" && it.text.contains("68,4 km") })
+        // Araç ekranının büyük görseli hatasız çiziliyor
+        assertTrue(CarPanel.coverImage(ctx, i).icon != null)
     }
 
     @Test fun raporGrafikleri() {
