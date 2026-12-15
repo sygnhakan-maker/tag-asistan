@@ -44,7 +44,7 @@ object Ui {
     val ACCENT = Color.rgb(140, 195, 252)     // bilgi: bağlantı, güncelleme, odak
 
     // ── Köşe yarıçapları (dp): büyük kap büyük köşe, içindeki denetim daha küçük ───────────────
-    const val R_CARD = 28f     // kartlar ve pencereler
+    const val R_CARD = 24f     // kartlar ve pencereler
     const val R_PILL = 18f     // düğmeler
     const val R_FIELD = 16f    // yazı alanları, seçim kutuları, bölmeli seçici
     const val R_TILE = 12f     // simge kutusu, bölmeli seçicinin seçili parçası
@@ -98,13 +98,14 @@ object Ui {
         FIGURE_L(36f, 0f, 1f, true, { FIG_MEDIUM }),          // kartın ana rakamı
         FIGURE_M(26f, 0f, 1f, true, { FIG_MEDIUM }),          // kutucuk rakamı
         FIGURE_S(18f, 0f, 1f, true, { FIG_MEDIUM }),          // satır içi rakam
-        TITLE(24f, 0f, 1.1f, false, { FIG_SEMIBOLD }),        // sayfa başlığı, marka adı
-        HEADING(17f, 0f, 1.2f, false, { TEXT_SEMIBOLD }),     // pencere ve bölüm başlığı
-        STRONG(15.5f, 0f, 1.3f, false, { TEXT_MEDIUM }),      // satır başlığı, vurgulu metin
-        BODY(15f, 0f, 1.35f, false, { TEXT_REGULAR }),        // metin
-        LABEL(13.5f, 0.005f, 1.25f, false, { TEXT_MEDIUM }),  // kart başlığı, alan etiketi
-        CAPTION(12.5f, 0.01f, 1.3f, false, { TEXT_REGULAR }), // açıklama, birim
-        BUTTON(15.5f, 0.005f, 1f, false, { TEXT_SEMIBOLD });  // düğme yazısı
+        TITLE(24f, 0f, 1f, false, { FIG_SEMIBOLD }),          // sayfa başlığı, marka adı
+        HEADING(17f, 0f, 1.1f, false, { TEXT_SEMIBOLD }),     // pencere ve bölüm başlığı
+        STRONG(15.5f, 0f, 1.1f, false, { TEXT_MEDIUM }),      // satır başlığı, vurgulu metin
+        BODY(15f, 0f, 1.15f, false, { TEXT_REGULAR }),        // metin
+        LABEL(13.5f, 0.005f, 1.1f, false, { TEXT_MEDIUM }),  // kart başlığı, alan etiketi
+        CAPTION(12.5f, 0.01f, 1.15f, false, { TEXT_REGULAR }), // açıklama, birim
+        BUTTON(15.5f, 0.005f, 1f, false, { TEXT_SEMIBOLD }),  // düğme yazısı
+        NAV(12f, 0.01f, 1f, false, { TEXT_MEDIUM });          // alt çubuk sekme adı
 
         val face: Typeface get() = pick()
     }

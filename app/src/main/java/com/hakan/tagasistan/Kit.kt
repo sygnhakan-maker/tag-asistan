@@ -160,9 +160,12 @@ object Kit {
 
     // ── Düğme ──────────────────────────────────────────────────────────────────────────────────
 
-    enum class Btn { PRIMARY, SECONDARY, DANGER, GHOST }
+    enum class Btn { PRIMARY, SECONDARY, INFO, DANGER, GHOST }
 
-    /** Tam genişlikte düğme. PRIMARY sayfanın tek ana işi içindir; ötekiler SECONDARY. */
+    /**
+     * Tam genişlikte düğme. PRIMARY sayfanın tek ana işi içindir; ötekiler SECONDARY.
+     * INFO bir haber taşır (güncelleme), DANGER geri alınmaz işi (silme, sıfırlama) gösterir.
+     */
     fun button(ctx: Context, s: String, style: Btn = Btn.SECONDARY, onClick: () -> Unit) = Button(ctx).apply {
         text = s; isAllCaps = false; stateListAnimator = null
         minHeight = dp(ctx, Ui.CONTROL); minimumHeight = dp(ctx, Ui.CONTROL)
@@ -178,6 +181,7 @@ object Kit {
         val (fill, ink) = when (style) {
             Btn.PRIMARY -> Ui.PRIMARY to Ui.ON_PRIMARY
             Btn.SECONDARY -> Ui.SURFACE2 to Ui.FG
+            Btn.INFO -> Ui.wash(Ui.ACCENT) to Ui.ACCENT
             Btn.DANGER -> Ui.wash(Ui.DANGER) to Ui.DANGER
             Btn.GHOST -> Color.TRANSPARENT to Ui.FG
         }
@@ -320,6 +324,13 @@ object Kit {
             val c = chip.getChildAt(i)
             if (c is TextView) { c.text = s; c.setTextColor(tone) } else c.background = Ui.shape(ctx, tone, Ui.R_FULL)
         }
+    }
+
+    /** Uyarı ya da bilgi kutusu: tonun soluk zemini üstünde, tonun kendi rengiyle kısa bir açıklama. */
+    fun notice(ctx: Context, s: CharSequence, tone: Int = Ui.WARNING) = text(ctx, s, Ui.Type.CAPTION, tone).apply {
+        background = Ui.shape(ctx, Ui.wash(tone), Ui.R_FIELD)
+        setPadding(dp(ctx, 14f), dp(ctx, 10f), dp(ctx, 14f), dp(ctx, 10f))
+        layoutParams = lp().apply { topMargin = dp(ctx, Ui.GAP) }
     }
 
     /** Boş durum: ne olmadığını ve ne yapılacağını söyleyen sakin bir satır. */

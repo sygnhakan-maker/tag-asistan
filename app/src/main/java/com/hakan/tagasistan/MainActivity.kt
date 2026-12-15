@@ -59,7 +59,6 @@ class MainActivity : Activity() {
     private lateinit var updateBtn: Button
     private val tabButtons = mutableListOf<TextView>()
     private val tabIcons = mutableListOf<Ico>()
-    private val tabBars = mutableListOf<View>()
     private var tab = 0
     private var reportKind = 0
 
@@ -83,70 +82,58 @@ class MainActivity : Activity() {
         prefs = Prefs(this)
         speaker = Speaker(this, { prefs.speechRate })
         Tracker.restore(this)
-        window.statusBarColor = bgDark
-        window.navigationBarColor = Ui.SURFACE
+        window.statusBarColor = Ui.BG
+        window.navigationBarColor = Ui.BG
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bgDark) }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(18), dp(18), dp(8))
-        }
-        // Marka satırı: logo + ad + sürüm
-        val brand = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val logo = android.widget.ImageView(this).apply {
-            background = Ui.shape(this@MainActivity, Ui.SURFACE2, 12f)
-            setImageDrawable(Ico(Ico.Kind.ROUTE, fg, 1.8f))
-            val pd = dp(9); setPadding(pd, pd, pd, pd)
-        }
-        brand.addView(logo, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) })
-        val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        names.addView(tv("Co-Pilot", 18f).apply { typeface = Ui.MEDIUM })
-        names.addView(tv("Sürücü asistanı · ${BuildConfigInfo.version(this)}", 12.5f, false, dim))
-        brand.addView(names, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val root = Kit.vbox(this).apply { setBackgroundColor(Ui.BG) }
+        val header = Kit.vbox(this).apply { setPadding(dp(20), dp(16), dp(20), dp(10)) }
+        // Marka satırı: işaret + ad; sürüm sağda sönük durur
+        val brand = Kit.hbox(this)
+        brand.addView(Kit.iconTile(this, Ico.Kind.ROUTE, Ui.FG, 44f).apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(14)
+        })
+        val names = Kit.vbox(this)
+        names.addView(Kit.text(this, "Co-Pilot", Ui.Type.TITLE))
+        names.addView(Kit.text(this, "Sürücü asistanı", Ui.Type.CAPTION, Ui.MUTED))
+        brand.addView(names, Kit.lp(0, Kit.WRAP, 1f))
+        brand.addView(Kit.text(this, BuildConfigInfo.version(this), Ui.Type.CAPTION, Ui.FAINT))
         header.addView(brand)
-        statusTv = tv("", 12.5f).apply {
-            typeface = Ui.MEDIUM
-            background = Ui.shape(this@MainActivity, Ui.SURFACE, 14f)
-            setPadding(dp(12), dp(7), dp(14), dp(7))
+        statusTv = Kit.text(this, "", Ui.Type.LABEL).apply {
+            background = Ui.shape(this@MainActivity, Ui.SURFACE, Ui.R_FULL, Ui.EDGE)
+            setPadding(dp(14), dp(8), dp(16), dp(8))
             compoundDrawablePadding = dp(8)
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(statusTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
-        updateBtn = button("Güncelleme var", blue) { doUpdate() }.apply { visibility = View.GONE }
+        header.addView(statusTv, Kit.lp(Kit.WRAP, Kit.WRAP).apply { topMargin = dp(14) })
+        updateBtn = Kit.button(this, "Güncelleme var", Kit.Btn.INFO) { doUpdate() }.apply { visibility = View.GONE }
         header.addView(updateBtn)
         root.addView(header)
 
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        root.addView(View(this).apply { setBackgroundColor(Ui.BORDER) },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)))
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Ui.SURFACE)
-            setPadding(0, 0, 0, dp(6))
+        // Alt çubuk: siyah zeminde duran hap; seçili sekme bir ton açık
+        val bar = Kit.hbox(this).apply {
+            background = Ui.shape(this@MainActivity, Ui.SURFACE, Ui.R_FULL, Ui.EDGE)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         listOf(
             "Vardiya" to Ico.Kind.WHEEL, "Raporlar" to Ico.Kind.CHART,
             "Giderler" to Ico.Kind.FUEL, "Ayarlar" to Ico.Kind.SLIDERS,
         ).forEachIndexed { i, (name, kind) ->
-            val ico = Ui.icon(this, kind, dim, 22f)
-            val cell = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-                background = Ui.pressable(this@MainActivity, Ui.SURFACE, 0f)
+            val ico = Ui.icon(this, kind, Ui.MUTED, 22f)
+            val t = Kit.text(this, name, Ui.Type.NAV, Ui.MUTED).apply {
+                gravity = Gravity.CENTER; maxLines = 1
+                setCompoundDrawablesRelative(null, ico, null, null)
+                compoundDrawablePadding = dp(3)
+                setPadding(0, dp(8), 0, dp(7))
+                isClickable = true; isFocusable = true
                 setOnClickListener { showTab(i) }
             }
-            val ind = View(this).apply { setBackgroundColor(Color.TRANSPARENT) }
-            cell.addView(ind, LinearLayout.LayoutParams(dp(28), dp(2)))
-            val t = TextView(this).apply {
-                text = name; gravity = Gravity.CENTER; textSize = 11.5f; typeface = Ui.MEDIUM
-                setCompoundDrawablesRelative(null, ico, null, null)
-                compoundDrawablePadding = dp(4)
-                setPadding(0, dp(8), 0, dp(2))
-            }
-            cell.addView(t)
-            tabButtons += t; tabIcons += ico; tabBars += ind
-            bar.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            tabButtons += t; tabIcons += ico
+            bar.addView(t, Kit.lp(0, Kit.WRAP, 1f))
         }
-        root.addView(bar)
+        root.addView(bar, Kit.lp().apply { setMargins(dp(12), dp(6), dp(12), dp(10)) })
         setContentView(root)
         showTab(0)
         if (intent?.action == Updater.ACTION_INSTALL) installPendingUpdate()
@@ -167,9 +154,10 @@ class MainActivity : Activity() {
         tab = i
         tabButtons.forEachIndexed { j, t ->
             val on = j == i
-            t.setTextColor(if (on) fg else dim)
-            tabIcons[j].setColor(if (on) fg else dim)
-            tabBars[j].setBackgroundColor(if (on) Ui.ACCENT else Color.TRANSPARENT)
+            t.setTextColor(if (on) Ui.FG else Ui.MUTED)
+            tabIcons[j].setColor(if (on) Ui.FG else Ui.MUTED)
+            t.background = if (on) Ui.shape(this, Ui.SURFACE3, Ui.R_FULL) else Ui.pressable(this, Color.TRANSPARENT, Ui.R_FULL)
+            t.isSelected = on
         }
         shiftBtn = null; dayEndBtn = null; dayCap = null; liveNet = null; liveLine = null; dayNet = null; dayLine = null; lastOfferTv = null; pkgShort = null
         val col = column()
@@ -658,10 +646,9 @@ class MainActivity : Activity() {
     }
     private fun flt(s: String) = s.trim().replace(',', '.').toFloatOrNull()
     private fun textField(value: String, phone: Boolean = false) = EditText(this).apply {
-        setText(value); setTextColor(fg); setHintTextColor(Ui.FAINT); textSize = 14.5f
+        setText(value)
         if (phone) inputType = InputType.TYPE_CLASS_PHONE
-        background = Ui.shape(this@MainActivity, Ui.SURFACE2, Ui.R_FIELD)
-        setPadding(dp(16), dp(12), dp(16), dp(12))
+        Kit.field(this)
     }
     /** Gizli anahtar alanı: kayıtlıysa son 4 hanesi görünür. */
     private fun secretField(saved: String, hintEmpty: String) = textField("").apply {
@@ -681,19 +668,19 @@ class MainActivity : Activity() {
         if (page == null) { settingsPage = -1; buildSettingsList(col, pages); return }
 
         // Geri satırı: düz yazı + ince ok (düğme kutusu değil)
-        val back = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), dp(12), dp(8))
-            background = Ui.pressable(this@MainActivity, bgDark, Ui.R_FIELD)
+        val back = Kit.hbox(this).apply {
+            setPadding(dp(4), dp(10), dp(14), dp(10))
+            background = Ui.pressable(this@MainActivity, Color.TRANSPARENT, Ui.R_FIELD)
+            isClickable = true; isFocusable = true
             setOnClickListener { settingsPage = -1; showTab(3) }
-            addView(android.widget.ImageView(this@MainActivity).apply { setImageDrawable(Ico(Ico.Kind.BACK, dim, 2f)) },
-                LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(4) })
-            addView(tv("Ayarlar", 14f, false, dim).apply { typeface = Ui.MEDIUM })
+            addView(android.widget.ImageView(this@MainActivity).apply { setImageDrawable(Ico(Ico.Kind.BACK, Ui.MUTED, 2f)) },
+                Kit.lp(dp(20), dp(20)).apply { marginEnd = dp(6) })
+            addView(Kit.text(this@MainActivity, "Ayarlar", Ui.Type.LABEL, Ui.MUTED))
         }
-        col.addView(back, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
-        col.addView(tv(page.title, 22f).apply { typeface = Ui.MEDIUM; setPadding(0, dp(8), 0, 0) })
-        col.addView(tv(page.group, 12.5f, false, dim).apply { setPadding(0, dp(2), 0, 0) })
-        if (prefs.safeMode) col.addView(tv("Güvenli mod açık: otomatik işlemler çalışmaz, buradaki otomasyon ayarları kapalı görünür. Kapatınca eski ayarların geri gelir.", 13f, false, Ui.WARNING).apply { setPadding(0, dp(10), 0, 0) })
+        col.addView(back, Kit.lp(Kit.WRAP, Kit.WRAP).apply { topMargin = dp(2) })
+        col.addView(Kit.text(this, page.title, Ui.Type.TITLE).apply { setPadding(dp(4), dp(6), dp(4), 0) })
+        col.addView(Kit.text(this, page.group, Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(dp(4), dp(2), dp(4), 0) })
+        if (prefs.safeMode) col.addView(Kit.notice(this, "Güvenli mod açık: otomatik işlemler çalışmaz, buradaki otomasyon ayarları kapalı görünür. Kapatınca eski ayarların geri gelir.", Ui.WARNING))
         when (page.id) {
             P.SETUP -> pageSetup(col)
             P.EVAL -> pageEval(col)
@@ -710,20 +697,20 @@ class MainActivity : Activity() {
             P.BACKUP -> pageBackup(col)
             else -> pageAbout(col)
         }
-        col.addView(tv("Her değişiklik anında kaydedilir.", 12f, false, Ui.FAINT).apply { setPadding(0, dp(20), 0, 0) })
+        col.addView(Kit.text(this, "Her değişiklik anında kaydedilir.", Ui.Type.CAPTION, Ui.FAINT).apply { setPadding(dp(4), dp(20), dp(4), 0) })
     }
 
     private fun buildSettingsList(col: LinearLayout, pages: List<SetPage>) {
         val search = textField(settingsQuery).apply { hint = "Ayarlarda ara (örn. arama, perde, kabul)"; setSingleLine(true) }
         col.addView(search, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
 
-        val safe = cardBox(); col.addView(safe)
+        val safe = Kit.card(this); col.addView(safe)
         safe.addView(sw("Güvenli mod", prefs.safeMode) {
             prefs.safeMode = it; MartiAccessibilityService.instance?.applyPrefs(); showTab(3)
-        }.apply { setPadding(0, dp(4), 0, dp(4)) })
-        safe.addView(tv("Açıkken asistan kendiliğinden hiçbir şey yapmaz: kabul, arama, mesaj, Adresteyim, WhatsApp ve yapay zekâ cevabı durur. Sadece okur ve söyler. Ayarların silinmez.", 12.5f, false, dim))
+        })
+        safe.addView(Kit.text(this, "Açıkken asistan kendiliğinden hiçbir şey yapmaz: kabul, arama, mesaj, Adresteyim, WhatsApp ve yapay zekâ cevabı durur. Sadece okur ve söyler. Ayarların silinmez.", Ui.Type.CAPTION, Ui.MUTED))
 
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val list = Kit.vbox(this)
         col.addView(list)
         fun fill() {
             list.removeAllViews()
@@ -731,49 +718,25 @@ class MainActivity : Activity() {
             val shown = pages.filter { p ->
                 q.isEmpty() || p.title.lowercase(tr).contains(q) || p.group.lowercase(tr).contains(q) || p.keys.contains(q)
             }
-            // Gruplar: her grup tek bir yuvarlak kutu, satırlar ince çizgiyle ayrılır
+            // Gruplar: her grup tek bir kart, satırlar ince çizgiyle ayrılır
             shown.groupBy { it.group }.forEach { (group, items) ->
-                list.addView(tv(group, 12.5f, false, dim).apply {
-                    typeface = Ui.MEDIUM; letterSpacing = 0.02f; setPadding(dp(4), dp(22), 0, dp(8))
-                })
-                val box = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = Ui.shape(this@MainActivity, Ui.SURFACE, Ui.R_CARD)
-                    clipToOutline = true
-                }
+                list.addView(Kit.section(this, group))
+                val box = Kit.group(this)
                 items.forEachIndexed { k, p ->
-                    if (k > 0) box.addView(View(this).apply { setBackgroundColor(Ui.BORDER) },
-                        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply { marginStart = dp(54) })
+                    if (k > 0) box.addView(Kit.divider(this, 70f))
                     box.addView(settingsRow(p))
                 }
                 list.addView(box)
             }
-            if (shown.isEmpty()) list.addView(tv("Bu aramaya uyan ayar yok.", 13f, false, dim).apply { setPadding(dp(4), dp(18), 0, 0) })
+            if (shown.isEmpty()) list.addView(Kit.empty(this, "Bu aramaya uyan ayar yok. Başka bir sözcük dene.").apply { setPadding(dp(4), dp(18), dp(4), 0) })
         }
         fill()
         onText(search) { settingsQuery = it; fill() }
     }
 
-    /** Ayar listesi satırı: soluk çizgi simge + başlık + kısa özet + ok. */
-    private fun settingsRow(p: SetPage): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(64)
-            setPadding(dp(16), dp(12), dp(12), dp(12))
-            background = Ui.pressable(this@MainActivity, Ui.SURFACE, 0f)
-            isClickable = true; isFocusable = true
-            setOnClickListener { settingsPage = p.id; showTab(3) }
-        }
-        row.addView(android.widget.ImageView(this).apply { setImageDrawable(Ico(p.icon, dim, 1.7f)) },
-            LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(16) })
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(tv(p.title, 15.5f).apply { typeface = Ui.MEDIUM })
-        texts.addView(tv(p.summary(), 12.5f, false, dim).apply { maxLines = 2; setPadding(0, dp(2), 0, 0) })
-        row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(android.widget.ImageView(this).apply { setImageDrawable(Ico(Ico.Kind.CHEVRON, Ui.FAINT, 1.8f)) },
-            LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(8) })
-        return row
-    }
+    /** Ayar listesi satırı: kutu içinde simge + başlık + kısa özet + ok. */
+    private fun settingsRow(p: SetPage): View =
+        Kit.row(this, p.icon, p.title, p.summary()) { settingsPage = p.id; showTab(3) }
 
     private fun pageSetup(col: LinearLayout) {
         col.addView(section("Gerekli"))
@@ -1303,71 +1266,51 @@ class MainActivity : Activity() {
     private fun f1(v: Float) = String.format(tr, "%.1f", v)
     private fun f2(v: Float) = String.format(tr, "%.2f", v)
 
-    private fun column() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(4), dp(16), dp(36))
+    private fun column() = Kit.vbox(this).apply {
+        setPadding(dp(Ui.GUTTER.toInt()), dp(4), dp(Ui.GUTTER.toInt()), dp(28))
     }
 
-    private fun tv(s: String, size: Float, bold: Boolean = false, color: Int = fg) = TextView(this).apply {
-        text = s; textSize = size; setTextColor(color)
-        if (bold) setTypeface(typeface, Typeface.BOLD)
-    }
+    /**
+     * Geçiş yardımcısı: eski çağrılar boyut verir, boyut en yakın yazı rolüne çevrilir.
+     * Yeni yazılan kod doğrudan [Kit.text] ile rol verir.
+     */
+    private fun tv(s: String, size: Float, bold: Boolean = false, color: Int = fg) = Kit.text(this, s, when {
+        size >= 30f -> Ui.Type.FIGURE_L
+        size >= 22f -> Ui.Type.FIGURE_M
+        size >= 17f -> if (bold) Ui.Type.FIGURE_S else Ui.Type.HEADING
+        size >= 14f -> if (bold) Ui.Type.STRONG else Ui.Type.BODY
+        else -> if (bold) Ui.Type.LABEL else Ui.Type.CAPTION
+    }, color)
 
-    private fun cap(s: String) = tv(s, 11f, false, dim).apply {
-        typeface = Ui.MEDIUM; letterSpacing = 0.08f; isAllCaps = true; setPadding(0, 0, 0, dp(6))
-    }
+    /** Kart başlığı. Büyük harfle yazılmış eski başlıklar cümle düzenine çevrilir. */
+    private fun cap(s: String) = Kit.text(this,
+        if (s == s.uppercase(tr)) s.lowercase(tr).replaceFirstChar { it.titlecase(tr) } else s,
+        Ui.Type.LABEL, Ui.MUTED).apply { setPadding(0, 0, 0, dp(8)) }
 
-    private fun section(s: String) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(0, dp(24), 0, dp(2))
-        addView(tv(s, 12.5f, false, dim).apply { typeface = Ui.MEDIUM; letterSpacing = 0.02f })
-        addView(View(this@MainActivity).apply { setBackgroundColor(Ui.BORDER) },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1).coerceAtLeast(1)).apply { topMargin = dp(8) })
-    }
-    private fun label(s: String) = tv(s, 13f, false, dim).apply { setPadding(0, dp(12), 0, dp(4)) }
+    private fun section(s: String) = Kit.section(this, s)
+    private fun label(s: String) = Kit.text(this, s, Ui.Type.LABEL, Ui.MUTED).apply { setPadding(dp(2), dp(14), dp(2), dp(6)) }
 
-    private fun cardBox() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(18), dp(16), dp(18), dp(18))
-        background = Ui.shape(this@MainActivity, Ui.SURFACE, Ui.R_CARD)
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(12) }
-    }
+    private fun cardBox() = Kit.card(this)
 
-    /** [card] = ikincil (koyu yüzey); başka her renk = ana düğme (açık nötr). Renkli zemin kullanılmaz. */
-    private fun tint(b: Button, color: Int) {
-        val primary = color != card
-        b.background = if (primary) Ui.pressable(this, Ui.PRIMARY, Ui.R_PILL, ripple = Ui.withAlpha(Color.BLACK, 30))
-        else Ui.pressable(this, Ui.SURFACE2, Ui.R_PILL)
-        b.setTextColor(if (primary) Ui.ON_PRIMARY else fg)
-    }
+    /** [card] = ikincil düğme; başka her renk = sayfanın ana düğmesi (inci beyazı). */
+    private fun tint(b: Button, color: Int) = Kit.style(b, if (color != card) Kit.Btn.PRIMARY else Kit.Btn.SECONDARY)
 
-    private fun button(s: String, color: Int, onClick: () -> Unit) = Button(this).apply {
-        text = s; isAllCaps = false; textSize = 14.5f
-        typeface = Ui.MEDIUM
-        stateListAnimator = null
-        minHeight = dp(50); minimumHeight = dp(50)
-        setPadding(dp(20), dp(12), dp(20), dp(12))
-        tint(this, color)
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(10) }
-        setOnClickListener { onClick() }
-    }
+    private fun button(s: String, color: Int, onClick: () -> Unit) =
+        Kit.button(this, s, if (color != card) Kit.Btn.PRIMARY else Kit.Btn.SECONDARY, onClick)
 
     private var modelBtn: View? = null
 
     /** Başlık + seçili değer; dokununca tek seçimli liste açılır. */
     private fun chooser(title: String, options: List<String>, get: () -> Int, set: (Int) -> Unit): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val box = Kit.vbox(this).apply {
             background = Ui.pressable(this@MainActivity, Ui.SURFACE2, Ui.R_FIELD)
             setPadding(dp(16), dp(10), dp(16), dp(12))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(10) }
+            minimumHeight = dp(Ui.CONTROL.toInt())
+            isClickable = true; isFocusable = true
+            layoutParams = Kit.lp().apply { topMargin = dp(10) }
         }
-        val valueTv = tv(options.getOrNull(get()) ?: (if (title == "Model") prefs.geminiModel else options.first()), 15f).apply { typeface = Ui.MEDIUM }
-        box.addView(tv(title, 12f, false, dim))
+        val valueTv = Kit.text(this, options.getOrNull(get()) ?: (if (title == "Model") prefs.geminiModel else options.first()), Ui.Type.STRONG)
+        box.addView(Kit.text(this, title, Ui.Type.CAPTION, Ui.MUTED))
         valueTv.setPadding(0, dp(2), 0, 0)
         box.addView(valueTv)
         box.setOnClickListener {
@@ -1379,14 +1322,7 @@ class MainActivity : Activity() {
         return box
     }
 
-    private fun styleSwitch(sw: Switch) {
-        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-        sw.thumbTintList = android.content.res.ColorStateList(states, intArrayOf(Ui.FG, Ui.MUTED))
-        sw.trackTintList = android.content.res.ColorStateList(states, intArrayOf(Ui.ACCENT, Ui.BORDER))
-        sw.textSize = 14.5f; sw.setTextColor(fg)
-        sw.setPadding(0, dp(12), 0, dp(12))
-        sw.switchPadding = dp(16)
-    }
+    private fun styleSwitch(sw: Switch) = Kit.switch(sw)
 
     private fun sw(s: String, value: Boolean, onChange: (Boolean) -> Unit) = Switch(this).apply {
         text = s; isChecked = value
@@ -1412,9 +1348,6 @@ class MainActivity : Activity() {
     private fun num(value: Float?) = EditText(this).apply {
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         if (value != null) setText(value.toString().replace('.', ','))
-        setTextColor(fg); setHintTextColor(Ui.FAINT)
-        textSize = 15.5f
-        background = Ui.shape(this@MainActivity, Ui.SURFACE2, Ui.R_FIELD)
-        setPadding(dp(16), dp(12), dp(16), dp(12))
+        Kit.field(this)
     }
 }
