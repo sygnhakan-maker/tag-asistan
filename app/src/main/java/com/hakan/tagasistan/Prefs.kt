@@ -216,8 +216,27 @@ class Prefs(private val context: Context) {
     var autoRoute: Boolean get() = !safeMode && b("autoRoute", false); set(v) = putB("autoRoute", v)
     /** Yolculuk sürerken gelen "sıradaki" işleri de otomatik kabul et. Varsayılan kapalı. */
     var autoAcceptQueued: Boolean get() = !safeMode && b("autoAcceptQueued", false); set(v) = putB("autoAcceptQueued", v)
-    /** Otomatik kabulden önce bekleme (sn). Bu sürede perdeye/baloncuğa dokununca iptal. */
+    /** Otomatik kabulden önce bekleme (sn). Bu sürede iş kartında Reddet'e basınca iptal. */
     var acceptDelaySec: Float get() = f("acceptDelaySec", 3f); set(v) = putF("acceptDelaySec", v)
+    // --- Otomatik kabul kuralları ([AutoAccept]); yolcu uzaklığı sınırı [maxPickupKm] ---
+    var autoGood: Boolean get() = b("autoGood", true); set(v) = putB("autoGood", v)
+    var autoOk: Boolean get() = b("autoOk", false); set(v) = putB("autoOk", v)
+    var autoMinTripKm: Float get() = f("autoMinTripKm", 0f); set(v) = putF("autoMinTripKm", v)
+    var autoMaxTripKm: Float get() = f("autoMaxTripKm", 0f); set(v) = putF("autoMaxTripKm", v)
+    var autoMaxTotalKm: Float get() = f("autoMaxTotalKm", 0f); set(v) = putF("autoMaxTotalKm", v)
+    var autoMinFare: Float get() = f("autoMinFare", 0f); set(v) = putF("autoMinFare", v)
+    var autoMinNetTl: Float get() = f("autoMinNetTl", 0f); set(v) = putF("autoMinNetTl", v)
+    var autoMinNetPerKm: Float get() = f("autoMinNetPerKm", 0f); set(v) = putF("autoMinNetPerKm", v)
+    val autoRules: AutoAccept.Rules
+        get() = AutoAccept.Rules(
+            good = autoGood, ok = autoOk, maxPickupKm = maxPickupKm.toDouble(),
+            minTripKm = autoMinTripKm.toDouble(), maxTripKm = autoMaxTripKm.toDouble(), maxTotalKm = autoMaxTotalKm.toDouble(),
+            minFare = autoMinFare.toDouble(), minNetTl = autoMinNetTl.toDouble(), minNetPerKm = autoMinNetPerKm.toDouble(),
+            queued = autoAcceptQueued,
+        )
+    /** İş kartının yapıştığı kenar (true = sol) ve dikey yeri (px, ekranın üstünden). */
+    var cardLeft: Boolean get() = b("cardLeft", false); set(v) = putB("cardLeft", v)
+    var cardY: Int get() = sp.getInt("cardY", -1); set(v) = sp.edit().putInt("cardY", v).apply()
     /** Perde modu: vardiya açıkken Martı'nın üstünü sade bir ekranla örter. */
     var cover: Boolean get() = b("cover", true); set(v) = putB("cover", v)
     /** Perde arka plan resmi: dosyanın tam yolu ("" = resim yok, düz zemin). */

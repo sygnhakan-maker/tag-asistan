@@ -80,6 +80,21 @@ object Earnings {
         return start + h * 3_600_000L
     }
 
+    /**
+     * Martı'ya ödenen tutardan paket türü: önce daha önce alınan paketlerin tutarı (±%3), yoksa olağan fiyat aralığı
+     * (3 saatlik ≤ ₺400, günlük ₺600–₺2.000, haftalık ≥ ₺3.000). Anlaşılmazsa null (sürücü seçer).
+     */
+    fun guessPkgType(amount: Double, last: Map<String, Double>): String? {
+        if (amount <= 0.0) return null
+        last.entries.firstOrNull { (_, a) -> a > 0 && abs(a - amount) <= a * 0.03 + 1.0 }?.let { return it.key }
+        return when {
+            amount <= 400.0 -> "3 saatlik"
+            amount in 600.0..2000.0 -> "günlük"
+            amount >= 3000.0 -> "haftalık"
+            else -> null
+        }
+    }
+
     /** "2 gün 5 sa kaldı" / "3 sa 10 dk kaldı" / "Bitti". */
     fun remaining(end: Long, now: Long): String {
         val m = (end - now) / 60_000L

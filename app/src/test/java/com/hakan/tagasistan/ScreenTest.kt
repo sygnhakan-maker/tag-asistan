@@ -127,9 +127,27 @@ class ScreenTest {
             val b = Bubble(ctx, {})
             b.setProgress(p); b.setMode(m)
             val v = b.viewForTest
+            (v.parent as? android.view.ViewGroup)?.removeView(v)
             row.addView(v, LinearLayout.LayoutParams(148, 148).apply { marginEnd = 16 })
         }
         assertPainted(draw(row, "baloncuk", 5 * 164 + 32, 180))
+    }
+
+    @Test fun isKarti() {
+        val col = Kit.vbox(ctx).apply { setPadding(16, 16, 16, 16) }
+        listOf(
+            Bubble.Card("Yeni teklif", "₺280", "KÂRLI İŞ", Ui.SUCCESS, "7,7 km · 36 TL/km · net ₺245",
+                "Yolcu 1,7 km uzakta · yolculuk 6 km", false, "Otomatik kabul: 2 sn · REDDET ile vazgeç", false, 0.6f),
+            Bubble.Card("Yeni teklif", "₺245", "KÂRLI İŞ", Ui.SUCCESS, "7,6 km · 32 TL/km · net ₺210",
+                "Yolcu 5,6 km uzakta · yolculuk 2 km", true, "Otomatik kabul yok: yolcu 5,6 km uzakta (sınır 4)", true, null),
+        ).forEach { c ->
+            val b = Bubble(ctx, {})
+            b.showOffer(c)
+            assertTrue(b.isExpanded)
+            (b.cardForTest.parent as? android.view.ViewGroup)?.removeView(b.cardForTest)
+            col.addView(b.cardForTest, LinearLayout.LayoutParams(568, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 24 })
+        }
+        assertPainted(draw(col, "is_karti", 600))
     }
 
     @Test fun raporGrafikleri() {

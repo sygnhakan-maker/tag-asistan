@@ -14,7 +14,7 @@ import org.json.JSONObject
  * haftalık paket yedi güne bölünür, öbür satırlar ödendiği dönemin gideridir.
  */
 object Expenses {
-    val CATEGORIES = listOf("Yemek", "Kahve", "Market", "Otopark", "Köprü/Otoyol", "Yakıt", "Martı", "Diğer")
+    val CATEGORIES = listOf("Yemek", "Kahve", "Market", "Otopark", "Köprü/Otoyol", "Yakıt", "Martı", "Transfer", "Diğer")
 
     private val rules: List<Pair<String, List<String>>> = listOf(
         "Martı" to listOf("MARTI"),
@@ -38,9 +38,10 @@ object Expenses {
 
     /**
      * Banka bildirimini inceler ([BankParser]).
-     *  - Kart harcaması → gider olarak kaydedilir (vardiya kapalıyken yalnız yakıt ve Martı ödemesi).
+     *  - Kart harcaması → gider olarak kaydedilir (vardiya kapalı olsa da: Enpara hesabı yalnız iş için kullanılıyor).
+     *    Martı'ya yapılan ödeme bilinen bir paket fiyatını tutuyorsa paket o türle kendiliğinden başlar.
      *  - Gelen para → kaydedilir ve son işlerden aynı tutarlısıyla eşleştirilir (havale ile ödendi).
-     *  - Giden transfer → sadece günlüğe yazılır (kişisel, gider sayılmaz).
+     *  - Giden transfer → gider olarak kaydedilir ("Transfer"; şahsiyse Giderler'den silinir).
      * Sesli söylenecek kısa bir cümle döner (yoksa null).
      */
     fun fromBankNotification(ctx: Context, pkg: String, raw: String): String? {
@@ -69,16 +70,16 @@ object Expenses {
             BankParser.Type.OUT_CARD -> {
                 if (amount == null) { Recorder.log(ctx, "BANKA", "Harcama, tutar okunamadı: $raw"); return null }
                 val note = tx.party ?: raw.take(120)
-                // Yakıt ve Martı paketi vardiyadan önce/sonra da alınır: vardiya kapalı olsa da kaydedilir
-                if (!Tracker.shiftActive && categorize(note) !in setOf("Yakıt", "Martı")) {
-                    Recorder.log(ctx, "BANKA", "Vardiya kapalı, harcama kaydedilmedi: ₺$amount · $note")
-                    return null
-                }
-                add(ctx, amount, categorize(note), note.take(120), "banka")
+                // v0.9.33: Enpara'dan gelen her harcama iş harcamasıdır, vardiya kapalıyken de kaydedilir
+                // (15.12 14:25: vardiyadan önceki ₺270 market harcaması kaydedilmemiş, elle girilmişti)
+                val cat = categorize(note)
+                add(ctx, amount, cat, note.take(120), "banka")
+                if (cat == "Martı") autoPackage(ctx, amount)
                 return null
             }
             BankParser.Type.OUT_TRANSFER -> {
-                Recorder.log(ctx, "BANKA", "Giden transfer: ₺${amount ?: "?"}" + (tx.party?.let { " · $it" } ?: "") + " (gider sayılmadı)")
+                if (amount == null) { Recorder.log(ctx, "BANKA", "Giden transfer, tutar okunamadı: $raw"); return null }
+                add(ctx, amount, "Transfer", (tx.party ?: raw.take(120)).take(120), "banka")
                 return null
             }
             BankParser.Type.OWN_DEPOSIT -> {
@@ -305,6 +306,25 @@ object Expenses {
     }
 
     val PKG_TYPES = listOf("3 saatlik", "günlük", "haftalık")
+
+    /**
+     * Karttan yakalanan Martı ödemesi: tutar bilinen bir paket fiyatını tutuyorsa paket kendiliğinden başlar
+     * (15.12 17:37: ₺999,99 günlük paket harcama olarak yazıldı ama tür seçilmediği için paket başlamadı).
+     */
+    private fun autoPackage(ctx: Context, amount: Double) {
+        val last = HashMap<String, Double>()
+        Store.readAll(ctx, Store.PKGS).forEach { o ->
+            val t = o.optString("type"); val a = o.optDouble("amount", 0.0)
+            if (t.isNotBlank() && a > 0) last[t] = a
+        }
+        val type = Earnings.guessPkgType(amount, last) ?: run {
+            Recorder.log(ctx, "PAKET", "Martı ödemesi ₺$amount: paket türü anlaşılamadı, Giderler'den seç")
+            return
+        }
+        val e = Store.readAll(ctx, FILE).lastOrNull { it.optString("category") == "Martı" && kotlin.math.abs(it.optDouble("amount") - amount) < 0.005 }
+            ?: return
+        setPackage(ctx, e.optLong("t"), amount, type)
+    }
 
     /**
      * Martı harcamasını paket alımı olarak işler: paket o tutar ve türle başlar.

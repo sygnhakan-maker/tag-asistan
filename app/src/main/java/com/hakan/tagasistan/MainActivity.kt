@@ -784,8 +784,8 @@ class MainActivity : Activity() {
             "teklif eşik kâr kârlı makul km uzak yolcu net") {
             "Makul ${f1(prefs.minNetPerKm)} · kârlı ${f1(prefs.goodNetPerKm)} TL/km · yolcu en çok ${f1(prefs.maxPickupKm)} km" },
         SetPage(P.ACCEPT, "Teklif ve yolculuk", "Teklif kabulü", Ico.Kind.CHECK,
-            "teklif kabul otomatik bildirim sıradaki") {
-            if (Features.MARTI_AUTOMATION) "Otomatik kabul ${onOff(prefs.autoAccept)} · sıradaki işler ${onOff(prefs.autoAcceptQueued)}"
+            "teklif kabul otomatik bildirim sıradaki kural yolcu mesafe yolculuk km ücret net iş kartı reddet") {
+            if (Features.MARTI_AUTOMATION) (if (prefs.autoAccept) "Otomatik kabul açık · " + AutoAccept.describe(prefs.autoRules) else "Otomatik kabul kapalı")
             else "Teklifi öne getir ${onOff(prefs.openOfferNotification)}" },
         SetPage(P.ARRIVE, "Teklif ve yolculuk", "Yolcuya varış", Ico.Kind.PIN,
             "adresteyim varış kod sesle mikrofon selfie araç fotoğraf kamera", automation = true) {
@@ -987,13 +987,39 @@ class MainActivity : Activity() {
     private fun pageAccept(col: LinearLayout) {
         col.addView(section("Teklif gelince"))
         col.addView(sw("Talep bildirimi gelince teklifi öne getir (ekran kapalıysa uyandırır)", prefs.openOfferNotification) { prefs.openOfferNotification = it })
-        if (Features.MARTI_AUTOMATION) {
-            col.addView(section("Otomatik kabul"))
-            col.addView(swConfirm("Kârlı ve makul işleri otomatik kabul et (vardiya açıkken)", prefs.autoAccept,
-                "Otomatik kabul, Martı'nın kabul butonuna senin yerine basar. Martı bunu fark ederse hesabın askıya alınabilir. Kabulden önce ${prefs.acceptDelaySec.roundToInt()} sn beklenir ve sesli söylenir; perdede GEÇ'e ya da baloncuğa dokunursan iptal olur. Sen ekrana dokunuyorsan ya da teklif değişirse basmaz. Açılsın mı?"
-            ) { prefs.autoAccept = it })
-            col.addView(sw("Yolculuk sürerken gelen sıradaki işleri de otomatik kabul et", prefs.autoAcceptQueued) { prefs.autoAcceptQueued = it })
+        col.addView(sw("Teklifi kenardaki iş kartında göster (KABUL ET / REDDET; perde iş kabul edilince açılır)", prefs.bubble) { prefs.bubble = it })
+        col.addView(tv("Kart ekranın sağına ya da soluna yapışır; sekmeyi sürükleyip bıraktığın kenarda kalır. Teklif ekrana " +
+            "geldiği ilk 1,5 sn ekran dokunmaya kapalıdır: başka uygulamada kaydırırken değen parmağın kararı bozmaz.",
+            12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
+        if (!Features.MARTI_AUTOMATION) return
+        col.addView(section("Otomatik kabul"))
+        val summary = tv("", 13f, false, dim).apply { setPadding(0, dp(6), 0, dp(4)) }
+        fun upd() { summary.text = if (prefs.autoAccept) "Şu an kabul edilenler: " + AutoAccept.describe(prefs.autoRules) else "Otomatik kabul kapalı: her teklifte kararı sen verirsin." }
+        col.addView(swConfirm("Otomatik kabul (vardiya açıkken, aşağıdaki kuralların HEPSİNE uyan işler)", prefs.autoAccept,
+            "Otomatik kabul, Martı'nın kabul butonuna senin yerine basar. Martı bunu fark ederse hesabın askıya alınabilir. Kabulden önce ${prefs.acceptDelaySec.roundToInt()} sn beklenir; iş kartında REDDET'e basarsan iptal olur. Teklif değişirse basmaz. Açılsın mı?"
+        ) { prefs.autoAccept = it; upd() })
+        col.addView(summary)
+        col.addView(section("Hangi işler"))
+        col.addView(sw("Kârlı işler (net ≥ ${f1(prefs.goodNetPerKm)} TL/km)", prefs.autoGood) { prefs.autoGood = it; upd() })
+        col.addView(sw("Makul işler (net ${f1(prefs.minNetPerKm)}–${f1(prefs.goodNetPerKm)} TL/km)", prefs.autoOk) { prefs.autoOk = it; upd() })
+        col.addView(sw("Yolculuk sürerken gelen sıradaki işler", prefs.autoAcceptQueued) { prefs.autoAcceptQueued = it; upd() })
+        col.addView(tv("Zarar işler ve çoklu duraklı işler hiçbir zaman otomatik kabul edilmez.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
+        col.addView(section("Sınırlar · 0 yazarsan sınır yok"))
+        fun field(title: String, v: Float, save: (Float) -> Unit) {
+            col.addView(label(title))
+            col.addView(num(v).also { e -> onText(e) { t -> (if (t.isBlank()) 0f else flt(t))?.let { save(it.coerceAtLeast(0f)); upd() } } })
         }
+        field("Yolcu en fazla kaç km uzakta (alışa gidilecek yol)", prefs.maxPickupKm) { prefs.maxPickupKm = it }
+        field("Yolculuk en az kaç km (yolcuyla gidilecek yol)", prefs.autoMinTripKm) { prefs.autoMinTripKm = it }
+        field("Yolculuk en fazla kaç km", prefs.autoMaxTripKm) { prefs.autoMaxTripKm = it }
+        field("Toplam yol en fazla kaç km (yolcuya + yolcuyla)", prefs.autoMaxTotalKm) { prefs.autoMaxTotalKm = it }
+        field("Ücret en az (TL)", prefs.autoMinFare) { prefs.autoMinFare = it }
+        field("Yakıt düşülünce cebe kalan en az (TL)", prefs.autoMinNetTl) { prefs.autoMinNetTl = it }
+        field("Net TL/km en az (kârlı / makul eşiğinin üstünde ayrı sınır)", prefs.autoMinNetPerKm) { prefs.autoMinNetPerKm = it }
+        field("Kabulden önce bekleme (sn, 1–10)", prefs.acceptDelaySec) { prefs.acceptDelaySec = it.coerceIn(1f, 10f) }
+        col.addView(tv("Kurala uymayan teklifte iş kartı nedenini yazar (ör. \"Otomatik kabul yok: yolcu 6,3 km uzakta (sınır 4)\"); " +
+            "istersen KABUL ET'e kendin basarsın.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
+        upd()
     }
 
     private fun pageArrive(col: LinearLayout) {

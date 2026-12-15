@@ -87,6 +87,21 @@ object Chat {
             x.contains("geliyormusun") || x.contains("yakın mı")
     }
 
+    /**
+     * Yolcu işi iptal etmek istiyor mu ("İptal edebilir miyiz", "iptal et lütfen", "vazgeçtim", "gerek kalmadı").
+     * 15.12 17:44: "İptql edebilir miyiz aciliyeyim var" mesajına yapay zekâ alakasız bir cevap yazdı.
+     */
+    fun asksCancel(s: String): Boolean {
+        val x = norm(s).replace(Regex("[^a-zçğıöşü ]"), "")
+        // "İptal etmeyin, geliyorum" iptal isteği değildir
+        if (Regex("ipt[a-zçğıöşü]{0,2}l etme").containsMatchIn(x)) return false
+        return Regex("ipt[a-zçğıöşü]{0,2}l").containsMatchIn(x) || x.contains("vazgeçtim") || x.contains("vazgectim") ||
+            x.contains("gerek kalmadı") || x.contains("gelmeyin") || x.contains("gelmeyiniz")
+    }
+
+    /** İptal isteyen yolcuya: iptali yolcu yapsın (sürücü iptal ederse iptal oranı bozulur). */
+    const val CANCEL_REPLY = "Sorun değil, uygulamadan siz iptal edebilirsiniz. İyi günler."
+
     /** Yolcu bir yer tarif ediyor gibi mi ("Migros'un önündeyim", "durağın karşısındayım")? */
     fun looksLikePlace(s: String): Boolean {
         val x = norm(s)

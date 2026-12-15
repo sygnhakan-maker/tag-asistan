@@ -54,6 +54,13 @@ class MartiAccessibilityService : AccessibilityService() {
     private var offerVisible = false
     private var offerVerdict: Verdict? = null
     private var offerMultiStop = false
+    /** Otomatik kabul açıkken bu teklifin kabul edilmeme sebebi (kurallardan); iş kartında yazar. */
+    private var offerNoAuto: String? = null
+    /**
+     * İş yokken perde açılabilir mi. Teklif gelince kapanır (teklif yan karttan yönetilir, perde iş kabul edilince
+     * açılır); baloncuğa basınca ya da iş başlayınca yeniden açılır.
+     */
+    private var coverIdleOk = true
     private var offerQueued = false
     private var skippedKey: String? = null
     private var unreadableOfferAt = 0L
@@ -125,6 +132,8 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Asistanın mesaj kutusuna en son yazdığı yazı (kutuda görülünce sürücünün yazısı sayılmaz). */
     private var typedByAssistant = ""
     private var lastPassengerMsgAt = 0L
+    /** Bu işin kabul mesajı (içinde varış süresi yazar) ne zaman gönderildi. */
+    private var kabulSentAt = 0L
     private var chatHintAt = 0L
     private var lastChatReadAt = 0L
     private var lastOcrAt = 0L
@@ -206,7 +215,10 @@ class MartiAccessibilityService : AccessibilityService() {
         runner.onEnd = { name, ok, why -> onFlowEnd(name, ok, why) }
         Tracker.restore(this)
         speaker = Speaker(this, { prefs.speechRate }, { prefs.discreet })
-        bubble = Bubble(this, { onBubbleTap() }, { openApp() }, { openApp() })
+        bubble = Bubble(this, { onBubbleTap() }, { openApp() }, { openApp() },
+            onAccept = { Recorder.log(this, "PERDE", "İş kartı: KABUL ET"); userAccept() },
+            onReject = { Recorder.log(this, "PERDE", "İş kartı: REDDET"); userSkip() },
+            onMoved = { l, y -> prefs.cardLeft = l; prefs.cardY = y }).apply { setDock(prefs.cardLeft, prefs.cardY) }
         cover = Cover(this, onPeek = { peek() }, onSwipe = { goMaps() },
             onOpenApp = { Recorder.log(this, "PERDE", "Düğme: Co-Pilot"); openApp() })
         cover?.onPress = { label, action -> coverPress(label, action) }
@@ -330,7 +342,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 val now = System.currentTimeMillis()
                 if (isMarti && now - ourClickAt > 1500) onUserTouchMarti(now)
                 // Haritalar'da "Navigasyonu kapat": asistanın kendi basışı da buraya düşer (rota akışı, az önceki basış)
-                if (isMaps && phase != Tracker.Phase.NONE &&
+                if (isMaps && phase != Tracker.Phase.NONE && !cancelPicking() && now - cancelScreenAt > 60_000 &&
                     (event.text.joinToString(" ") + " " + (event.contentDescription ?: "")).contains("Navigasyonu kapat", true)) {
                     val byDriver = now - ourClickAt > 1500 && !runner.isRunning(FLOW_ROUTE)
                     onRouteOwner(routeOwner.navClosed(now, byDriver,
@@ -578,6 +590,8 @@ class MartiAccessibilityService : AccessibilityService() {
                     ).toBundle()
                 } else null
                 martiLaunchAt = System.currentTimeMillis()
+                // Martı öne gelirken ekrandaki parmak (Instagram'da kaydırma) Martı'ya değmesin
+                if (phase == Tracker.Phase.NONE && prefs.bubble && KeepAwakeService.running) bubble?.shield(2500)
                 pi.send(this, 0, null, null, null, null, opts)
                 Recorder.log(this, "ASISTAN",
                     if (title.contains("açık tutmalısın", true)) "Martı 'açık tut' uyarısı verdi, Martı öne getirildi"
@@ -626,6 +640,17 @@ class MartiAccessibilityService : AccessibilityService() {
         skippedKey = null
         available = true
         peekUntil = 0L      // teklif gelince perde geri gelsin
+        // Alıştaki iş düşmüşken gelen teklif "sıradaki" değildir (15.12 17:47: "Bu talep artık geçerli değil" ekranında
+        // gelen yeni teklif sıradaki diye okundu): önce düşen iş kapanır.
+        if (phase == Tracker.Phase.PICKUP && !queuedSet && (MartiScreen.isRequestGone(texts) || now - requestGoneAt < 30_000)) {
+            cancelJob("talep düştü")
+            queued = null; queuedSet = false; queuedAddr = ""
+        }
+        if (phase == Tracker.Phase.NONE) {
+            // Teklif yan kartta: perde iş kabul edilince açılır. İlk anlarda ekran dokunmaya kapalı (o an değen parmak sayılmasın)
+            coverIdleOk = false
+            if (prefs.bubble) bubble?.shield(1500)
+        }
 
         val v = OfferParser.evaluate(offer, prefs)
         val queuedNow = phase != Tracker.Phase.NONE
@@ -657,12 +682,13 @@ class MartiAccessibilityService : AccessibilityService() {
 
         // Otomatik kabul kuralları
         cancelAccept()
-        var why: String? = null
-        if (!Features.MARTI_AUTOMATION || !prefs.autoAccept) why = "kapalı"
-        else if (!KeepAwakeService.running) why = "vardiya kapalı"
-        else if (v.level == Verdict.Level.BAD) why = "zarar iş"
-        else if (multiStop) why = "çoklu durak (mesafe belirsiz)"
-        else if (queuedNow && !prefs.autoAcceptQueued) why = "sıradaki iş (ayar kapalı)"
+        // Kurallar Ayarlar > Kabul'den (yolcu uzaklığı, yolculuk km'si, ücret, net, kârlı / makul)
+        val why: String? = when {
+            !Features.MARTI_AUTOMATION || !prefs.autoAccept -> "kapalı"
+            !KeepAwakeService.running -> "vardiya kapalı"
+            else -> AutoAccept.reject(v, prefs.autoRules, queuedNow, multiStop)
+        }
+        offerNoAuto = why?.takeIf { prefs.autoAccept && it != "kapalı" }
         // Not: teklif gelmeden ÖNCEKİ dokunuşlar artık engel değil (v0.6.1'de selfie sonrası "Yolculuğa Hazırım"a
         // basmak 51 TL/km'lik işi kaçırttı). Sadece geri sayım sırasında Martı'ya dokunursan kabul iptal olur.
         val auto = why == null
@@ -701,11 +727,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val r = Runnable {
             pendingAccept = null
             pendingAcceptKey = null
-            if (lastUserTouchAt > scheduledAt) {
-                Recorder.log(this, "ASISTAN", "Otomatik kabul iptal: sen dokundun")
-            } else {
-                doAccept(key)
-            }
+            doAccept(key)
             scheduleCover()
         }
         pendingAccept = r
@@ -732,6 +754,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** [expectedKey] verilirse ekrandaki teklif hâlâ o mu diye bakar; değiştiyse basmaz. */
     private fun doAccept(expectedKey: String?) {
+        bubble?.unshield()   // kaydırarak kabulde dokunuş kalkana gelmesin
         val root = martiRoot()
         if (expectedKey != null) {
             val now = OfferParser.parse(textsOf(root))
@@ -772,6 +795,7 @@ class MartiAccessibilityService : AccessibilityService() {
             .build()
         coverSuppressUntil = System.currentTimeMillis() + 1500
         cover?.hide()
+        bubble?.hide()   // kart kaydırmanın yolundaysa dokunuşu o almasın
         h.postDelayed({ scheduleCover() }, 1600)
         ourClickAt = System.currentTimeMillis()
         Recorder.log(this, "ASISTAN", "$what kaydırması yapılıyor $r")
@@ -817,10 +841,9 @@ class MartiAccessibilityService : AccessibilityService() {
         lastUserTouchAt = now
         martiTouchAt = now
         if (phase != Tracker.Phase.NONE && MartiScreen.isChat(mt())) noteDriverChat(now)
-        if (pendingAccept != null) {
-            cancelAccept()
-            Recorder.log(this, "ASISTAN", "Martı'ya dokundun, otomatik kabul iptal")
-        }
+        // v0.9.33: Martı'ya dokunmak otomatik kabulü artık iptal etmez (13.12 21:01: başka uygulamada kaydırmakta olan
+        // parmak, teklif ekrana gelince Martı'ya değdi ve kabul düştü). İptal yalnız iş kartındaki REDDET ile olur;
+        // Martı'da teklifi kendin kapatırsan ekrandaki teklif değiştiği için zaten basılmaz.
         if (now < peekUntil) peekUntil = now + PEEK_MS
     }
 
@@ -1131,6 +1154,9 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun startJob(v: Verdict?, why: String) {
         Tracker.onJobAccepted(this, v)
+        coverIdleOk = true
+        bubble?.collapse()
+        bubble?.unshield()
         // Çoklu duraklı işin teklif km'si eksik: km oranı öğrenilirken bu iş sayılmaz
         if (v != null && v === offerVerdict && offerMultiStop) Tracker.jobPut("multiStop", true)
         lastVerdict = null
@@ -1841,6 +1867,9 @@ class MartiAccessibilityService : AccessibilityService() {
      */
     private fun keepMapsFront(now: Long) {
         if (!Features.MARTI_AUTOMATION || !restOnMaps() || !restOnCover() || job.nearDone) return
+        // İptal ediliyor (sebep listesi ya da Martı'nın iptal ekranı): Haritalar öne çekilmez (15.12 18:01 kaydı:
+        // perdeden İşi iptal et'e basıldı, yarım saniye sonra Haritalar Martı'nın önüne alındı, iptal elle bitirildi)
+        if (cancelPicking() || now - cancelScreenAt < 60_000) return
         // Rota sürücüdeyse hangi ekranın önde duracağına o karar verir
         if (routeOwner.manual) return
         if (runner.busy || queue.running != null || queue.size > 0 || inCall() || martiNeedsUser) return
@@ -2351,8 +2380,15 @@ class MartiAccessibilityService : AccessibilityService() {
             t.done = true
             when (t.why) {
                 "kabul" -> {
-                    job.waitFrom = now; job.waitWhy = "kabul"
-                    Recorder.log(this, "YOLCULUK", "Kabul mesajına ${replyWaitMs() / 1000} sn cevap beklenecek, gelmezse aranacak")
+                    kabulSentAt = now
+                    // Yolcu bu işte zaten yazdıysa (kabul mesajından önce) "cevap yok" sayılıp aranmaz
+                    // (15.12 17:43: yolcu "Kaç dk gözüküyor" yazmıştı, yine de "yazmadı, aranacak" denip arandı)
+                    if (lastPassengerMsgAt > 0L) {
+                        Recorder.log(this, "YOLCULUK", "Yolcu bu işte zaten yazdı: kabul mesajından sonra arama yapılmayacak")
+                    } else {
+                        job.waitFrom = now; job.waitWhy = "kabul"
+                        Recorder.log(this, "YOLCULUK", "Kabul mesajına ${replyWaitMs() / 1000} sn cevap beklenecek, gelmezse aranacak")
+                    }
                 }
                 "yaklaşma", "adres" -> {
                     job.nearMsgSent = true
@@ -2723,7 +2759,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun clearConversation() {
         chatLog.clear(); seenMsgs.clear(); chatState.clear()
         chatLeftAt = 0L; driverChatOn = false; chatSeenAt = 0L; typedByAssistant = ""
-        lastPassengerMsgAt = 0L; chatHintAt = 0L
+        lastPassengerMsgAt = 0L; chatHintAt = 0L; kabulSentAt = 0L
         arrivedAt = 0L; callAttempts = 0; passengerCallActive = false
         passengerPhones.clear()
     }
@@ -2930,7 +2966,22 @@ class MartiAccessibilityService : AccessibilityService() {
             Recorder.log(this, "SOHBET", "Sohbette sen yazışıyorsun: kendiliğinden cevaplanmadı")
             return
         }
-        if (phase == Tracker.Phase.PICKUP && Chat.asksWhere(text)) { replyWhere(); return }
+        if (phase == Tracker.Phase.PICKUP && Chat.asksCancel(text)) {
+            Recorder.log(this, "SOHBET", "Yolcu iptal istiyor: iptali yolcunun yapması istenecek")
+            sendChat(Chat.CANCEL_REPLY, null, System.currentTimeMillis())
+            return
+        }
+        if (phase == Tracker.Phase.PICKUP && Chat.asksWhere(text)) {
+            // Kabul mesajı (içinde süre var) gönderilmek üzereyse ya da az önce gittiyse ikinci bir süre yazılmaz
+            // (15.12 17:43: 6 sn arayla "14 dk" ve "20 dk" yazıldı)
+            val kabulPending = queue.pending().any { it.kind == JobQueue.Kind.MSG && it.why == "kabul" } ||
+                queue.running?.let { it.kind == JobQueue.Kind.MSG && it.why == "kabul" && !it.done } == true
+            if (kabulPending || System.currentTimeMillis() - kabulSentAt < 45_000) {
+                Recorder.log(this, "SOHBET", "Süre sorusu: kabul mesajı süreyi zaten söylüyor, ayrıca cevaplanmadı")
+                return
+            }
+            replyWhere(); return
+        }
         if (Chat.isAck(text)) return
         if (Gemini.ready(prefs)) aiReply(text)
     }
@@ -3728,8 +3779,12 @@ class MartiAccessibilityService : AccessibilityService() {
             (top == MAPS && userMapsAt == 0L) ||
             (isCallScreen(top) && !ringing()) ||
             (selfieOn && top != null && top.contains("camera", true))
+        // v0.9.33: iş yokken gelen teklifte perde açılmaz, teklif yan kartta (KABUL ET / REDDET); perde iş kabul edilince
+        // açılır. İş yokken perdeyi baloncuk getirir. Kart kapalıysa (baloncuk ayarı) eskisi gibi perde açılır.
+        val offerOnCard = prefs.bubble && phase == Tracker.Phase.NONE && offerVisible && skippedKey != lastOfferKey
+        val idleBlocked = prefs.bubble && phase == Tracker.Phase.NONE && !selfieOn && (offerOnCard || !coverIdleOk)
         val want = Features.MARTI_AUTOMATION && prefs.cover && shift &&
-            now >= peekUntil && now >= coverSuppressUntil && !martiNeedsUser && topOk
+            now >= peekUntil && now >= coverSuppressUntil && !martiNeedsUser && topOk && !idleBlocked
         if (!selfieOn && c.selfieOpen) c.closeSelfie()
         if (want) {
             c.show()
@@ -3754,8 +3809,12 @@ class MartiAccessibilityService : AccessibilityService() {
         }
 
         // Baloncuk: perde kapalıyken görünür (basınca perde geri gelir)
-        if (prefs.bubble && shift && !c.isShown) { bubble?.show(); if (phase == Tracker.Phase.NONE && !offerVisible) showIdle() }
-        else bubble?.hide()
+        if (prefs.bubble && shift && !c.isShown) {
+            bubble?.show()
+            val card = if (offerVisible && skippedKey != lastOfferKey) offerCard(now) else null
+            if (card != null) bubble?.showOffer(card) else bubble?.collapse()
+            if (phase == Tracker.Phase.NONE && !offerVisible) showIdle()
+        } else { bubble?.collapse(); bubble?.hide() }
 
         // Geri sayım varken her saniye yenile; peek bitince geri gel
         h.removeCallbacks(coverRefresh)
@@ -3792,6 +3851,39 @@ class MartiAccessibilityService : AccessibilityService() {
             return "${(eta - passed).coerceAtLeast(1)} dk"
         }
         return legMin?.let { "$it dk" }
+    }
+
+    /** Yan karttaki teklif: ücret, km, net, yolcu uzaklığı, otomatik kabul geri sayımı ya da neden yapılmadığı. */
+    private fun offerCard(now: Long): Bubble.Card? {
+        val v = offerVerdict ?: return null
+        val color = when (v.level) {
+            Verdict.Level.GOOD -> Ui.SUCCESS
+            Verdict.Level.OK -> Ui.WARNING
+            Verdict.Level.BAD -> Ui.DANGER
+        }
+        val total = (prefs.acceptDelaySec * 1000).toDouble().coerceIn(1000.0, 10_000.0)
+        val left = (acceptAt - now).toDouble().coerceAtLeast(0.0)
+        val pick = v.offer.pickupKm
+        val far = pick != null && prefs.maxPickupKm > 0f && pick > prefs.maxPickupKm
+        val note = when {
+            pendingAccept != null -> "Otomatik kabul: ${Math.ceil(left / 1000).toInt()} sn · REDDET ile vazgeç"
+            offerMultiStop -> "Çoklu durak: mesafe belirsiz, kararı sen ver"
+            offerNoAuto != null -> "Otomatik kabul yok: $offerNoAuto"
+            !prefs.autoAccept -> "Otomatik kabul kapalı"
+            else -> ""
+        }
+        return Bubble.Card(
+            caption = if (offerQueued) "Sıradaki teklif" else "Yeni teklif",
+            fare = "₺${v.offer.fareTl.roundToInt()}",
+            level = v.label().uppercase(Locale("tr", "TR")),
+            color = color,
+            line = "${Verdict.fmtKm(v.offer.totalKm)} km · ${v.tlPerKm.roundToInt()} TL/km · net ₺${v.netTl.roundToInt()}",
+            pickup = pick?.let { "Yolcu ${Verdict.fmtKm(it)} km uzakta" + (v.offer.tripKm?.let { t -> " · yolculuk ${Verdict.fmtKm(t)} km" } ?: "") } ?: "",
+            pickupWarn = far,
+            note = note,
+            noteWarn = pendingAccept == null && note.isNotBlank(),
+            countdown = if (pendingAccept != null) (left / total).toFloat() else null,
+        )
     }
 
     private fun coverState(now: Long, top: String?): Cover.State {
@@ -4181,6 +4273,7 @@ class MartiAccessibilityService : AccessibilityService() {
         userMapsAt = 0L
         martiNeedsUser = false
         Recorder.log(this, "PERDE", "Baloncuk: perde geri geliyor")
+        coverIdleOk = true
         // v0.9.13: baloncuk yalnız perdeyi indirir, alttaki uygulamayı değiştirmez (14.12 05:50 kaydı: Martı öne
         // çekilince Haritalar'daki önizleme arkaya düştü, Başla'ya basılamadı). Perdenin duramadığı bir uygulama
         // üstteyse (Instagram gibi) perde inebilsin diye Martı öne alınır.
