@@ -11,8 +11,8 @@ android {
         applicationId = "com.hakan.tagasistan"
         minSdk = 26
         targetSdk = 34
-        versionCode = 65
-        versionName = "0.9.28"
+        versionCode = 66
+        versionName = "0.9.29"
     }
 
     // İmza anahtarı depoda durmaz: GitHub'daki gizli değerlerden (IMZA_ANAHTARI, IMZA_SIFRESI) derleme

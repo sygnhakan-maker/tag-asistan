@@ -159,5 +159,5 @@ object Gemini {
 
     const val REPORT_SYSTEM =
         "Sen bir Martı TAG sürücüsünün koçusun. Rapordaki rakamlara bakıp Türkçe, en çok 6 madde halinde kısa ve uygulanabilir yorum yap: " +
-        "kârlılık, boş km, saat başı kazanç, hangi işler iyi/kötüydü, bir sonraki vardiya için 2 somut öneri. Uydurma rakam kullanma."
+        "kârlılık (brüt = işlerden gelen para; net = brüt − yakılan yakıt − Martı payı − diğer giderler; depoya alınan yakıt gider değildir), boş km, saat başı net, hangi işler iyi/kötüydü, bir sonraki vardiya için 2 somut öneri. Uydurma rakam kullanma."
 }

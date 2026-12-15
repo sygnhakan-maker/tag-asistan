@@ -3830,7 +3830,8 @@ class MartiAccessibilityService : AccessibilityService() {
             }
             val left = ((acceptAt - now) / 1000.0).let { if (it < 0) 0.0 else it }
             val note = if (pendingAccept != null) "Otomatik kabul: ${Math.ceil(left).toInt()} sn" else ""
-            val offerNet = v.netTl
+            // Günün neti Martı payını zaten bütün olarak düşüyor: teklifin katkısı yalnız ücret − yakıt (paket payı iki kez düşülmesin)
+            val offerNet = v.offer.fareTl - v.fuelTl
             val offerMin = v.offer.totalMin
             val pick = lastOfferLegs.getOrNull(0)
             val drop = lastOfferLegs.getOrNull(1)
