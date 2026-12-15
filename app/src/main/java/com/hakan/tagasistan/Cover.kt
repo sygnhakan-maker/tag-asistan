@@ -77,6 +77,30 @@ class Cover(
         val cancelable: Boolean = false,
         /** İptal sebebi soruluyor: kart düğmeleri alt alta dizilir. */
         val cancelPicking: Boolean = false,
+        /** Teklif kartının bakışta okunan kısmı (doluysa çizilir). */
+        val glance: OfferGlance? = null,
+    )
+
+    /**
+     * Teklif kartında bakışta okunanlar: karar simgesi, tek büyük rakam (net), eşik çubuğu (net ₺/km'nin
+     * sınırlara göre yeri), yolcuya giden yolun bütün yola oranı ve otomatik kabulün kalan süresi.
+     */
+    data class OfferGlance(
+        val level: Verdict.Level,
+        val netTl: Double,
+        val fareTl: Double,
+        val km: Double,
+        val netPerKm: Double,
+        val minNetPerKm: Double,
+        val goodNetPerKm: Double,
+        val pickupKm: Double?,
+        val tripKm: Double?,
+        val pickupFar: Boolean,
+        /** Otomatik kabule kalan süre, 0..1 (yoksa null). */
+        val countdown: Float? = null,
+        /** Km, GPS'ten öğrenilen oranla düzeltildi. */
+        val kmAdjusted: Boolean = false,
+        val multiStop: Boolean = false,
     )
 
     companion object {
@@ -113,6 +137,8 @@ class Cover(
         private val SOFT_GREEN = Color.rgb(0x9C, 0xD3, 0xB4)
         val SOFT_AMBER = Color.rgb(0xDD, 0xC3, 0x8C)
         private val SOFT_RED = Color.rgb(0xE8, 0xA3, 0xA3)
+        /** Yolcu uzaksa yol çubuğundaki "yolcuya" parçası. */
+        private val WARNING_SOFT = Ui.withAlpha(Ui.WARNING, 210)
 
         /** Durum rengini koyu zeminde okunan açık tona çevirir (yazı için). Araç paneli de bunu kullanır. */
         fun softTone(c: Int): Int = when (c) {
@@ -139,6 +165,10 @@ class Cover(
     var totals: Earnings.Totals? = null
     /** Bu haftanın (Pzt–Paz) hesabı: perdede haftalık net olarak görünür. */
     var week: Earnings.Totals? = null
+    /** Bu haftanın gün gün neti (Pzt..Paz; gelmemiş gün null). */
+    var weekDays: List<Double?> = emptyList()
+    /** Günlük net hedef (0: yok). */
+    var target: Double = 0.0
 
     private var shownAt = 0L
     private var lastSig = ""
@@ -191,12 +221,13 @@ class Cover(
         h.postDelayed(fbHide, holdMs)
     }
 
-    private fun tv(size: Float, color: Int = FG, face: Typeface = Ui.REGULAR, shadow: Boolean = false) = TextView(ctx).apply {
-        textSize = size; setTextColor(color); typeface = face
-        // Kutular saydam olduğu için her yazı gölgeli: açık renkli duvar kâğıdında da okunur
+    /** Yazı rolü temadan ([Ui.Type]); perdede her yazı gölgeli (duvar kâğıdı üstünde de okunsun). */
+    private fun tv(type: Ui.Type, color: Int = FG, shadow: Boolean = false) = TextView(ctx).apply {
+        Ui.style(this, type, color)
         setShadowLayer(if (shadow) 6f else 4f, 0f, 1f, Color.argb(if (shadow) 150 else 190, 0, 0, 0))
         includeFontPadding = false
     }
+
 
     private fun mlp(top: Int = 0, bottom: Int = 0) = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -228,16 +259,16 @@ class Cover(
 
     // ------------------------------------------------------------ üst satır
 
-    private val clockTv = tv(84f, FG, Ui.LIGHT, shadow = true).apply {
+    private val clockTv = tv(Ui.Type.CLOCK, FG, shadow = true).apply {
         maxLines = 1; setSingleLine(true); letterSpacing = -0.02f
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
         setAutoSizeTextTypeUniformWithConfiguration(30, 84, 2, TypedValue.COMPLEX_UNIT_SP)
     }
-    private val dateTv = tv(15f, FG, Ui.MEDIUM, shadow = true).apply { gravity = Gravity.END; maxLines = 1 }
-    private val weatherTv = tv(14f, DIM, Ui.REGULAR, shadow = true).apply {
+    private val dateTv = tv(Ui.Type.STRONG, FG, shadow = true).apply { gravity = Gravity.END; maxLines = 1 }
+    private val weatherTv = tv(Ui.Type.LABEL, DIM, shadow = true).apply {
         gravity = Gravity.END; maxLines = 2; setPadding(0, dp(5), 0, 0)
     }
-    private val rainTv = tv(12.5f, FAINT, Ui.REGULAR, shadow = true).apply {
+    private val rainTv = tv(Ui.Type.CAPTION, FAINT, shadow = true).apply {
         gravity = Gravity.END; maxLines = 3; setPadding(0, dp(4), 0, 0)
     }
 
@@ -269,8 +300,8 @@ class Cover(
     /** Bildirim görünümlü kart: soluk çizgi simge + kaynak adı + kısa not. */
     private fun card(icon: Ico.Kind, label: String): CardViews {
         val dot = ImageView(ctx).apply { setImageDrawable(Ico(icon, DIM, 2f)) }
-        val labelTv = tv(13f, DIM, Ui.MEDIUM).apply { text = label; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-        val noteTv = tv(13f, FAINT).apply { maxLines = 1; gravity = Gravity.END }
+        val labelTv = tv(Ui.Type.LABEL, DIM).apply { text = label; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        val noteTv = tv(Ui.Type.CAPTION, FAINT).apply { maxLines = 1; gravity = Gravity.END }
         val head = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             addView(dot, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) })
@@ -292,51 +323,105 @@ class Cover(
         cornerRadius = dpf(30f)
     }
 
-    private fun titleTv() = tv(17f, FG, Ui.MEDIUM)
-    private fun bodyTv() = tv(15f, DIM).apply { setLineSpacing(dpf(4f), 1f); setPadding(0, dp(4), 0, 0) }
+    private fun titleTv() = tv(Ui.Type.HEADING, FG)
+    private fun bodyTv() = tv(Ui.Type.BODY, DIM).apply { setLineSpacing(dpf(4f), 1f); setPadding(0, dp(4), 0, 0) }
 
     // Ana kart: teklif / iş / durum
     private val mainC = card(Ico.Kind.WHEEL, "Durum")
     private val bigTv = titleTv()
     private val linesTv = bodyTv()
-    private val projTv = tv(15f, FG, Ui.MEDIUM).apply { setPadding(0, dp(8), 0, 0) }
-    private val payTv = tv(15f, FG, Ui.MEDIUM).apply { setPadding(0, dp(8), 0, 0) }
-    private val noteTv = tv(14f, SOFT_AMBER, Ui.REGULAR).apply { setPadding(0, dp(8), 0, 0) }
+    private val projTv = tv(Ui.Type.STRONG, FG).apply { setPadding(0, dp(8), 0, 0) }
+    private val payTv = tv(Ui.Type.STRONG, FG).apply { setPadding(0, dp(8), 0, 0) }
+    private val noteTv = tv(Ui.Type.LABEL, SOFT_AMBER).apply { setPadding(0, dp(8), 0, 0) }
     private val actionRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(14), 0, 0) }
     private val cardBtnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, 0) }
+    // Teklif: bakışta okunan kısım
+    private val verdictMark = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER }
+    private val heroTv = tv(Ui.Type.FIGURE_L, FG).apply { maxLines = 1 }
+    private val verdictTv = tv(Ui.Type.STRONG, FG).apply { maxLines = 1; setPadding(0, dp(4), 0, 0) }
+    private val deltaTv = tv(Ui.Type.FIGURE_S, FG).apply { maxLines = 1; gravity = Gravity.END }
+    private val fareTv = tv(Ui.Type.CAPTION, DIM).apply { maxLines = 1; setPadding(0, dp(10), 0, 0) }
+    private val scaleBar = Charts.ScaleBar(ctx)
+    private val scaleTv = tv(Ui.Type.FIGURE_S, FG).apply { maxLines = 1; gravity = Gravity.END }
+    private val legBar = Kit.SplitBar(ctx)
+    private val legTv = tv(Ui.Type.CAPTION, DIM).apply { maxLines = 1; setPadding(0, dp(6), 0, 0) }
+    private val countBar = Kit.SplitBar(ctx)
+    private val offerBox = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        visibility = View.GONE
+        val top = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(verdictMark, LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginEnd = dp(14) })
+            val col = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(heroTv); addView(verdictTv)
+            }
+            addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(deltaTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+        }
+        addView(top, mlp())
+        addView(fareTv, mlp())
+        val scaleRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(scaleBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(scaleTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(12) })
+        }
+        addView(scaleRow, mlp(top = 14))
+        addView(legBar, mlp(top = 14))
+        addView(legTv, mlp())
+        addView(countBar, mlp(top = 12))
+    }
+
     private val mainCard: LinearLayout = mainC.box.apply {
+        addView(offerBox)
         addView(bigTv); addView(linesTv); addView(projTv); addView(payTv); addView(noteTv)
         addView(actionRow); addView(cardBtnRow)
     }
 
     // Yazışma kartı
     private val chatC = card(Ico.Kind.BELL, "Yolcuyla yazışma")
-    private val chatTv = tv(15f, FG).apply { setLineSpacing(dpf(4f), 1f) }
+    private val chatTv = tv(Ui.Type.BODY, FG).apply { setLineSpacing(dpf(4f), 1f) }
     private val chatCard: LinearLayout = chatC.box.apply { visibility = View.GONE; addView(chatTv) }
 
     // Bugün kartı
     private val todayC = card(Ico.Kind.CHART, "Bugün")
     private val todayTitleTv = titleTv()
     private val todayBodyTv = bodyTv()
-    private val todayCard: LinearLayout = todayC.box.apply { addView(todayTitleTv); addView(todayBodyTv) }
+    private val todayRing = Charts.Ring(ctx, 52f, 6f)
+    private val todayPctTv = tv(Ui.Type.CAPTION, DIM).apply { gravity = Gravity.CENTER; maxLines = 1 }
+    private val todayRingBox = FrameLayout(ctx).apply {
+        addView(todayRing, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        addView(todayPctTv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+    }
+    private val weekBars = Charts.Bars(ctx, 64f)
+    private val todayCard: LinearLayout = todayC.box.apply {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(todayRingBox, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(14) })
+            val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; addView(todayTitleTv); addView(todayBodyTv) }
+            addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        addView(row)
+        addView(weekBars, mlp(top = 12))
+    }
 
     // Sıradaki iş ve reddedilen aramalar
     private val extraC = card(Ico.Kind.PHONE, "Sırada ve aramalar")
-    private val extraTv = tv(15f, DIM).apply { setLineSpacing(dpf(4f), 1f) }
+    private val extraTv = tv(Ui.Type.BODY, DIM).apply { setLineSpacing(dpf(4f), 1f) }
     private val extraCard: LinearLayout = extraC.box.apply { visibility = View.GONE; addView(extraTv) }
 
     // Kod kartı: dört hane göstergesi + yuvarlak tuşlar
     private val codeC = card(Ico.Kind.KEYPAD, "Kod girişi")
     private val codeTitleTv = titleTv().apply { text = "Yolcu kodu"; gravity = Gravity.CENTER }
-    private val codeStatusTv = tv(14f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
-    private val digitBoxes = List(4) { tv(22f, FG, Ui.MEDIUM).apply { gravity = Gravity.CENTER } }
+    private val codeStatusTv = tv(Ui.Type.LABEL, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
+    private val digitBoxes = List(4) { tv(Ui.Type.FIGURE_M, FG).apply { gravity = Gravity.CENTER } }
     private val digitRow = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
         setPadding(0, dp(14), 0, dp(10))
         digitBoxes.forEach { addView(it, LinearLayout.LayoutParams(dp(48), dp(48)).apply { setMargins(dp(7), 0, dp(7), 0) }) }
     }
     private val keyBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    private val sendTv = tv(16f, FG, Ui.MEDIUM).apply {
+    private val sendTv = tv(Ui.Type.BUTTON, FG).apply {
         text = "Gönder"; gravity = Gravity.CENTER
         background = Ui.pressable(ctx, KEY_PRIMARY, 28f, EDGE)
         setOnClickListener { guarded { sendCode() } }
@@ -369,7 +454,7 @@ class Cover(
 
     // ------------------------------------------------------------ alt satır
 
-    private fun pill() = tv(14f, FG, Ui.MEDIUM).apply {
+    private fun pill() = tv(Ui.Type.BUTTON, FG).apply {
         gravity = Gravity.CENTER; maxLines = 1
         // Yalnız simge: Müsait = yeşil direksiyon, Meşgul = sarı fincan, Harita = iğne
         background = Ui.pressable(ctx, PILL, 28f, EDGE)
@@ -400,7 +485,7 @@ class Cover(
         minimumHeight = dp(52)
         val icon = ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.LOCK, FG, 1.9f)) }
         addView(icon, LinearLayout.LayoutParams(dp(20), dp(20)))
-        addView(tv(12f, DIM, Ui.MEDIUM, shadow = true).apply {
+        addView(tv(Ui.Type.NAV, DIM, shadow = true).apply {
             text = "Martı için yukarı kaydır"; gravity = Gravity.CENTER; maxLines = 2
             setPadding(dp(4), dp(4), dp(4), 0)
         })
@@ -408,7 +493,7 @@ class Cover(
         setOnClickListener { guarded(onPeek) }
     }
     /** Düğme geri bildirimi: alt satırın hemen üstünde, her durumda görünür. */
-    private val fbTv = tv(14.5f, FG, Ui.MEDIUM, shadow = true).apply {
+    private val fbTv = tv(Ui.Type.STRONG, FG, shadow = true).apply {
         gravity = Gravity.CENTER; maxLines = 2
         setPadding(dp(14), dp(9), dp(14), dp(9))
         background = GradientDrawable().apply { setColor(Ui.withAlpha(Ui.SURFACE, 200)); setStroke(dp(1), EDGE); cornerRadius = dpf(20f) }
@@ -436,8 +521,8 @@ class Cover(
     // ------------------------------------------------------------ selfie
 
     // Selfie: ortası şeffaf pencere, altta kamera görünür (yüzünü görürsün), üst ve alt koyu bant
-    private val selfieTitle = tv(18f, FG, Ui.MEDIUM).apply { gravity = Gravity.CENTER }
-    private val selfieInfo = tv(14.5f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
+    private val selfieTitle = tv(Ui.Type.HEADING, FG).apply { gravity = Gravity.CENTER }
+    private val selfieInfo = tv(Ui.Type.BODY, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
     private val selfieBtns = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
     private var selfieActions: List<Btn> = emptyList()
     private val selfieLayer = LinearLayout(ctx).apply {
@@ -467,7 +552,7 @@ class Cover(
      * hemen soluna küçük, durum renginde ([color]) çizilir. Düğmenin kendisi renklenmez.
      */
     private fun roundButton(label: String, primary: Boolean, icon: Ico.Kind? = null, color: Int = 0,
-                            maxSp: Int = 16, onTap: () -> Unit) = tv(maxSp.toFloat(), FG, Ui.MEDIUM).apply {
+                            maxSp: Int = 16, onTap: () -> Unit) = tv(Ui.Type.BUTTON, FG).apply {
         text = if (icon == null) label else SpannableString("\u00A0\u00A0$label").apply {
             val d = Ui.icon(ctx, icon, iconTint(color), 18f, 2f)
             val align = if (Build.VERSION.SDK_INT >= 29) ImageSpan.ALIGN_CENTER else ImageSpan.ALIGN_BOTTOM
@@ -720,10 +805,12 @@ class Cover(
         val om = s.offerMin
         val proj = if (s.verdict.isNotBlank() && t != null && t.onlineMin > 0 && on != null && om != null && om > 0) {
             val after = (t.net + on) / ((t.onlineMin + om) / 60.0)
+            deltaUp = after >= t.netPerHour; deltaAfter = after
             "Kabul edersen saatlik netin ${money(t.netPerHour)} → ${money(after)}"
         } else ""
 
-        val sig = sigOf(s) + "|" + todayTitle + "|" + todayBody + "|" + todayNote + "|" + proj
+        if (proj.isBlank()) deltaUp = null
+        val sig = sigOf(s) + "|" + s.glance + "|" + weekDays + "|" + target + "|" + todayTitle + "|" + todayBody + "|" + todayNote + "|" + proj
         if (sig == lastSig) return
         lastSig = sig
 
@@ -733,26 +820,25 @@ class Cover(
         // Ana kart
         mainC.label.text = s.caption
         mainC.note.text = s.headNote
-        if (offer) {
+        val g = if (offer) s.glance else null
+        if (g != null) renderGlance(g, s, proj)
+        show(offerBox, g != null)
+        if (offer && g == null) {
             val txt = s.big + "  " + s.verdict
             val sp = SpannableString(txt)
             sp.setSpan(RelativeSizeSpan(0.53f), s.big.length, txt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             sp.setSpan(ForegroundColorSpan(soft(s.bigColor)), s.big.length, txt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            bigTv.textSize = 32f
-            bigTv.typeface = Typeface.DEFAULT_BOLD
-            bigTv.setTextColor(FG)
+            Ui.style(bigTv, Ui.Type.FIGURE_L, FG)
             bigTv.text = sp
         } else {
-            bigTv.textSize = 17f
-            bigTv.typeface = Ui.MEDIUM
-            bigTv.setTextColor(if (s.bigColor != FG) soft(s.bigColor) else FG)
+            Ui.style(bigTv, Ui.Type.HEADING, if (s.bigColor != FG) soft(s.bigColor) else FG)
             bigTv.text = s.big
         }
-        show(bigTv, s.big.isNotBlank())
+        show(bigTv, s.big.isNotBlank() && g == null)
         linesTv.text = s.lines.joinToString("\n")
         show(linesTv, s.lines.isNotEmpty())
         projTv.text = proj
-        show(projTv, proj.isNotBlank())
+        show(projTv, proj.isNotBlank() && g == null)
         payTv.text = s.pay
         payTv.setTextColor(if (s.payColor != FG) soft(s.payColor) else FG)
         show(payTv, s.pay.isNotBlank())
@@ -770,6 +856,21 @@ class Cover(
         todayTitleTv.text = todayTitle
         todayBodyTv.text = todayBody
         show(todayBodyTv, todayBody.isNotBlank())
+        // Hedef halkası ve haftanın gün gün neti
+        val tgt = target
+        val ringOn = t != null && tgt > 0
+        if (t != null && ringOn) {
+            val p = (t.net / tgt).toFloat()
+            todayRing.set(p, if (p >= 1f) SOFT_GREEN else Ui.withAlpha(Ui.SUCCESS, 220))
+            todayPctTv.text = "%${(p * 100).toInt().coerceIn(0, 999)}"
+        }
+        show(todayRingBox, ringOn)
+        val wd = weekDays
+        if (wd.size == 7 && wd.any { it != null && it != 0.0 }) {
+            val todayIdx = (java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7
+            weekBars.set(wd.map { it ?: 0.0 }, listOf("P", "S", "Ç", "P", "C", "C", "P"), todayIdx)
+            weekBars.visibility = View.VISIBLE
+        } else weekBars.visibility = View.GONE
         todayCard.visibility = View.VISIBLE
 
         // Sıradaki iş, reddedilen aramalar
@@ -779,6 +880,62 @@ class Cover(
         val newButtons = btnSig(s.shortcuts) + "#" + btnSig(s.cardButtons) + "#" + offer
         if (newButtons != lastButtonsSig) { lastButtonsSig = newButtons; rebuildButtons(s, offer) }
         regroup()
+        // Teklif: kartın kenarı kararın renginde (göz ucuyla da görülür)
+        if (g != null) mainCard.background = GradientDrawable().apply {
+            setColor(CARD); setStroke(dp(3), soft(levelColor(g.level))); cornerRadius = dpf(30f)
+        }
+    }
+
+    private fun levelColor(l: Verdict.Level) = when (l) {
+        Verdict.Level.GOOD -> GREEN
+        Verdict.Level.OK -> YELLOW
+        Verdict.Level.BAD -> RED
+    }
+
+    /** Saatlik nete etkisi: cümle yerine ok ve yeni değer. */
+    private var deltaUp: Boolean? = null
+    private var deltaAfter = 0.0
+
+    private fun renderGlance(g: OfferGlance, s: State, proj: String) {
+        val col = levelColor(g.level)
+        val tone = soft(col)
+        val icon = when (g.level) {
+            Verdict.Level.GOOD -> Ico.Kind.CHECK
+            Verdict.Level.OK -> Ico.Kind.ALERT
+            Verdict.Level.BAD -> Ico.Kind.CLOSE
+        }
+        verdictMark.setImageDrawable(Ui.icon(ctx, icon, tone, 30f, 2.6f))
+        verdictMark.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.withAlpha(col, 60)) }
+        verdictMark.contentDescription = s.verdict
+        heroTv.text = money(g.netTl)
+        heroTv.setTextColor(if (g.netTl < 0) SOFT_RED else FG)
+        verdictTv.text = if (g.multiStop) "Çoklu durak · kararı sen ver" else "${s.verdict} · net"
+        verdictTv.setTextColor(tone)
+        // Saatlik nete etkisi
+        if (deltaUp != null && proj.isNotBlank()) {
+            deltaTv.text = (if (deltaUp == true) "↑ " else "↓ ") + money(deltaAfter) + "/sa"
+            deltaTv.setTextColor(if (deltaUp == true) SOFT_GREEN else SOFT_RED)
+            deltaTv.visibility = View.VISIBLE
+        } else deltaTv.visibility = View.GONE
+        fareTv.text = listOfNotNull(
+            "ücret ${money(g.fareTl)}",
+            (if (g.multiStop) "en az " else "") + Verdict.fmtKm(g.km) + " km" + (if (g.kmAdjusted) " (GPS'e göre)" else ""),
+        ).joinToString(" · ")
+        scaleBar.set(g.netPerKm, g.minNetPerKm, g.goodNetPerKm)
+        scaleTv.text = "${Math.round(g.netPerKm)} ₺/km"
+        val pk = g.pickupKm ?: 0.0; val tk = g.tripKm ?: 0.0
+        if (pk + tk > 0) {
+            legBar.set(pk.toFloat() to (if (g.pickupFar) WARNING_SOFT else Ui.withAlpha(Ui.FG, 90)), tk.toFloat() to Ui.withAlpha(Ui.ACCENT, 200))
+            legTv.text = (if (g.pickupKm != null) "yolcuya ${Verdict.fmtKm(pk)} km" + (if (g.pickupFar) " · uzak" else "") + " · " else "") +
+                "yolculuk ${Verdict.fmtKm(tk)} km"
+            legTv.setTextColor(if (g.pickupFar) SOFT_AMBER else DIM)
+            legBar.visibility = View.VISIBLE; legTv.visibility = View.VISIBLE
+        } else { legBar.visibility = View.GONE; legTv.visibility = View.GONE }
+        val cd = g.countdown
+        if (cd != null) {
+            countBar.set(cd.coerceIn(0f, 1f) to tone, (1f - cd.coerceIn(0f, 1f)) to Ui.SURFACE3)
+            countBar.visibility = View.VISIBLE
+        } else countBar.visibility = View.GONE
     }
 
     private fun setPill(p: TextView, b: Btn?) {
@@ -897,9 +1054,9 @@ class Cover(
             val r = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
             row.forEach { k ->
                 val v = when (k) {
-                    "Sil" -> tv(15f, FG, Ui.MEDIUM).apply { text = k; gravity = Gravity.CENTER }
-                    "Vazgeç" -> tv(14f, DIM, Ui.MEDIUM).apply { text = k; gravity = Gravity.CENTER; maxLines = 1 }
-                    else -> tv(28f, FG, Ui.REGULAR).apply { text = k; gravity = Gravity.CENTER }
+                    "Sil" -> tv(Ui.Type.BUTTON, FG).apply { text = k; gravity = Gravity.CENTER }
+                    "Vazgeç" -> tv(Ui.Type.LABEL, DIM).apply { text = k; gravity = Gravity.CENTER; maxLines = 1 }
+                    else -> tv(Ui.Type.FIGURE_M, FG).apply { text = k; gravity = Gravity.CENTER }
                 }
                 v.background = Ui.pressable(ctx, KEY, 36f)
                 v.setOnClickListener { guarded { key(k) } }

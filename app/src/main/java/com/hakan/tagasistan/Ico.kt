@@ -18,7 +18,7 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
         WHEEL, CHART, FUEL, SLIDERS, PHONE, NAV, KEYPAD, PIN, CHECK, CLOSE, SPEAKER, PLAY, STOP,
         CASH, DOWNLOAD, SHARE, TRASH, IMAGE, SHIELD, BELL, CLOCK, ROUTE, DOT,
         SUN, MOON, CLOUD, PARTLY, RAIN, SNOW, FOG, STORM, BACKSPACE, UP, LOCK, CUP,
-        SPARK, FILE, INFO, CHEVRON, BACK,
+        SPARK, FILE, INFO, CHEVRON, BACK, ALERT,
     }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -132,6 +132,7 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
             }
             Kind.CHECK -> poly(c, false, 5f, 12.5f, 10f, 17.5f, 19f, 7f)
             Kind.CLOSE -> { line(c, 6f, 6f, 18f, 18f); line(c, 18f, 6f, 6f, 18f) }
+            Kind.ALERT -> { line(c, 12f, 5f, 12f, 13.5f); c.drawCircle(12f, 18.5f, 1.4f, fill) }
             Kind.SPEAKER -> {
                 poly(c, true, 4f, 9.5f, 7.5f, 9.5f, 12f, 5.5f, 12f, 18.5f, 7.5f, 14.5f, 4f, 14.5f)
                 c.drawArc(RectF(10f, 8f, 18f, 16f), -50f, 100f, false, stroke)

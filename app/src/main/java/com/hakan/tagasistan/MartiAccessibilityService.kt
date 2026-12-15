@@ -150,6 +150,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     // --- Meşgul / Müsait ve fotoğraf istekleri
     /** true = Müsait, false = Meşgul, null = bilinmiyor (Martı bunu ekranda yazmıyor, olaylardan çıkarılır). */
+    private var autoTargetTried = false
     private var available: Boolean? = null
         set(v) { field = v; Tracker.martiAvailable = v }   // "Müsait değil"ken gidilen yol boş km sayılmaz
     private var statusSetAt = 0L   // durumu en son biz değiştirdik (ekran okuması bunu hemen ezmesin)
@@ -713,6 +714,11 @@ class MartiAccessibilityService : AccessibilityService() {
         h.postDelayed(r, delay)
         Recorder.log(this, "ASISTAN", "Otomatik kabul ${delay / 1000.0} sn sonra")
         scheduleCover()
+        // Perdedeki geri sayım çubuğu kısalsın: kabul bekledikçe yarım saniyede bir yenilenir
+        val tick = object : Runnable {
+            override fun run() { if (pendingAccept === r) { scheduleCover(); h.postDelayed(this, 500) } }
+        }
+        h.postDelayed(tick, 500)
     }
 
     private fun cancelAccept() {
@@ -3850,6 +3856,16 @@ class MartiAccessibilityService : AccessibilityService() {
                 ),
                 headNote = if (offerMultiStop && note.isBlank()) "Çoklu durak: kararı sen ver" else note,
                 verdict = v.label(), offerNet = offerNet, offerMin = offerMin,
+                glance = Cover.OfferGlance(
+                    level = v.level, netTl = v.netTl, fareTl = v.offer.fareTl, km = v.realKm,
+                    netPerKm = v.netPerKm, minNetPerKm = prefs.minNetPerKm.toDouble(), goodNetPerKm = prefs.goodNetPerKm.toDouble(),
+                    pickupKm = v.offer.pickupKm, tripKm = v.offer.tripKm, pickupFar = v.pickupTooFar,
+                    countdown = if (pendingAccept != null) {
+                        val total = (prefs.acceptDelaySec * 1000).toDouble().coerceIn(1000.0, 10_000.0) / 1000.0
+                        (left / total).toFloat()
+                    } else null,
+                    kmAdjusted = v.kmAdjusted, multiStop = offerMultiStop,
+                ),
                 cardButtons = listOf(
                     Cover.Btn("Kabul et", Ico.Kind.CHECK, Cover.GREEN) { userAccept() },
                     Cover.Btn("Geç", Ico.Kind.CLOSE, Cover.GRAY) { userSkip() },
@@ -4028,6 +4044,15 @@ class MartiAccessibilityService : AccessibilityService() {
                 val d = Reports.today(this)
                 cover?.totals = d
                 cover?.week = Reports.week(this)
+                // Günlük hedef: elle verilmediyse ilk seferde geçmişten otomatik çıkarılır
+                if (prefs.effectiveDailyTarget <= 0f && !autoTargetTried) { autoTargetTried = true; Reports.updateAutoTarget(this) }
+                val target = prefs.effectiveDailyTarget
+                cover?.target = target.toDouble()
+                cover?.weekDays = try {
+                    val ws = Reports.weekStart(); val now2 = System.currentTimeMillis()
+                    Reports.daily(this, ws, 7).mapIndexed { i, t -> if (ws + i * 86_400_000L > now2) null else t.net }
+                } catch (_: Exception) { emptyList() }
+                bubble?.setProgress(if (target > 0f) (d.net / target).toFloat() else null)
                 "Bugün ${Earnings.money(d.net)} net · ${d.jobsDone} iş"
             } catch (_: Exception) { "" }
         }
