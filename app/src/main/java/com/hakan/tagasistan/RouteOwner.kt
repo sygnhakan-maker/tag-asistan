@@ -235,4 +235,30 @@ object AutoCall {
 
     fun skipAfterPassengerMsg(byDriver: Boolean, passengerMsgAt: Long, flowStartAt: Long): Boolean =
         !byDriver && passengerMsgAt > 0L && flowStartAt > 0L && passengerMsgAt >= flowStartAt
+
+    /** Bu mesafenin altında yaklaşma mesajı süre / mesafe vermez. */
+    const val NEAR_NO_DISTANCE_M = 200.0
+
+    /**
+     * Yaklaşma mesajı. 16.12 01:16 kaydı: yolcuya 150 m kalmışken "yaklaşık 350 metre kaldı" yazıldı (eşik yazılıyordu).
+     * Haritalar'dan okunan gerçek mesafe ([meters]) eşikle sınırlanıp 50 m'ye yuvarlanır; 200 m altında ya da mesafe
+     * okunamadıysa sayı verilmez.
+     */
+    fun nearText(meters: Double?, thresholdM: Double): String {
+        val d = meters?.takeIf { it > 0.0 }?.let { minOf(it, thresholdM) }
+        if (d == null || d < NEAR_NO_DISTANCE_M) return "Merhaba, birazdan oradayım."
+        val r = Math.round(d / 50.0) * 50
+        return "Merhaba, sizi almama yaklaşık $r metre kaldı."
+    }
+
+    /**
+     * Yaklaşma mesajı gitti: "cevap gelmezse ara" beklemesi kurulmasın mı? Sebebi döner (kurulacaksa null).
+     * 16.12 00:31:05 ve 01:16:15 kayıtları: yolcu mesaj gönderilirken zaten yazmıştı, yine de "20 sn cevap beklenecek,
+     * gelmezse aranacak" yazıldı; otomatik arama bu işte kapalıyken ([noAutoCall]) de aynı satır yazılıyordu.
+     */
+    fun nearWaitSkip(passengerMsgAt: Long, nearAt: Long, noAutoCall: Boolean): String? = when {
+        noAutoCall -> "otomatik arama bu işte kapalı"
+        passengerMsgAt > 0L && nearAt > 0L && passengerMsgAt >= nearAt -> "yolcu yaklaşma sırasında zaten yazdı"
+        else -> null
+    }
 }

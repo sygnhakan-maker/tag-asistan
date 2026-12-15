@@ -56,7 +56,8 @@ object Expenses {
                 Store.append(ctx, INCOME, JSONObject().put("t", now).put("amount", amount).put("from", tx.party ?: "")
                     .put("raw", raw).put("pkg", pkg))
                 val job = matchJob(ctx, amount, now)
-                val who = tx.party?.let { " · $it" } ?: ""
+                // 16.12 kaydı: gönderenin tam adı kayda açık yazılıyordu; kayıtta yalnız baş harfleri (veride tam ad kalır)
+                val who = tx.party?.let { " · ${Recorder.maskName(it)}" } ?: ""
                 return if (job != null) {
                     Store.append(ctx, PAYMENTS, JSONObject().put("t", now).put("amount", amount)
                         .put("job", job).put("from", tx.party ?: ""))
@@ -126,7 +127,8 @@ object Expenses {
         val o = JSONObject().put("t", System.currentTimeMillis()).put("amount", amount)
             .put("category", category).put("note", note).put("source", source)
         Store.append(ctx, FILE, o)
-        Recorder.log(ctx, "HARCAMA", "₺$amount · $category · $note")
+        // 16.12 kaydı: giden transferde not alıcının tam adıdır; kayda yalnız baş harfleri yazılır
+        Recorder.log(ctx, "HARCAMA", "₺$amount · $category · " + if (category == "Transfer" && source == "banka") Recorder.maskName(note) else note)
     }
 
     /**

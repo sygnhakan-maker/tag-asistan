@@ -60,7 +60,23 @@ object Recorder {
     private val balanceRe = Regex("""(bakiye(?:si|niz)?\s*:?\s*)[\d.,]+""", RegexOption.IGNORE_CASE)
     private val cardRe = Regex("""(\d{4})(\s*ile biten)""", RegexOption.IGNORE_CASE)
     private val mailRe = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
-    private val plateRe = Regex("""\b(?:0[1-9]|[1-7]\d|8[01])[A-Z]{1,3}\d{2,4}\b""")
+    // 16.12 kaydı: boşluklu plakalar ("34 ABC 123") maskelenmiyordu (araç bilgisi [YZ] / [SOHBET] / [SES] satırlarında açık
+    // kaldı); ters yönde arama ekranındaki bir düğme adı plaka sanıldı. Desen artık Türk plakasının biçimine uyar:
+    // il kodu 01–81, plakada kullanılan harfler (Ç Ğ İ Ö Ş Ü Q W X yok), harf sayısına göre rakam sayısı
+    // (1 harf: 4–5 rakam, 2 harf: 3–4, 3 harf: 2–3), boşluk ya da tire isteğe bağlı, iki yanda harf / rakam yok;
+    // "50 TL 100", "12 KM 300" gibi tutar / mesafe yazıları plaka sayılmaz.
+    private const val PL = "ABCDEFGHIJKLMNOPRSTUVYZ"
+    private val plateRe = Regex(
+        """(?<![\p{L}\p{N}])(?:0[1-9]|[1-7]\d|8[01])[ \-]?(?!(?:TL|KM)[ \-]?\d)(?:[$PL][ \-]?\d{4,5}|[$PL]{2}[ \-]?\d{3,4}|[$PL]{3}[ \-]?\d{2,3})(?![\p{L}\p{N}])""")
+    // 16.12 kaydı (önceki rapordaki #8): banka bildiriminde gönderen / alıcının tam adı kayda açık yazılıyordu
+    private val bankNameRe = Regex(
+        """((?:tarihinde|hesabınızdan|hesabınıza)\s+)([\p{L}][\p{L} .]*?)(\s+(?:tarafından|adlı göndericiden|adlı kişiden|adlı gönderici|adlı alıcıya))""",
+        RegexOption.IGNORE_CASE)
+
+    /** Kişi adı kayıtta yalnız baş harfleriyle: "Ayşe Yılmaz" → "A*** Y***". */
+    fun maskName(name: String): String =
+        name.trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
+            .joinToString(" ") { it.take(1) + "***" }
 
     fun mask(s: String): String = s
         .replace(ibanRe, "TR** **** (gizlendi)")
@@ -71,6 +87,7 @@ object Recorder {
         .replace(balanceRe) { it.groupValues[1] + "***" }
         .replace(cardRe) { "****" + it.groupValues[2] }
         .replace(mailRe, "(e-posta gizlendi)")
+        .replace(bankNameRe) { it.groupValues[1] + maskName(it.groupValues[2]) + it.groupValues[3] }
         .replace(plateRe, "(plaka gizlendi)")
 
     /**

@@ -78,6 +78,8 @@ class MartiAccessibilityService : AccessibilityService() {
     private var lateSkipAt = 0L
     private var lateSkipKey: String? = null
     private var acceptAt = 0L
+    /** Otomatik kabulün kurulduğu an (16.12 kaydı: daha önce başlamış baloncuk dokunuşu iptal saymasın diye). */
+    private var acceptSetAt = 0L
     private var lastUserTouchAt = 0L
     /** Sürücü Martı'nın kendi ekranına en son ne zaman elle dokundu (perde düğmeleri sayılmaz). */
     private var martiTouchAt = 0L
@@ -240,7 +242,7 @@ class MartiAccessibilityService : AccessibilityService() {
         runner.unblock = { f, s, why -> unblockStep(f, s, why) }
         Tracker.restore(this)
         speaker = Speaker(this, { prefs.speechRate }, { prefs.discreet })
-        bubble = Bubble(this, { onBubbleTap() }, { openApp() }, { openApp() },
+        bubble = Bubble(this, { downAt -> onBubbleTap(downAt) }, { openApp() }, { openApp() },
             onAccept = { Recorder.log(this, "PERDE", "İş kartı: KABUL ET"); userAccept() },
             onReject = { Recorder.log(this, "PERDE", "İş kartı: REDDET"); userSkip() },
             onMoved = { l, y -> prefs.cardLeft = l; prefs.cardY = y }).apply { setDock(prefs.cardLeft, prefs.cardY) }
@@ -847,6 +849,7 @@ class MartiAccessibilityService : AccessibilityService() {
         }
         pendingAccept = r
         pendingAcceptKey = key
+        acceptSetAt = scheduledAt
         acceptAt = scheduledAt + delay
         h.postDelayed(r, delay)
         Recorder.log(this, "ASISTAN", "Otomatik kabul ${delay / 1000.0} sn sonra")
@@ -2202,7 +2205,8 @@ class MartiAccessibilityService : AccessibilityService() {
         val eta = legMin?.takeIf { !legFromQueue && now - jobFlowAt < 3 * 60_000 } ?: v?.etaMin
         if (Features.MARTI_AUTOMATION && !routeOwner.manual && AutoCall.nearAtStart(v?.km, eta, prefs.arriveMeters)) {
             nearReached("Başlangıçta yolcu zaten yakın (" + (v?.km?.let { "${(it * 1000).roundToInt()} m" } ?: "?") +
-                (eta?.let { " · $it dk" } ?: "") + ", eşik ${prefs.arriveMeters.roundToInt()} m): kabul mesajı yerine yaklaşma akışı")
+                (eta?.let { " · $it dk" } ?: "") + ", eşik ${prefs.arriveMeters.roundToInt()} m): kabul mesajı yerine yaklaşma akışı",
+                v?.km?.let { it * 1000 })
             return
         }
         when (prefs.acceptMode) {
@@ -2225,11 +2229,12 @@ class MartiAccessibilityService : AccessibilityService() {
         if (routeOwner.manual) return
         val km = Nav.freshKm(job.navAt + 3000, now, 20_000) ?: return
         if (km * 1000 > prefs.arriveMeters) return
-        nearReached("Haritalar'a göre yolcuya ${(km * 1000).roundToInt()} m kaldı (eşik ${prefs.arriveMeters.roundToInt()} m)")
+        nearReached("Haritalar'a göre yolcuya ${(km * 1000).roundToInt()} m kaldı (eşik ${prefs.arriveMeters.roundToInt()} m)", km * 1000)
     }
 
     /** Yolcuya yaklaşıldı (işte bir kez): mesaj → Adresteyim → cevap gelmezse arama. */
-    private fun nearReached(why: String) {
+    /** [meters]: Haritalar'dan okunan gerçek kalan mesafe (okunamadıysa null), yaklaşma mesajına yazılır. */
+    private fun nearReached(why: String, meters: Double? = null) {
         if (job.nearDone || arrived || arriveStarted || !Features.MARTI_AUTOMATION || routeOwner.manual) return
         job.nearDone = true
         Recorder.log(this, "YOLCULUK", why)
@@ -2244,16 +2249,16 @@ class MartiAccessibilityService : AccessibilityService() {
         job.waitFrom = 0L
         queue.remove { it.kind == JobQueue.Kind.CALL && !it.byDriver || (it.kind == JobQueue.Kind.MSG && it.why == "kabul") }
         // Sıra: mesaj → Adresteyim → cevap gelmezse arama (bkz. [messageFlow], [onJobTick]). Kod kartını sürücü açar.
-        nearContact(auto = true)
+        nearContact(auto = true, meters = meters)
         if (prefs.autoArrive) enqueue(JobQueue.Kind.ARRIVE, "yaklaşma")
     }
 
     /** Yaklaşınca (ya da sürücü Adresteyim'e basınca) yolcuya mesaj; cevap gelmezse aranır. */
-    private fun nearContact(auto: Boolean) {
+    private fun nearContact(auto: Boolean, meters: Double? = null) {
         if (job.nearMsgSent || prefs.acceptMode == Prefs.ACCEPT_NONE) return
-        val m = (prefs.arriveMeters / 10f).roundToInt() * 10
+        // 16.12 kaydı: 150 m kala "yaklaşık 350 metre kaldı" yazıldı (eşik yazılıyordu); gerçek mesafe yazılır (bkz. [AutoCall.nearText])
         enqueue(JobQueue.Kind.MSG, if (auto) "yaklaşma" else "adres",
-            text = if (auto) "Merhaba, sizi almama yaklaşık $m metre kaldı." else "Adrese geldim, sizi bekliyorum.", chip = "Adrese geldim.")
+            text = if (auto) AutoCall.nearText(meters, prefs.arriveMeters.toDouble()) else "Adrese geldim, sizi bekliyorum.", chip = "Adrese geldim.")
     }
 
     /** İş kabul edildi (ya da sıradaki iş başladı): önce rota, sonra ayara göre mesaj ya da arama. */
@@ -2645,8 +2650,15 @@ class MartiAccessibilityService : AccessibilityService() {
                 }
                 "yaklaşma", "adres" -> {
                     job.nearMsgSent = true
-                    job.waitFrom = now; job.waitWhy = "yaklaşma"
-                    Recorder.log(this, "YOLCULUK", "Yaklaşma mesajına ${replyWaitMs() / 1000} sn cevap beklenecek, gelmezse aranacak")
+                    // 16.12 kaydı: yolcu zaten yazmışken / otomatik arama kapalıyken de "cevap gelmezse aranacak" kuruluyordu
+                    val no = AutoCall.nearWaitSkip(lastPassengerMsgAt, t.createdAt, noAutoCall)
+                    if (no != null) {
+                        job.waitFrom = 0L
+                        Recorder.log(this, "YOLCULUK", "Yaklaşma mesajı gitti, cevap beklenmeyecek ($no): arama yapılmayacak")
+                    } else {
+                        job.waitFrom = now; job.waitWhy = "yaklaşma"
+                        Recorder.log(this, "YOLCULUK", "Yaklaşma mesajına ${replyWaitMs() / 1000} sn cevap beklenecek, gelmezse aranacak")
+                    }
                 }
             }
         }) + tidySteps("mesaj"), onFail = { st -> Recorder.log(this, "SOHBET", "Mesaj akışı durdu: $st") })
@@ -2751,6 +2763,9 @@ class MartiAccessibilityService : AccessibilityService() {
         ) + tidySteps("mesaj okundu"))
     }
 
+    /** Son kısa sürede sıraya konan cevaplar (tekrar gönderilmesin diye, bkz. [Reply.isRepeat]). */
+    private val recentReplies = mutableListOf<Pair<String, Long>>()
+
     /** Yolcuya mesaj (yapay zekâ cevabı, "neredesiniz" cevabı): sıraya girer, kaybolmaz. */
     private fun sendChat(text: String, chip: String?, askedAt: Long) {
         // Yolcunun mesajından sonra görüşme olduysa cevap bayattır: konu telefonda konuşuldu (14.12 20:27 kaydı)
@@ -2763,7 +2778,14 @@ class MartiAccessibilityService : AccessibilityService() {
             Recorder.log(this, "SOHBET", "Cevap gönderilmedi (sohbette sen yazışıyorsun): $text")
             return
         }
-        enqueue(JobQueue.Kind.MSG, "cevap", text = text, chip = chip)
+        // 16.12 kaydı: aynı araç bilgisi 6 sn arayla iki kez gönderildi. Aynı / neredeyse aynı cevap kısa sürede tekrar gitmez.
+        val now = System.currentTimeMillis()
+        recentReplies.removeAll { now - it.second > Reply.REPEAT_MS }
+        if (Reply.isRepeat(text, recentReplies, now)) {
+            Recorder.log(this, "SOHBET", "Cevap gönderilmedi (az önce aynısı gönderildi / sırada): $text")
+            return
+        }
+        if (enqueue(JobQueue.Kind.MSG, "cevap", text = text, chip = chip)) recentReplies += text to now
     }
 
     /**
@@ -3083,6 +3105,7 @@ class MartiAccessibilityService : AccessibilityService() {
         chatLog.clear(); seenMsgs.clear(); chatState.clear()
         chatLeftAt = 0L; driverChatOn = false; chatSeenAt = 0L; typedByAssistant = ""
         lastPassengerMsgAt = 0L; chatHintAt = 0L; kabulSentAt = 0L
+        aiBuf.clear(); h.removeCallbacks(aiFlush); recentReplies.clear()
         arrivedAt = 0L; callAttempts = 0; passengerCallActive = false
         passengerPhones.clear()
     }
@@ -3274,7 +3297,10 @@ class MartiAccessibilityService : AccessibilityService() {
         lastPassengerMsgAt = System.currentTimeMillis()
         // 15.12 22:16 kaydı: cevabın "soruldu" anı mesajın geldiği andır (sıradaki yolcunun mesajı sohbet açılınca okunur);
         // arada görüşme olduysa hazırlanan cevap gönderilmez (bkz. [sendChat])
-        val askedAt = queuedMsgTimes.remove(ChatGuard.norm(text))?.coerceAtMost(lastPassengerMsgAt) ?: lastPassengerMsgAt
+        val askedAt0 = queuedMsgTimes.remove(ChatGuard.norm(text))?.coerceAtMost(lastPassengerMsgAt) ?: lastPassengerMsgAt
+        // 16.12 kaydı: arama sonrası toparlamada okunan mesajlar arama sırasında yazılmıştı ama soruldu anı okunma anı
+        // alındı; arada konuşulmuşken bayat cevap gitti. Soruldu anı aramanın başına çekilir (konuşulmadıysa düşmez).
+        val askedAt = Reply.askedAtAfterCall(askedAt0, lastPassengerMsgAt, callBeganAt, lastCallEndAt)
         job.waitFrom = 0L
         addChat("Yolcu", text)
         Recorder.log(this, "SOHBET", "Yolcu ($via): $text")
@@ -3307,7 +3333,30 @@ class MartiAccessibilityService : AccessibilityService() {
             replyWhere(askedAt); return
         }
         if (Chat.isAck(text)) return
-        if (Gemini.ready(prefs)) aiReply(text, askedAt)
+        if (Gemini.ready(prefs)) bufferAi(text, askedAt)
+    }
+
+    // 16.12 01:40:32 kaydı: yolcu tek soruyu iki satıra böldü, yapay zekâ iki kez cevap verdi. Aynı okumada ya da
+    // kısa süre içinde gelen satırlar tamponda toplanır ve tek istekle sorulur (bkz. [Reply.merge]).
+    private val aiBuf = mutableListOf<Reply.Line>()
+    private var aiBufFirstAt = 0L
+    private val aiFlush = Runnable { flushAi() }
+
+    private fun bufferAi(text: String, askedAt: Long) {
+        val now = System.currentTimeMillis()
+        if (aiBuf.isEmpty()) aiBufFirstAt = now
+        aiBuf += Reply.Line(text, askedAt)
+        h.removeCallbacks(aiFlush)
+        h.postDelayed(aiFlush, (Reply.mergeFlushAt(aiBufFirstAt, now) - now).coerceAtLeast(0L))
+    }
+
+    private fun flushAi() {
+        val lines = aiBuf.toList()
+        aiBuf.clear()
+        val m = Reply.merge(lines) ?: return
+        if (phase == Tracker.Phase.NONE) return
+        if (lines.size > 1) Recorder.log(this, "YZ", "${lines.size} yolcu satırı tek soru olarak soruluyor: ${m.text.replace("\n", " / ")}")
+        aiReply(m.text, m.askedAt)
     }
 
     /**
@@ -4871,8 +4920,15 @@ class MartiAccessibilityService : AccessibilityService() {
         return clickNode(n)
     }
 
-    private fun onBubbleTap() {
+    private fun onBubbleTap(tapDownAt: Long = System.currentTimeMillis()) {
         if (pendingAccept != null) {
+            // 16.12 kaydı: teklif/kart gelmeden başlamış ya da kart açılır açılmaz değen parmak kabulü iptal etti
+            // (00:44:11). Böyle dokunuş yok sayılır; sürücünün kart göründükten sonraki bilinçli dokunuşu iptal eder.
+            if (!AutoAccept.tapCancels(tapDownAt, acceptSetAt, bubble?.cardOpenedAt ?: 0L)) {
+                Recorder.log(this, "ASISTAN", "Baloncuk dokunuşu yok sayıldı: teklif/kart görünmeden ya da hemen ardından başladı " +
+                    "(kabul kurulmasından ${tapDownAt - acceptSetAt} ms sonra), otomatik kabul sürüyor")
+                return
+            }
             cancelAccept()
             lastUserTouchAt = System.currentTimeMillis()
             speaker?.say("Kabul iptal.")

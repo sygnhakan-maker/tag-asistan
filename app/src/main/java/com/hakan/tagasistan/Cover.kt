@@ -313,7 +313,8 @@ class Cover(
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY,
                 HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
         } catch (_: Throwable) {}
-        Recorder.log(ctx, "PERDE", "Martı düğmesine basıldı · perde kaldırılıyor")
+        // 16.12 kaydı: düğmenin adı v0.9.41'de "Geri" oldu, kayıt metni hâlâ "Martı düğmesi" diyordu
+        Recorder.log(ctx, "PERDE", "Geri düğmesine basıldı · perde kaldırılıyor")
         onPeek()
     }
 
@@ -1279,7 +1280,7 @@ class Cover(
             shownAt = System.currentTimeMillis()
             todayFit = null
             root.requestApplyInsets()
-            Recorder.log(ctx, "PERDE", "Gösterildi · Martı düğmesi üstte · yazışma ${if (chatBox.visibility == View.VISIBLE) "görünür" else "yok"}")
+            Recorder.log(ctx, "PERDE", "Gösterildi · Geri düğmesi üstte · yazışma ${if (chatBox.visibility == View.VISIBLE) "görünür" else "yok"}")
             h.removeCallbacks(clockTick)
             h.post(clockTick)
         } catch (e: Exception) {

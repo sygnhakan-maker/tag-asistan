@@ -228,4 +228,57 @@ object Reply {
             }
         }
     }
+
+    // ---------------------------------------------------------------- 16.12 kaydı (01:40:32)
+    // Yolcu tek soruyu iki satıra böldü ("Araba ne", "Markası"); yapay zekâ iki kez cevap verdi, aynı araç bilgisi
+    // 6 sn arayla iki kez gitti. Mesajlar arama sırasında yazılmıştı ama "soruldu" anı okunma anı alındı.
+
+    /** Aynı okumada ya da bu kadar süre içinde gelen yolcu satırları tek yapay zekâ isteğinde birleşir. */
+    const val MERGE_MS = 3000L
+    /** Son satırdan sonra bu kadar beklenir (yeni satır gelmezse istek gider; en geç [MERGE_MS]). */
+    const val MERGE_QUIET_MS = 1200L
+    /** Aynı (ya da neredeyse aynı) cevap bu süre içinde ikinci kez gönderilmez. */
+    const val REPEAT_MS = 90_000L
+    /** Aramanın bitişinden bu kadar sonrasına kadar okunan mesajlar "arama sırasında yazılmış" sayılır. */
+    const val AFTER_CALL_READ_MS = 15_000L
+
+    /** Tamponda bekleyen yolcu satırı: yazı ve soruldu anı. */
+    data class Line(val text: String, val askedAt: Long)
+
+    /** Tampondaki satırlar tek soru olarak: yazılar alt alta, soruldu anı en erkeni. */
+    fun merge(lines: List<Line>): Line? {
+        val ls = lines.filter { it.text.isNotBlank() }
+        if (ls.isEmpty()) return null
+        return Line(ls.joinToString("\n") { it.text.trim() }, ls.minOf { it.askedAt })
+    }
+
+    /** Tampon ne zaman boşaltılır: son satırdan [MERGE_QUIET_MS] sonra, ama ilk satırdan en geç [MERGE_MS] sonra. */
+    fun mergeFlushAt(firstAt: Long, lastAt: Long): Long = minOf(lastAt + MERGE_QUIET_MS, firstAt + MERGE_MS)
+
+    private fun words(s: String): Set<String> =
+        low(s).replace(Regex("[^\\p{L}\\p{N} ]"), " ").split(' ').filter { it.isNotBlank() }.toSet()
+
+    /** İki cevap aynı ya da neredeyse aynı mı (kelimelerin en az %80'i ortak ya da biri ötekini kapsıyor)? */
+    fun nearSame(a: String, b: String): Boolean {
+        val wa = words(a); val wb = words(b)
+        if (wa.isEmpty() || wb.isEmpty()) return false
+        if (wa == wb) return true
+        val common = wa.intersect(wb).size
+        val small = minOf(wa.size, wb.size)
+        // Kısa cevapta (ör. "Tamam") tek kelimelik kapsama yetmez
+        if (small >= 3 && common == small) return true
+        return common.toDouble() / wa.union(wb).size >= 0.8
+    }
+
+    /** [text] son [REPEAT_MS] içinde gönderilen / sıraya konan cevaplardan biriyle aynı mı? */
+    fun isRepeat(text: String, recent: List<Pair<String, Long>>, now: Long): Boolean =
+        recent.any { (t, at) -> now - at in 0..REPEAT_MS && nearSame(text, t) }
+
+    /**
+     * Arama bittikten hemen sonra (toparlamada) okunan mesaj arama sırasında yazılmış olabilir: soruldu anı aramanın
+     * başına çekilir; arada gerçekten konuşulduysa mevcut koruma ("arada görüşme oldu") bayat cevabı düşürür.
+     */
+    fun askedAtAfterCall(askedAt: Long, readAt: Long, callBeganAt: Long, callEndAt: Long): Long =
+        if (callBeganAt in 1..callEndAt && readAt >= callEndAt && readAt - callEndAt <= AFTER_CALL_READ_MS)
+            minOf(askedAt, callBeganAt) else askedAt
 }

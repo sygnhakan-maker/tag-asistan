@@ -48,7 +48,9 @@ import kotlin.math.sin
  */
 class Bubble(
     private val ctx: Context,
-    private val onTap: () -> Unit,
+    /** Tek dokunuş; parametre parmağın değdiği an (ACTION_DOWN, ms). 16.12 kaydı: tek dokunuş 280 ms gecikmeyle
+     *  işlendiği için teklif gelmeden başlamış bir dokunuş otomatik kabulü iptal etti; artık başlangıç anı iletilir. */
+    private val onTap: (Long) -> Unit,
     private val onLongPress: () -> Unit = {},
     private val onDoubleTap: () -> Unit = {},
     private val onAccept: () -> Unit = {},
@@ -465,8 +467,10 @@ class Bubble(
     private fun attachDrag() {
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
         var downAt = 0L
-        val single = Runnable { onTap() }
         var tapPending = false
+        // 16.12 kaydı: dokunuşun başladığı an da iletilir (teklif/kart öncesi başlamış dokunuş iptal sayılmasın)
+        var tapDownAt = 0L
+        val single = Runnable { onTap(tapDownAt) }
         tab.setOnTouchListener { _, e ->
             if (expandedLayout) return@setOnTouchListener false
             when (e.action) {
@@ -498,6 +502,7 @@ class Bubble(
                             onDoubleTap()
                         } else {
                             tapPending = true
+                            tapDownAt = downAt
                             tab.postDelayed({ if (tapPending) { tapPending = false; single.run() } }, DOUBLE_TAP_MS)
                         }
                     }
@@ -512,6 +517,8 @@ class Bubble(
     internal val viewForTest: View get() = tab
     internal val cardForTest: View get() = card
     internal val isExpanded: Boolean get() = expanded
+    /** İş kartının son açıldığı an (ms, hiç açılmadıysa 0). */
+    val cardOpenedAt: Long get() = openedAt
 
     /** Pencerenin ekrandaki yeri (asistanın kendi dokunuşu ona gelmesin diye). */
     fun rect() = android.graphics.Rect(lp.x, lp.y, lp.x + lp.width.coerceAtLeast(size), lp.y + lp.height.coerceAtLeast(size))

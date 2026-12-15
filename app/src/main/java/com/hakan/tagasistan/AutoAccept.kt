@@ -56,6 +56,22 @@ object AutoAccept {
         }
     }
 
+    /** Kart açıldıktan (ya da kabul kurulduktan) sonra bu süre içinde başlayan baloncuk dokunuşu iptal sayılmaz. */
+    const val TAP_GRACE_MS = 700L
+
+    /**
+     * Baloncuğa dokunuş bekleyen otomatik kabulü iptal etsin mi?
+     * 16.12 00:44:11 kaydı: teklif gelmeden başlamış bir dokunuş (tek dokunuş 280 ms gecikmeyle işlenir) kabul
+     * kurulduktan sonra işlendi ve kabulü iptal etti. Dokunuş, kabul kurulmadan ya da kart göründükten sonraki
+     * ilk [TAP_GRACE_MS] içinde başlamışsa sürücünün bilinçli kararı sayılmaz.
+     * [cardOpenedAt]: iş kartının açıldığı an (açılmadıysa 0 ya da daha eski bir an; o zaman kabulün kurulduğu an esas).
+     */
+    fun tapCancels(tapDownAt: Long, acceptSetAt: Long, cardOpenedAt: Long, graceMs: Long = TAP_GRACE_MS): Boolean {
+        if (tapDownAt <= 0L || tapDownAt < acceptSetAt) return false
+        val visibleAt = maxOf(acceptSetAt, cardOpenedAt)
+        return tapDownAt - visibleAt >= graceMs
+    }
+
     /** Ayarlar sayfasındaki özet: "Kârlı · yolcu ≤3 km · yolculuk 2–15 km · ücret ≥₺200". */
     fun describe(r: Rules): String {
         val kinds = listOfNotNull("kârlı".takeIf { r.good }, "makul".takeIf { r.ok }).joinToString(" + ").ifBlank { "hiçbir iş" }
