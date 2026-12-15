@@ -35,6 +35,7 @@
     </queries>
 
     <application
+        android:name=".App"
         android:label="Co-Pilot"
         android:icon="@drawable/ic_launcher"
         android:theme="@android:style/Theme.Material.Light.DarkActionBar"
@@ -42,7 +43,7 @@
 
         <activity
             android:name=".MainActivity"
-            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:theme="@style/Theme.CoPilot"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

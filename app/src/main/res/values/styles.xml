@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Uygulama sayfaları: tam siyah zemin, inci beyazı yazı, Barlow yazı tipi. -->
+    <style name="Theme.CoPilot" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:colorPrimary">@color/surface</item>
+        <item name="android:colorAccent">@color/fg</item>
+        <item name="android:colorControlActivated">@color/fg</item>
+        <item name="android:colorControlHighlight">#1FFFFFFF</item>
+        <item name="android:textColorPrimary">@color/fg</item>
+        <item name="android:textColorSecondary">@color/muted</item>
+        <item name="android:textColorHint">@color/faint</item>
+        <item name="android:textColorHighlight">#5C8CC3FC</item>
+        <item name="android:colorEdgeEffect">@color/surface3</item>
+        <item name="android:fontFamily">@font/barlow</item>
+        <item name="android:alertDialogTheme">@style/Theme.CoPilot.Dialog</item>
+    </style>
+
+    <!-- Onay ve seçim pencereleri: kartla aynı yüzey ve köşe. -->
+    <style name="Theme.CoPilot.Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+        <item name="android:colorBackground">@color/surface</item>
+        <item name="android:colorAccent">@color/fg</item>
+        <item name="android:colorControlActivated">@color/fg</item>
+        <item name="android:colorControlHighlight">#1FFFFFFF</item>
+        <item name="android:textColorPrimary">@color/fg</item>
+        <item name="android:textColorSecondary">@color/muted</item>
+        <item name="android:textColorHint">@color/faint</item>
+        <item name="android:textColorHighlight">#5C8CC3FC</item>
+        <item name="android:fontFamily">@font/barlow</item>
+    </style>
+</resources>

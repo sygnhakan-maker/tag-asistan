@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="launcher_bg">#12213D</color>
+    <color name="launcher_bg">#0C0D10</color>
+    <!-- Tema renkleri: Ui.kt ile aynı tutulur (TemaTest ikisini karşılaştırır). -->
+    <color name="bg">#000000</color>
+    <color name="surface">#131518</color>
+    <color name="surface2">#1C1F24</color>
+    <color name="surface3">#2A2E35</color>
+    <color name="fg">#F2F3F5</color>
+    <color name="muted">#A3A9B3</color>
+    <color name="faint">#747A85</color>
 </resources>
