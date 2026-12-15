@@ -386,6 +386,96 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ 2) Raporlar
 
+    /** Raporlar: gün gün net (hafta / ay) ve km dağılımı. Yazı yerine bakışta okunan grafik, rakamlar yanındaki satırlarda. */
+    private fun buildReportCharts(col: LinearLayout, t: Earnings.Totals) {
+        val d = { v: Float -> Kit.dp(this, v) }
+        // Gün gün net
+        if (reportKind != 0) {
+            val from = if (reportKind == 1) Reports.weekStart() else Reports.monthStart()
+            val now = System.currentTimeMillis()
+            val n = if (reportKind == 1) 7 else ((now - from) / 86_400_000L + 1).toInt().coerceIn(1, 31)
+            val days = try { Reports.daily(this, from, n) } catch (_: Exception) { emptyList() }
+            if (days.any { it.jobsDone > 0 || it.net != 0.0 }) {
+                val c = Kit.card(this, "Gün gün net"); col.addView(c)
+                val todayIdx = ((Reports.dayStart() - Reports.dayStart(from)) / 86_400_000L).toInt()
+                val labels = if (reportKind == 1) listOf("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz")
+                    else days.indices.map { i -> if (i == 0 || (i + 1) % 5 == 0) "${i + 1}" else "" }
+                c.addView(Charts.Bars(this, 140f).apply { set(days.map { it.net }, labels, todayIdx) },
+                    Kit.lp().apply { topMargin = d(4f) })
+                val worked = days.filter { it.onlineMin > 0 }
+                if (worked.isNotEmpty()) {
+                    val best = days.withIndex().maxByOrNull { it.value.net }!!
+                    val bestName = if (reportKind == 1) labels[best.index] else "${best.index + 1}."
+                    c.addView(Kit.Line(this, "En iyi gün").apply { set("$bestName · ${money(best.value.net)}", Ui.SUCCESS) },
+                        Kit.lp().apply { topMargin = d(8f) })
+                    c.addView(Kit.Line(this, "Çalışılan gün ortalaması").apply { set(money(worked.sumOf { it.net } / worked.size)) })
+                }
+            }
+        }
+        // Km dağılımı
+        val all = t.gpsKm + t.personalKm
+        if (all > 0.5) {
+            val c = Kit.card(this, "Km nereye gitti"); col.addView(c)
+            c.addView(Kit.text(this, "%${t.emptyShare.roundToInt()}", Ui.Type.FIGURE_L,
+                when { t.emptyShare >= 50 -> Ui.DANGER; t.emptyShare >= 35 -> Ui.WARNING; else -> Ui.SUCCESS }))
+            c.addView(Kit.text(this, "boş gezme · iş ararken gidilen yolun payı", Ui.Type.CAPTION, Ui.MUTED))
+            val emptyC = Ui.FAINT; val pickC = Ui.WARNING; val tripC = Ui.SUCCESS; val persC = Ui.SURFACE3
+            c.addView(Kit.SplitBar(this).apply {
+                set(t.tripKm.toFloat() to tripC, t.pickupKm.toFloat() to pickC, t.emptyKm.toFloat() to emptyC, t.personalKm.toFloat() to persC)
+            }, Kit.lp().apply { topMargin = d(14f); bottomMargin = d(6f) })
+            c.addView(Kit.Line(this, "Yolcuyla", tripC).apply { set(km(t.tripKm)) })
+            c.addView(Kit.Line(this, "Yolcuya giderken", pickC).apply { set(km(t.pickupKm)) })
+            c.addView(Kit.Line(this, "Boş (iş ararken)", emptyC).apply { set(km(t.emptyKm)) })
+            if (t.personalKm > 0.05) c.addView(Kit.Line(this, "Müsait değilken (şahsi)", persC).apply { set(km(t.personalKm)) })
+            val f = prefs.kmFactorsLearned
+            val notes = listOfNotNull(
+                if (f.active) "Martı'nın yazdığı yolculuk km'si gerçekte " +
+                    (if (f.tripPercent == 0) "aynı" else if (f.tripPercent > 0) "%${f.tripPercent} uzun" else "%${-f.tripPercent} kısa") +
+                    " çıkıyor (son ${f.n} iş)." else null,
+                try { Reports.realConsumption(this) } catch (_: Exception) { null }?.let {
+                    "Yakıt alımlarına göre tüketim en çok ${String.format(tr, "%.1f", it)} L/100 km (ayarda ${String.format(tr, "%.1f", prefs.consumption)}; vardiya dışı yol GPS'e girmediği için üst sınırdır)."
+                },
+            )
+            notes.forEach { c.addView(Kit.text(this, it, Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(0, d(10f), 0, 0) }) }
+        }
+    }
+
+    /** Ne zaman ve nerede kazandırıyor: gün × saat ısı haritası ve en iyi bölgeler. */
+    private fun buildWhenWhere(col: LinearLayout) {
+        val d = { v: Float -> Kit.dp(this, v) }
+        val grid = try { Reports.hourGrid(this) } catch (_: Exception) { null }
+        if (grid != null && grid.sumOf { row -> row.count { it != null } } >= 4) {
+            val c = Kit.card(this, "Hangi saat kazandırıyor"); col.addView(c)
+            c.addView(Charts.Heatmap(this).apply { set(grid) }, Kit.lp().apply { topMargin = d(4f) })
+            c.addView(Kit.text(this, "Her kare bir saatin saat başı neti: parlak yeşil çok, koyu az, boş kare çalışılmamış saat.",
+                Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(0, d(10f), 0, 0) })
+        }
+        val zones = try { GpsLearn.bestZones(Reports.zones(this)) } catch (_: Exception) { emptyList() }
+        if (zones.isNotEmpty()) {
+            val c = Kit.card(this, "Teklifin bol olduğu yerler"); col.addView(c)
+            val here = Tracker.lastLocation?.let { GpsLearn.cellOf(it.latitude, it.longitude) }
+            zones.forEachIndexed { i, z ->
+                val where = here?.let { h -> GpsLearn.cellKm(h, z.cell)?.let { k -> if (k < 1.2) "bulunduğun yer" else "${String.format(tr, "%.1f", k)} km ${direction(h, z.cell)}" } }
+                    ?: GpsLearn.centerOf(z.cell)?.let { (la, lo) -> String.format(Locale.US, "%.2f, %.2f", la, lo) } ?: z.cell
+                val avg = if (z.jobs > 0) " · iş başı ${money(z.net / z.jobs)}" else ""
+                c.addView(Kit.Line(this, "${i + 1}. $where").apply { set("${z.offers} teklif$avg") })
+            }
+            c.addView(Kit.text(this, "Konum yaklaşık 1 km'lik karelere yuvarlanır, yalnız telefonda saklanır.",
+                Ui.Type.CAPTION, Ui.FAINT).apply { setPadding(0, d(8f), 0, 0) })
+        }
+    }
+
+    /** [from] karesinden [to] karesine kaba yön (kuzey, kuzeydoğu …). */
+    private fun direction(from: String, to: String): String {
+        val a = GpsLearn.centerOf(from) ?: return ""
+        val b = GpsLearn.centerOf(to) ?: return ""
+        val dy = b.first - a.first
+        val dx = (b.second - a.second) * Math.cos(Math.toRadians(a.first))
+        val deg = (Math.toDegrees(Math.atan2(dx, dy)) + 360) % 360
+        val names = listOf("kuzeyde", "kuzeydoğuda", "doğuda", "güneydoğuda", "güneyde", "güneybatıda", "batıda", "kuzeybatıda")
+        return names[((deg + 22.5) / 45).toInt() % 8]
+    }
+
     private fun buildReportsTab(col: LinearLayout) {
         col.addView(Kit.Segmented(this, listOf("Bugün", "Bu hafta", "Bu ay"), reportKind) { reportKind = it; showTab(1) },
             Kit.lp().apply { topMargin = Kit.dp(this@MainActivity, 8f) })
@@ -413,6 +503,8 @@ class MainActivity : Activity() {
         Earnings.tankLine(t).takeIf { it.isNotBlank() }?.let {
             c.addView(Kit.text(this, it, Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(0, Kit.dp(this@MainActivity, 10f), 0, 0) })
         }
+
+        buildReportCharts(col, t)
 
         // Tam döküm (paylaşılan / yapay zekâya giden yazı) istenince açılır
         val full = Kit.text(this, Reports.text(t), Ui.Type.CAPTION, Ui.MUTED).apply {
@@ -447,6 +539,8 @@ class MainActivity : Activity() {
 
         val r = Kit.card(this, "Öneriler"); col.addView(r)
         Reports.recommendations(this).forEach { r.addView(Kit.text(this, "• $it", Ui.Type.BODY).apply { setPadding(0, Kit.dp(this@MainActivity, 4f), 0, 0) }) }
+
+        buildWhenWhere(col)
 
         val j = Kit.card(this, "Son işler"); col.addView(j)
         val jobs = Store.readAll(this, Store.JOBS).takeLast(15).reversed()
@@ -869,6 +963,25 @@ class MainActivity : Activity() {
         col.addView(section("Mesafe"))
         col.addView(label("Yolcu en fazla kaç km uzakta"))
         col.addView(num(prefs.maxPickupKm).also { e -> onText(e) { t -> flt(t)?.let { prefs.maxPickupKm = it } } })
+        col.addView(section("GPS ile km düzeltmesi"))
+        col.addView(sw("Teklif km'sini GPS'in ölçtüğü gerçek yola göre düzelt", prefs.kmCorrection) { prefs.kmCorrection = it })
+        col.addView(tv(kmFactorText(), 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
+        col.addView(section("Günlük hedef"))
+        col.addView(label("Günlük net hedef (TL) · 0 = otomatik"))
+        col.addView(num(prefs.dailyTarget).also { e -> onText(e) { t -> flt(t)?.let { prefs.dailyTarget = it.coerceAtLeast(0f) } } })
+        col.addView(tv(if (prefs.dailyTarget > 0f) "Baloncuğun halkası ve perdedeki halka bu hedefe göre dolar."
+            else if (prefs.autoDailyTarget > 0f) "Otomatik: ${money(prefs.autoDailyTarget.toDouble())} (son 4 haftada çalıştığın günlerin ortası)."
+            else "Otomatik hedef için en az 5 çalışma günü lazım; o zamana kadar halka gösterilmez.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
+    }
+
+    /** Km düzeltmesinin durumu: kaç işten, ne kadar sapma. */
+    private fun kmFactorText(): String {
+        val f = prefs.kmFactorsLearned
+        if (!f.active) return "Martı'nın yazdığı km ile GPS'in ölçtüğü km karşılaştırılır. ${GpsLearn.MIN_SAMPLES} iş birikince " +
+            "düzeltme başlar (şimdi ${f.n} iş). Çoklu duraklı ve GPS'in ölçemediği işler sayılmaz."
+        fun pct(p: Int) = if (p == 0) "aynı" else if (p > 0) "%$p uzun" else "%${-p} kısa"
+        return "Son ${f.n} işe göre gerçek yol: yolculuk ${pct(f.tripPercent)}, yolcuya gidiş ${pct(f.pickupPercent)}. " +
+            "Karar ve sesli uyarı bu düzeltmeyle verilir."
     }
 
     private fun pageAccept(col: LinearLayout) {

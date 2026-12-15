@@ -155,6 +155,9 @@ class Bubble(
     }
 
     /** Baloncuğun ekrandaki yeri (asistanın kendi dokunuşu baloncuğa gelmesin diye). */
+    /** Çizim testleri için baloncuğun görünümü. */
+    internal val viewForTest: View get() = view
+
     fun rect() = android.graphics.Rect(lp.x, lp.y, lp.x + size, lp.y + size)
 
     fun show() {

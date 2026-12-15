@@ -1,5 +1,7 @@
 # Co-Pilot (TAG Asistan)
 
+> **v0.9.32** · Bakışta okunan ekranlar ve GPS'ten öğrenme. Teklif kartı: kenarı ve büyük simgesi kararın renginde (✓ kârlı, ! makul, ✕ zarar), tek büyük rakam net kazanç, eşik çubuğu (net ₺/km'nin 15 ve 22 sınırlarına göre yeri), yolcuya giden yolun bütün yola oranı (yolcu uzaksa sarı), saatlik nete etkisi ok ile (↑/↓), otomatik kabulde kısalan çubuk. Baloncuk: halka günlük hedefe ilerlemeyi gösterir; teklif gelince kararın rengine bürünür, ortasında ✓ / ! / ✕ çıkar, kısa bir nabız atar (para göstermez). Perdede "Bugün" kartında hedef halkası ve haftanın gün gün sütunları. Raporlar: gün gün net grafiği (hafta, ay), "Km nereye gitti" (boş gezme oranı ve dağılım), gün × saat ısı haritası, teklifin bol olduğu bölgeler. GPS: teklif km'si son işlerde ölçülen gerçek yola göre düzeltilir (en az 20 iş, ayardan kapatılabilir); Martı'da "Müsait değil"ken gidilen yol boş km sayılmaz; tünel gibi GPS boşluklarında yol payı eklenir; yakıt alımlarından gerçek tüketim tahmini. Günlük hedef ayarı (0 = son 4 haftadan otomatik).
+
 > **v0.9.31** · Yakılan yakıt artık hem litre hem TL olarak görünür (vardiya kartında, gün kartında ve Raporlar'da, ör. "12,4 L · −₺1.023"). Yeni "Martı paketi" kartı (Vardiya ve Giderler sayfasında): paketin türü ve tutarı, hangi gün ve saatte alındığı, ne zaman bittiği, kalan süre (yeşil; son 3 saatte sarı, bitince kırmızı) ve paketin kendini ne kadar çıkardığını gösteren çubuk. Süre alındığı andan sayılır: haftalık 7 gün, günlük 24 saat, 3 saatlik 3 saat.
 
 > **v0.9.30** · Yeni görünüm. Tam siyah zemin (gece ve AMOLED ekranda göz yormaz), grafit kartlar, inci beyazı ana düğme; renk yalnız durum söyler (yeşil iyi, sarı dikkat, kırmızı kötü, mavi bilgi). Yazı tipi Barlow (rakamlarda dar Barlow Semi Condensed; OFL lisansı uygulamanın içinde). Vardiya sayfası: tek büyük rakam vardiya kârı, altında brüt / yakıt / saat başı, tek ana düğme "Vardiyayı başlat"; gün kartında net, ince bölmeli çubuk (gider soluk, net yeşil; gider brütü aşarsa kırmızı) ve satır satır brüt, yakılan yakıt, Martı payı, diğer giderler, bu hafta net. Raporlar: Bugün / Bu hafta / Bu ay seçici, büyük net, kırılım satırları; düz yazı döküm "Tam döküm"e dokununca açılır; sıfırlama düğmesi ayrı ve kırmızı. Giderler: ödenen toplamlar kutucuklarda. Alt menü yüzen hap, ayarlar listesi simgeli satırlar, anahtarlar ve pencereler yeni tasarımda. Perde ve Android Auto paneli duvar kâğıdı yoksa tam siyah, aynı renk ve yazı diliyle; baloncuk aynı renklerle.
@@ -80,6 +82,9 @@ Martı TAG Sürücü için kişisel yardımcı Android uygulaması.
 - Yolcu fazla uzaktaysa uyarır.
 - Sürüş sırasında **ekranı açık tutar**.
 - İstenirse ekranda görünen yolcu numarasını **arar**.
+- **GPS ile gerçek km** ölçer; boş, yolcuya ve yolculuk km'sini ayrı tutar. Martı'nın teklif km'sini geçmiş işlerde ölçülen gerçek yola göre düzeltir.
+- Teklifi **bakışta** anlatır: renkli kenar ve ✓ / ! / ✕, tek büyük net rakamı, eşik çubuğu.
+- Raporlarda **grafikler**: gün gün net, km dağılımı, hangi saat ve hangi bölge kazandırıyor.
 - **Keşif modu:** Martı ekranındaki yazıları telefonda bir dosyaya kaydeder (teklif okumayı ayarlamak için).
 
 ## Ne yapmaz

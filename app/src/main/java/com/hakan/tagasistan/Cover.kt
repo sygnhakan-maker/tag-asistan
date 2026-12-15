@@ -619,6 +619,9 @@ class Cover(
         return false
     }
 
+    /** Çizim testleri için perdenin kök görünümü (pencereye eklemeden ölçülüp çizilir). */
+    internal val rootForTest: View get() = root
+
     private val root: FrameLayout = object : FrameLayout(ctx) {
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {

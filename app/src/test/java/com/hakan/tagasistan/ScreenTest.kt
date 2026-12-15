@@ -1,0 +1,151 @@
+package com.hakan.tagasistan
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import android.widget.LinearLayout
+import org.robolectric.RuntimeEnvironment
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
+import java.io.File
+
+/**
+ * Yeni ekranlar gerçekten çiziliyor mu: perde (teklif, bekleme), baloncuk ve rapor grafikleri ölçülüp
+ * bir resme çizilir. Çizimde hata olursa test düşer. Resimler app/build/ekranlar/ altına yazılır (göz kontrolü için).
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w393dp-h852dp-xhdpi")
+class ScreenTest {
+    private lateinit var ctx: Context
+    private val out = File("build/ekranlar").apply { mkdirs() }
+
+    @Before fun setUp() {
+        ctx = RuntimeEnvironment.getApplication()
+        Ui.init(ctx)
+    }
+
+    private fun draw(v: View, name: String, w: Int, h: Int? = null): Bitmap {
+        val ws = View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY)
+        val hs = if (h != null) View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
+            else View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        // İki geçiş: kendiliğinden boyutlanan yazılar (düğmeler) ilk yerleşimden sonra boyunu bulur
+        repeat(2) {
+            v.measure(ws, hs)
+            v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+            ShadowLooper.idleMainLooper()
+        }
+        val bmp = Bitmap.createBitmap(v.measuredWidth, v.measuredHeight.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(Ui.BG)
+        v.draw(c)
+        File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return bmp
+    }
+
+    /** Resim boş değil: zeminden farklı renkte yeterince nokta var. */
+    private fun assertPainted(b: Bitmap) {
+        var n = 0
+        for (y in 0 until b.height step 4) for (x in 0 until b.width step 4) if (b.getPixel(x, y) != Ui.BG) n++
+        assertTrue("çizim boş", n > 50)
+    }
+
+    private fun totals(net: Double, jobs: Int, onlineMin: Long) = Earnings.Totals(
+        title = "Bugün", kind = Earnings.Kind.WORKDAY, from = 0, to = Long.MAX_VALUE,
+        shifts = 1, onlineMin = onlineMin, emptyKm = 31.0, pickupKm = 18.0, tripKm = 74.0,
+        jobsDone = jobs, jobsCancel = 0, passenger = net + 600, tips = 0.0, shortfall = 0.0, bonus = 0.0,
+        cash = 0.0, transfer = 0.0, unmatchedIn = 0.0, unmatchedCount = 0,
+        fuelKm = 123.0, fuelLiters = 7.6, fuelBurned = 620.0, fuelFromJobs = false,
+        fuel = Earnings.Fuel(82.5, 6.2), martiShare = 0.0, weeklyDays = 0, personalKm = 4.0,
+    )
+
+    private fun cover(): Cover {
+        val c = Cover(ctx, {}, {})
+        c.totals = totals(1840.0, 9, 380)
+        c.target = 2500.0
+        c.weekDays = listOf(2210.0, 1980.0, -150.0, 2650.0, 1840.0, null, null)
+        return c
+    }
+
+    private val buttons = listOf(
+        Cover.Btn("Müsait", Ico.Kind.WHEEL, Cover.GREEN) {},
+        Cover.Btn("Harita", Ico.Kind.PIN) {},
+    )
+
+    private fun offerState(level: Verdict.Level, net: Double, perKm: Double, countdown: Float?) = Cover.State(
+        caption = "Yeni teklif", big = "₺506", bigColor = when (level) {
+            Verdict.Level.GOOD -> Cover.GREEN; Verdict.Level.OK -> Cover.YELLOW; else -> Cover.RED },
+        lines = listOf("Alış: Çekmeköy, Saray Cd. · 3,2 km", "Varış: Ümraniye, Alemdağ Cd."),
+        headNote = if (countdown != null) "Otomatik kabul: 3 sn" else "",
+        verdict = when (level) { Verdict.Level.GOOD -> "Kârlı iş"; Verdict.Level.OK -> "Makul iş"; else -> "Zarar iş" },
+        offerNet = net, offerMin = 38,
+        cardButtons = listOf(Cover.Btn("Kabul et", Ico.Kind.CHECK, Cover.GREEN) {}, Cover.Btn("Geç", Ico.Kind.CLOSE, Cover.GRAY) {}),
+        shortcuts = buttons,
+        glance = Cover.OfferGlance(
+            level = level, netTl = net, fareTl = 506.0, km = 19.6, netPerKm = perKm,
+            minNetPerKm = 15.0, goodNetPerKm = 22.0, pickupKm = 3.2, tripKm = 16.4,
+            pickupFar = false, countdown = countdown, kmAdjusted = true,
+        ),
+    )
+
+    @Test fun perdeTeklifKarli() {
+        val c = cover()
+        c.render(offerState(Verdict.Level.GOOD, 402.0, 25.4, 0.6f))
+        ShadowLooper.idleMainLooper()
+        assertPainted(draw(c.rootForTest, "perde_teklif_karli", 786, 1704))
+    }
+
+    @Test fun perdeTeklifZarar() {
+        val c = cover()
+        c.render(offerState(Verdict.Level.BAD, 88.0, 9.1, null).let {
+            it.copy(glance = it.glance!!.copy(pickupKm = 6.8, pickupFar = true))
+        })
+        ShadowLooper.idleMainLooper()
+        assertPainted(draw(c.rootForTest, "perde_teklif_zarar", 786, 1704))
+    }
+
+    @Test fun perdeBekleme() {
+        val c = cover()
+        c.render(Cover.State(caption = "Durum", big = "Müsait · teklif bekleniyor", idle = true, shortcuts = buttons))
+        ShadowLooper.idleMainLooper()
+        assertPainted(draw(c.rootForTest, "perde_bekleme", 786, 1704))
+    }
+
+    @Test fun baloncuk() {
+        val row = LinearLayout(ctx).apply { setPadding(16, 16, 16, 16) }
+        listOf<Pair<Bubble.Mode, Float?>>(
+            Bubble.Mode.IDLE to 0.62f, Bubble.Mode.IDLE to null, Bubble.Mode.GOOD to null,
+            Bubble.Mode.OK to null, Bubble.Mode.BAD to null,
+        ).forEach { (m, p) ->
+            val b = Bubble(ctx, {})
+            b.setProgress(p); b.setMode(m)
+            val v = b.viewForTest
+            row.addView(v, LinearLayout.LayoutParams(148, 148).apply { marginEnd = 16 })
+        }
+        assertPainted(draw(row, "baloncuk", 5 * 164 + 32, 180))
+    }
+
+    @Test fun raporGrafikleri() {
+        val col = Kit.vbox(ctx).apply { setPadding(32, 32, 32, 32) }
+        val c1 = Kit.card(ctx, "Gün gün net"); col.addView(c1)
+        c1.addView(Charts.Bars(ctx, 140f).apply {
+            set(listOf(2210.0, 1980.0, -150.0, 2650.0, 1840.0, 0.0, 0.0), listOf("Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"), 4)
+        })
+        val c2 = Kit.card(ctx, "Km nereye gitti"); col.addView(c2)
+        c2.addView(Kit.text(ctx, "%25", Ui.Type.FIGURE_L, Ui.SUCCESS))
+        c2.addView(Kit.SplitBar(ctx).apply { set(74f to Ui.SUCCESS, 18f to Ui.WARNING, 31f to Ui.FAINT, 4f to Ui.SURFACE3) })
+        val c3 = Kit.card(ctx, "Hangi saat kazandırıyor"); col.addView(c3)
+        val g = Array(7) { d -> Array<Double?>(24) { h -> if (h in 7..23 && (h + d) % 5 != 0) (h * 17.0 + d * 31) % 420 - 20 else null } }
+        c3.addView(Charts.Heatmap(ctx).apply { set(g) })
+        val c4 = Kit.card(ctx, "Eşik çubuğu"); col.addView(c4)
+        listOf(9.0, 18.0, 27.0).forEach { v -> c4.addView(Charts.ScaleBar(ctx).apply { set(v, 15.0, 22.0) }) }
+        assertPainted(draw(col, "rapor_grafikleri", 786))
+    }
+}

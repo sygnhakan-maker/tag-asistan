@@ -11,8 +11,8 @@ android {
         applicationId = "com.hakan.tagasistan"
         minSdk = 26
         targetSdk = 34
-        versionCode = 68
-        versionName = "0.9.31"
+        versionCode = 69
+        versionName = "0.9.32"
     }
 
     // İmza anahtarı depoda durmaz: GitHub'daki gizli değerlerden (IMZA_ANAHTARI, IMZA_SIFRESI) derleme
@@ -45,6 +45,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -55,4 +58,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
     // Çekirdek mantığın (rota doğrulama, iş sırası) kayıtlarla sınandığı testler
     testImplementation("junit:junit:4.13.2")
+    // Ekran çizim testleri (perde, baloncuk, grafikler): yalnız testte, APK'ya girmez
+    testImplementation("org.robolectric:robolectric:4.13")
 }
