@@ -118,6 +118,66 @@ class ScreenTest {
         assertPainted(draw(c.rootForTest, "perde_bekleme", 786, 1704))
     }
 
+    private val pickupState = Cover.State(
+        caption = "Yolcuya gidiyorsun", headNote = "6 dk · 2,1 km", big = "Ayşe · Nakit",
+        lines = listOf("Tutar: ₺245", "Alış: Çekmeköy, Saray Cd.", "Varış: Ümraniye, Alemdağ Cd."),
+        note = "Rota hazır · Başla'ya basınca yolcuya haber verilecek",
+        cardButtons = listOf(Cover.Btn("İşi iptal et", Ico.Kind.CLOSE, Cover.GRAY) {}),
+        chat = listOf("Sen: Merhaba, 6 dakika içinde oradayım", "Yolcu: Tamam", "Yolcu: Migros'un önündeyim, mavi mont", "Sen: Geliyorum"),
+        shortcuts = listOf(
+            Cover.Btn("Ara", Ico.Kind.PHONE) {}, Cover.Btn("Yol tarifi", Ico.Kind.NAV) {},
+            Cover.Btn("Adresteyim", Ico.Kind.KEYPAD, Cover.GREEN) {}, Cover.Btn("Harita", Ico.Kind.PIN) {},
+        ),
+    )
+
+    /** Görünümün kök içindeki üst kenarı (piksel). */
+    private fun topIn(v: View, root: View): Int {
+        var y = 0; var c: View? = v
+        while (c != null && c !== root) { y += c.top; c = c.parent as? View }
+        return y
+    }
+
+    /**
+     * Bugün (şerit ya da başlık satırı), yazışma alanı ve Martı düğmesi ekranın içinde, tam boyda;
+     * ana kartın (para / karar) alanı da ezilmemiş.
+     */
+    private fun assertInside(c: Cover, wPx: Int, hPx: Int, name: String, minCardsDp: Int) {
+        c.render(pickupState)
+        ShadowLooper.idleMainLooper()
+        val bmp = draw(c.rootForTest, name, wPx, hPx)
+        assertPainted(bmp)
+        val root = c.rootForTest
+        val d = ctx.resources.displayMetrics.density
+        val today = if (c.todayForTest.visibility == View.VISIBLE) c.todayForTest else c.todayHeadForTest
+        listOf("Bugün" to today, "Yazışma" to c.chatForTest, "Martı" to c.martiForTest).forEach { (n, v) ->
+            assertTrue("$n görünmüyor", v.visibility == View.VISIBLE && v.height > 0)
+            val top = topIn(v, root)
+            assertTrue("$n taşıyor: $top..${top + v.height} / $hPx", top >= 0 && top + v.height <= hPx)
+        }
+        assertTrue("Martı düğmesi 64 dp'den küçük", c.martiForTest.height >= (64 * d).toInt() - 1)
+        val cards = c.cardsForTest.height / d
+        assertTrue("ana kart alanı ezildi: $cards dp", cards >= minCardsDp)
+    }
+
+    @Test fun perdeYolcuyaYazismaUzun() {
+        assertInside(cover(), 786, 1704, "perde_yolcuya_yazisma", 180)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    fun perdeKucukTelefon() {
+        assertInside(cover(), 640, 1136, "perde_kucuk_telefon", 100)
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun perdeOrtaTelefon() {
+        assertInside(cover(), 720, 1280, "perde_orta_telefon", 120)
+    }
+
+    @Test @Config(qualifiers = "w852dp-h393dp-xhdpi")
+    fun perdeYatay() {
+        assertInside(cover(), 1704, 786, "perde_yatay", 150)
+    }
+
     @Test fun baloncuk() {
         val row = LinearLayout(ctx).apply { setPadding(16, 16, 16, 16) }
         listOf<Pair<Bubble.Mode, Float?>>(

@@ -146,6 +146,13 @@ object Ui {
 
     fun withAlpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))
 
+    /** İki rengi karıştırır ([t]=0: [a], 1: [b]); saydamlık [a]'dan. Vurgu zeminleri için. */
+    fun blend(a: Int, b: Int, t: Float): Int {
+        val k = t.coerceIn(0f, 1f)
+        fun mix(x: Int, y: Int) = (x + (y - x) * k).toInt()
+        return Color.argb(Color.alpha(a), mix(Color.red(a), Color.red(b)), mix(Color.green(a), Color.green(b)), mix(Color.blue(a), Color.blue(b)))
+    }
+
     /** Renkli etiket zemini: tonun kendisi yazıda, soluk hali zeminde. */
     fun wash(c: Int) = withAlpha(c, 38)
 

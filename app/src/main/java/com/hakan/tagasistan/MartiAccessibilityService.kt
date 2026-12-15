@@ -4470,7 +4470,7 @@ class MartiAccessibilityService : AccessibilityService() {
         ).joinToString(" · ") else ""
         val rejectedLines = callGuard?.rejected?.toList() ?: emptyList()
         val extra = (listOf(queuedLine).filter { it.isNotBlank() } + rejectedLines).joinToString("\n")
-        val chat = if (phase != Tracker.Phase.NONE) chatLog.takeLast(3) else emptyList()
+        val chat = if (phase != Tracker.Phase.NONE) chatLog.takeLast(4) else emptyList()   // perde ekran boyuna göre 2–4 satır gösterir
         val mapsBtn = Cover.Btn("Harita", Ico.Kind.PIN) { goMaps() }
 
         // Arama ekranı
