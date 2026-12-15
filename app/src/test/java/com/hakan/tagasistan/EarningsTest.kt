@@ -387,4 +387,15 @@ class EarningsTest {
         assertTrue(Earnings.consumptionOk(6.0))
         assertFalse(Earnings.consumptionOk(60.0))
     }
+
+    @Test fun paketBitisi() {
+        val t = 1_000_000_000_000L
+        assertEquals(t + 7 * 24 * 3_600_000L, Earnings.pkgEnd(t, "haftalık"))
+        assertEquals(t + 24 * 3_600_000L, Earnings.pkgEnd(t, "günlük"))
+        assertEquals(t + 3 * 3_600_000L, Earnings.pkgEnd(t, "3 saatlik"))
+        assertEquals(0L, Earnings.pkgEnd(0L, "haftalık"))
+        assertEquals("2 gün 5 sa kaldı", Earnings.remaining(t + (53 * 60 + 10) * 60_000L, t))
+        assertEquals("3 sa 10 dk kaldı", Earnings.remaining(t + 190 * 60_000L, t))
+        assertEquals("Bitti", Earnings.remaining(t - 1, t))
+    }
 }

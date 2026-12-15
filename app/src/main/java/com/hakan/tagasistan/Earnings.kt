@@ -65,6 +65,33 @@ object Earnings {
         else "Litre fiyatı ₺${f2(p)} çıktı, olağan değil; yakıt hesabı eski fiyatla sürüyor. Litreyi kontrol et."
     }
 
+    /**
+     * Martı paketinin bittiği an: haftalık 7 gün, günlük 24 saat, 3 saatlik 3 saat (alındığı andan). Tür
+     * bilinmiyorsa 0.
+     */
+    fun pkgEnd(start: Long, type: String): Long {
+        if (start <= 0L) return 0L
+        val h = when {
+            type.contains("hafta", true) -> 7 * 24
+            type.contains("3 saat", true) || type.startsWith("3", true) -> 3
+            type.contains("gün", true) -> 24
+            else -> return 0L
+        }
+        return start + h * 3_600_000L
+    }
+
+    /** "2 gün 5 sa kaldı" / "3 sa 10 dk kaldı" / "Bitti". */
+    fun remaining(end: Long, now: Long): String {
+        val m = (end - now) / 60_000L
+        return when {
+            end <= 0L -> ""
+            m <= 0L -> "Bitti"
+            m >= 24 * 60 -> "${m / (24 * 60)} gün ${(m % (24 * 60)) / 60} sa kaldı"
+            m >= 60 -> "${m / 60} sa ${m % 60} dk kaldı"
+            else -> "$m dk kaldı"
+        }
+    }
+
     /** Vardiya kaydı. [fuel]: vardiya kapanırken saklanan yakıt hesabı; eski kayıtlarda ve açık vardiyada null. */
     data class Shift(
         val start: Long, val end: Long,

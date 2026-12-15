@@ -261,8 +261,7 @@ class MainActivity : Activity() {
         val c3 = Kit.card(this, "Son teklif"); col.addView(c3)
         lastOfferTv = Kit.text(this, "", Ui.Type.BODY); c3.addView(lastOfferTv)
 
-        val c4 = Kit.card(this, "Martı paketi"); col.addView(c4)
-        pkgShort = Kit.text(this, "", Ui.Type.BODY, Ui.MUTED); c4.addView(pkgShort)
+        col.addView(packageCard())
     }
 
     private fun refreshLive() {
@@ -295,6 +294,7 @@ class MainActivity : Activity() {
                 shiftChip?.let { Kit.setChip(it, "Kapalı", Ui.MUTED) }
                 tvNet.text = "₺0"; tvNet.setTextColor(Ui.FAINT)
                 listOf(liveGross, liveFuel, liveHour).forEach { it?.set("—", Ui.FAINT) }
+                liveFuel?.label?.text = "Yakıt"
                 liveLine?.text = "Başlatınca km ve kazanç GPS ile canlı sayılır."
             } else {
                 shiftChip?.let { Kit.setChip(it, hm(t.onlineMin), Ui.SUCCESS) }
@@ -302,6 +302,7 @@ class MainActivity : Activity() {
                 tvNet.text = money(t.shiftProfit); tvNet.setTextColor(if (t.shiftProfit >= 0) Ui.FG else Ui.DANGER)
                 liveGross?.set(money(t.gross))
                 liveFuel?.set("−" + money(t.fuelBurned))
+                liveFuel?.label?.text = "Yakıt · ${lt(t.fuelLiters)}"
                 liveHour?.set(money(t.shiftProfitPerHour))
                 liveLine?.text = "${t.jobsDone} iş · ${km(t.gpsKm)} · boş ${km(t.emptyKm)}"
             }
@@ -315,14 +316,43 @@ class MainActivity : Activity() {
             if (cost <= g) daySplit?.set(cost to Ui.FAINT, (g - cost) to Ui.SUCCESS)
             else daySplit?.set(g to Ui.FAINT, (cost - g) to Ui.DANGER)
             dayLines.getOrNull(0)?.set(money(d.gross))
-            dayLines.getOrNull(1)?.set("−" + money(d.fuelBurned))
+            dayLines.getOrNull(1)?.set("${lt(d.fuelLiters)} · −${money(d.fuelBurned)}")
             dayLines.getOrNull(2)?.set("−" + money(d.martiShare))
             dayLines.getOrNull(3)?.set("−" + money(d.other))
             val w = Reports.week(this)
             weekLine?.set(money(w.net), if (w.net >= 0) Ui.FG else Ui.DANGER)
         }
         lastOfferTv?.text = prefs.lastOffer.ifBlank { "Henüz teklif yok" }
-        pkgShort?.text = prefs.pkgSummary()
+    }
+
+    /**
+     * Martı paketi kartı: son paket ne zaman alındı, ne zaman biter, ne kadar kaldı, kendini ne kadar çıkardı.
+     * Ana sayfada ve Giderler'de aynı kart.
+     */
+    private fun packageCard(): LinearLayout {
+        val now = System.currentTimeMillis()
+        val end = Earnings.pkgEnd(prefs.pkgStart, prefs.pkgType)
+        val left = Earnings.remaining(end, now)
+        val chip = if (!prefs.pkgActive) null else Kit.chip(this, if (left.isBlank()) prefs.pkgType else left,
+            if (end > 0L && end <= now) Ui.DANGER else if (end > 0L && end - now < 3 * 3_600_000L) Ui.WARNING else Ui.SUCCESS, dot = true)
+        val c = Kit.card(this, "Martı paketi", chip)
+        if (!prefs.pkgActive) {
+            c.addView(Kit.text(this, "Paket girilmedi. Giderler'den paket aldığını yazınca burada başlangıcı ve bitişi görünür.", Ui.Type.BODY, Ui.MUTED))
+            return c
+        }
+        val f = SimpleDateFormat("d MMMM EEEE, HH:mm", tr)
+        c.addView(Kit.text(this, "${prefs.pkgType.replaceFirstChar { it.titlecase(tr) }} paket · ${money(prefs.pkgAmount.toDouble())}", Ui.Type.HEADING))
+        fun line(l: String, v: String) = Kit.Line(this, l).apply { set(v); value.typeface = Ui.TEXT_MEDIUM; value.textSize = 15f }
+        c.addView(line("Alındı", f.format(Date(prefs.pkgStart))), Kit.lp().apply { topMargin = Kit.dp(this@MainActivity, 8f) })
+        if (end > 0L) c.addView(line(if (end <= now) "Bitti" else "Bitiyor", f.format(Date(end))))
+        // Kendini çıkarma: paketin parası işlerden ne kadar geri geldi
+        val pct = if (prefs.pkgAmount > 0f) (prefs.pkgNet / prefs.pkgAmount).coerceIn(0f, 1f) else 0f
+        val bar = Kit.SplitBar(this).apply { set(pct to Ui.SUCCESS, (1f - pct) to Ui.SURFACE3) }
+        c.addView(bar, Kit.lp().apply { topMargin = Kit.dp(this@MainActivity, 12f); bottomMargin = Kit.dp(this@MainActivity, 6f) })
+        c.addView(Kit.text(this, if (prefs.pkgAmortized) "Paket kendini çıkardı · ${prefs.pkgKm.roundToInt()} km · ${prefs.pkgJobs} iş"
+            else "Çıkan ${money(prefs.pkgNet.toDouble())} / ${money(prefs.pkgAmount.toDouble())} · ${prefs.pkgKm.roundToInt()} km · ${prefs.pkgJobs} iş",
+            Ui.Type.CAPTION, Ui.MUTED))
+        return c
     }
 
     private fun toggleShift(force: Boolean = false, endDay: Boolean = false) {
@@ -377,7 +407,7 @@ class MainActivity : Activity() {
         if (t.bonus > 0) c.addView(line("Martı bonusu", money(t.bonus)))
         c.addView(Kit.divider(this).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = Kit.dp(this@MainActivity, 6f) })
         c.addView(line("Gider", "−" + money(t.cost), strong = true))
-        c.addView(line("Yakılan yakıt", "−" + money(t.fuelBurned), Ui.FAINT))
+        c.addView(line("Yakılan yakıt", "${lt(t.fuelLiters)} · −${money(t.fuelBurned)}", Ui.FAINT))
         c.addView(line("Martı payı", "−" + money(t.martiShare), Ui.FAINT))
         c.addView(line("Diğer giderler", "−" + money(t.other), Ui.FAINT))
         Earnings.tankLine(t).takeIf { it.isNotBlank() }?.let {
@@ -609,9 +639,7 @@ class MainActivity : Activity() {
             e.addView(r)
         }
 
-        val p = cardBox(); col.addView(p)
-        p.addView(cap("MARTI PAKETİ"))
-        p.addView(tv(prefs.pkgSummary(), 16f, true, fg))
+        val p = packageCard(); col.addView(p)
         if (prefs.packageTlPerKm > 0f) {
             p.addView(tv("Paket payı: ₺${f2(prefs.packageTlPerKm)}/km (haftalık ~${prefs.expectedKmPerWeek.roundToInt()} km üzerinden)", 13f, false, dim))
         }
@@ -1328,6 +1356,7 @@ class MainActivity : Activity() {
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
     private fun money(v: Double) = (if (v.roundToInt() < 0) "−₺" else "₺") + String.format(tr, "%,d", kotlin.math.abs(v.roundToInt()))
     private fun km(v: Double) = String.format(tr, "%.1f km", v)
+    private fun lt(v: Double) = String.format(tr, "%.1f L", v)
     private fun hm(m: Long) = "${m / 60} sa ${m % 60} dk"
     private fun f1(v: Float) = String.format(tr, "%.1f", v)
     private fun f2(v: Float) = String.format(tr, "%.2f", v)
