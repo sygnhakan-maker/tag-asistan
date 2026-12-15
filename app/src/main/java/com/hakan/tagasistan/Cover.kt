@@ -124,6 +124,11 @@ class Cover(
         /** Ayarlardan seçilen resmin kaydedildiği dosya. */
         const val WALLPAPER_FILE = "perde_arkaplan.jpg"
         private const val TAP_GUARD_MS = 900L
+        /** Saat boyları ([CoverPlan.CLOCK_FULL], kompakt, sıkı): yazının en büyüğü (sp) ve satır yüksekliği (dp). */
+        private val CLOCK_SP = intArrayOf(84, 58, 46)
+        private val CLOCK_H = intArrayOf(96, 66, 54)
+        /** Dikeyde bilgi sütununun en az boyu (dp): başlık + biraz kart; altına inerse eylem yuvası 64 dp'ye iner. */
+        private const val MAIN_MIN_DP = 300
 
         // Duvar kâğıdı yoksa tam siyah (gece, AMOLED): uygulamanın zemini ile aynı
         private val BG_SOLID = Ui.BG
@@ -161,7 +166,7 @@ class Cover(
     private val h = Handler(Looper.getMainLooper())
     private val tr = Locale("tr", "TR")
     private val clockFmt = SimpleDateFormat("HH:mm", tr)
-    private val dateFmt = SimpleDateFormat("d MMM EEE", tr)
+    private val dateFmt = SimpleDateFormat("d MMMM EEEE", tr)
 
     var isShown = false
         private set
@@ -182,7 +187,6 @@ class Cover(
     private var lastButtonsSig = "-"
     private var cardActions: List<Btn> = emptyList()
     private var shortcutActions: List<Btn> = emptyList()
-    private var compact = false
 
     private fun dp(v: Int) = (v * density).toInt()
     private fun dpf(v: Float) = v * density
@@ -271,16 +275,21 @@ class Cover(
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
         setAutoSizeTextTypeUniformWithConfiguration(30, 84, 2, TypedValue.COMPLEX_UNIT_SP)
     }
-    private val dateTv = tv(Ui.Type.STRONG, FG, shadow = true).apply { gravity = Gravity.END; maxLines = 1 }
+    // Tarih saatin üstünde, hava altında: tek satır, sığmazsa "…" ile kısalır (eskiden saatin yanındaki dar
+    // sütunda sarıyor, haftanın günü ve hava adı kesiliyordu).
+    private val dateTv = tv(Ui.Type.STRONG, FG, shadow = true).apply {
+        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+    }
     private val weatherTv = tv(Ui.Type.LABEL, DIM, shadow = true).apply {
-        gravity = Gravity.END; maxLines = 2; setPadding(0, dp(5), 0, 0)
+        maxLines = 1; ellipsize = TextUtils.TruncateAt.END; visibility = View.GONE
     }
+    /** Yağmur özeti: havanın altında, en çok iki satır (yer çok darsa bir). */
     private val rainTv = tv(Ui.Type.CAPTION, FAINT, shadow = true).apply {
-        gravity = Gravity.END; maxLines = 3; setPadding(0, dp(4), 0, 0)
+        maxLines = 2; ellipsize = TextUtils.TruncateAt.END; visibility = View.GONE
     }
-    /** Kısa ekranda iş sürerken Bugün şeridinin yerine: başlıkta rakam ve altında küçük "bugün net". */
+    /** Yer darken Bugün şeridinin yerine: Geri düğmesinin altında rakam ve altında küçük "bugün net". */
     private val todayHeadTv = tv(Ui.Type.FIGURE_S, FG, shadow = true).apply {
-        gravity = Gravity.END; maxLines = 2; setPadding(0, dp(5), 0, 0); visibility = View.GONE
+        gravity = Gravity.END; maxLines = 2; visibility = View.GONE
     }
 
     /**
@@ -291,10 +300,10 @@ class Cover(
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
         setPadding(dp(10), dp(6), dp(10), dp(6))
         background = Ui.pressable(ctx, Ui.withAlpha(Ui.SURFACE2, 235), Ui.R_ACTION, Ui.withAlpha(Ui.ACCENT, 150), strokeDp = 1.5f)
-        addView(ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.CAR, Ui.ACCENT, 2.2f)) },
+        addView(ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.BACK, Ui.ACCENT, 2.2f)) },
             LinearLayout.LayoutParams(dp(26), dp(26)).apply { bottomMargin = dp(4) })
-        addView(tv(Ui.Type.BUTTON, FG).apply { text = "Martı"; gravity = Gravity.CENTER; maxLines = 1 })
-        contentDescription = "Martı'yı göster"
+        addView(tv(Ui.Type.BUTTON, FG).apply { text = "Geri"; gravity = Gravity.CENTER; maxLines = 1 })
+        contentDescription = "Geri"
         isClickable = true
         setOnClickListener { v -> guarded { openMarti(v) } }
     }
@@ -308,29 +317,57 @@ class Cover(
         onPeek()
     }
 
-    private val header = LinearLayout(ctx).apply {
-        orientation = LinearLayout.HORIZONTAL
-        val right = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END
-            setPadding(dp(6), dp(14), 0, 0)
-            addView(dateTv, mlp()); addView(todayHeadTv, mlp()); addView(weatherTv, mlp()); addView(rainTv, mlp())
-        }
-        addView(clockTv, LinearLayout.LayoutParams(0, dp(104), 2.2f))
-        addView(right, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    /**
+     * Başlık (kilit ekranı düzeni): solda alt alta tarih, büyük saat, hava ve yağmur özeti; sağda Geri düğmesi
+     * (64 dp) ve yer darken altında "bugün net". Sol sütun ekran genişliğinden yalnız düğme kadar dar: tarih ve hava
+     * tek satırda kesilmeden okunur (v0.9.40'ta saatin yanındaki dar sütunda sarıp kesiliyor, başlık şişiyordu).
+     * Başlık bilgi sütununun ilk çocuğudur ve hiç gizlenmez; yer darsa önce yazışma ve kart listesi, sonra saat
+     * küçülür ([fitMain]).
+     */
+    private val headLeft = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(dateTv, mlp())
+        addView(clockTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(CLOCK_H[0])))
+        addView(weatherTv, mlp())
+        addView(rainTv, mlp(top = 2))
+    }
+    private val headRight = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.END
         addView(martiBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(Ui.TOUCH.toInt())).apply {
-            marginStart = dp(Ui.TOUCH_GAP.toInt()); topMargin = dp(4)
+            gravity = Gravity.END
+        })
+        addView(todayHeadTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.END; topMargin = dp(10)
         })
         martiBtn.minimumWidth = dp(76)
     }
+    private val header = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        addView(headLeft, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(headRight, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = dp(Ui.TOUCH_GAP.toInt())
+        })
+    }
+
+    /** İstenen saat boyu: beklerken tam, iş/teklif/kod sırasında kompakt. Gerçek boyu ölçüm belirler ([fitMain]). */
+    private var wantClock = CoverPlan.CLOCK_FULL
+    private var clockLevel = -1
 
     private fun setCompact(on: Boolean) {
-        if (compact == on) return
-        compact = on
-        clockTv.setAutoSizeTextTypeUniformWithConfiguration(30, if (on) 56 else 84, 2, TypedValue.COMPLEX_UNIT_SP)
+        val w = if (on) CoverPlan.CLOCK_COMPACT else CoverPlan.CLOCK_FULL
+        if (w == wantClock) return
+        wantClock = w
+        mainCol.requestLayout()
+    }
+
+    private fun applyClockLevel(l: Int) {
+        if (l == clockLevel) return
+        clockLevel = l
+        clockTv.setAutoSizeTextTypeUniformWithConfiguration(28, CLOCK_SP[l], 2, TypedValue.COMPLEX_UNIT_SP)
         val p = clockTv.layoutParams
-        p.height = dp(if (on) 70 else 104)
-        clockTv.layoutParams = p
+        if (p.height != dp(CLOCK_H[l])) { p.height = dp(CLOCK_H[l]); clockTv.layoutParams = p }
+        // Yer çok darsa yağmur özeti tek satır
+        rainTv.maxLines = if (l == CoverPlan.CLOCK_TIGHT) 1 else 2
     }
 
     // ------------------------------------------------------------ bildirim kartları
@@ -563,9 +600,17 @@ class Cover(
         visibility = View.GONE
     }
 
+    /** Ölçümü dışarıdan sarılabilen sütun: [fit] kendi ölçer, gerekirse ayarı küçültüp yeniden ölçer. */
+    private class FitColumn(ctx: Context) : LinearLayout(ctx) {
+        var fit: ((Int, Int) -> Unit)? = null
+        fun measureNow(ws: Int, hs: Int) = super.onMeasure(ws, hs)
+        override fun onMeasure(ws: Int, hs: Int) { val f = fit; if (f == null) super.onMeasure(ws, hs) else f(ws, hs) }
+    }
+
     /** Bilgi sütunu: saat, kaydırılan kartlar, sabit yazışma ve Bugün şeridi. */
-    private val mainCol = LinearLayout(ctx).apply {
+    private val mainCol: FitColumn = FitColumn(ctx).apply {
         orientation = LinearLayout.VERTICAL
+        fit = { ws, hs -> fitMain(this, ws, hs) }
         addView(header, mlp())
         addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
         addView(chatBox, mlp(top = 10))
@@ -579,8 +624,9 @@ class Cover(
         addView(dock, mlp(top = 12))
     }
 
-    private val content = LinearLayout(ctx).apply {
+    private val content: FitColumn = FitColumn(ctx).apply {
         orientation = LinearLayout.VERTICAL
+        fit = { ws, hs -> fitContent(this, ws, hs) }
         setPadding(dp(16), dp(44), dp(16), dp(8))
         addView(mainCol, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         addView(sideCol, mlp())
@@ -864,6 +910,8 @@ class Cover(
             insetsSig = sig
             Recorder.log(ctx, "PERDE", "Kenar boşlukları: alt ${(bottom / density).toInt()} dp, " +
                 "hareket kenarı sol ${(gl / density).toInt()} / sağ ${(gr / density).toInt()} / alt ${(edgeB / density).toInt()} dp")
+            // Yerleşim kullanılabilir boya göre seçilir: kenar boşluğu değişince yeniden bak
+            h.post { if (root.width > 0) applyLayout(root.width, root.height) }
         }
     }
 
@@ -883,11 +931,14 @@ class Cover(
     /** Ekran boyu değişti (ilk açılış, döndürme): sütunlar, yazışma satır sayısı, haftalık çubuklar. */
     private fun applyLayout(wPx: Int, hPx: Int) {
         if (wPx <= 0 || hPx <= 0) return
-        val p = CoverPlan.layout(wPx / density, hPx / density)
+        // Ekranın tamamı değil, durum ve gezinme çubuğu düşülmüş kullanılabilir boy (eşikler 44+8 dp boşlukla ölçüldü)
+        val usable = hPx - maxOf(0, content.paddingTop + content.paddingBottom - dp(52))
+        val p = CoverPlan.layout(wPx / density, usable / density)
         val key = "$p"
         if (key == planKey) return
         planKey = key
         plan = p
+        dockFitTight = false; sideTodayOff = false; fitKey = ""
         // Bugün şeridi: yatayda yan sütunun üstünde (eylem yuvasının üstündeki boşluk), dikeyde bilgi sütununun altında
         (todayStrip.parent as? android.view.ViewGroup)?.removeView(todayStrip)
         if (p.landscape) sideCol.addView(todayStrip, 0, mlp(bottom = 4)) else mainCol.addView(todayStrip, mlp(top = 10))
@@ -900,10 +951,10 @@ class Cover(
             mainCol.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
             sideCol.layoutParams = mlp()
         }
-        setCompact(!lastIdle || !p.bigClock)
+        setCompact(!lastIdle)
         Recorder.log(ctx, "PERDE", "Yerleşim: ${if (p.landscape) "yatay (eylemler sağda)" else "dikey"} · " +
-            "${(wPx / density).toInt()}x${(hPx / density).toInt()} dp · yazışma en çok ${p.chatRows} satır · " +
-            "haftalık çubuk ${if (p.showWeek) "var" else "yok"} · iş sürerken Bugün: ${todayPlaceName(p.todayJob)}")
+            "${(wPx / density).toInt()}x${(hPx / density).toInt()} dp (kullanılabilir ${(usable / density).toInt()} dp) · " +
+            "saat, yazışma satırı ve Bugün yeri ölçülen boya göre")
         lastButtonsSig = "-"     // eylem ölçüleri (kısa ekranda 64 dp) yeniden kurulsun
         lastState?.let { lastSig = ""; render(it) }
     }
@@ -922,10 +973,10 @@ class Cover(
         val a = IntArray(2); val r = IntArray(2)
         todayStrip.getLocationInWindow(a); root.getLocationInWindow(r)
         val top = a[1] - r[1]; val bottom = top + todayStrip.height
-        val fit = top >= 0 && bottom <= root.height - content.paddingBottom + dp(1) && todayStrip.height > 0
-        if (fit != todayFit) {
-            todayFit = fit
-            Recorder.log(ctx, "PERDE", if (fit) "Bugün şeridi tam görünür (${(todayStrip.height / density).toInt()} dp)"
+        val ok = top >= 0 && bottom <= root.height - content.paddingBottom + dp(1) && todayStrip.height > 0
+        if (ok != todayFit) {
+            todayFit = ok
+            Recorder.log(ctx, "PERDE", if (ok) "Bugün şeridi tam görünür (${(todayStrip.height / density).toInt()} dp)"
                 else "UYARI: Bugün şeridi ekrana sığmıyor (üst ${(top / density).toInt()} dp, alt ${(bottom / density).toInt()} / ${(root.height / density).toInt()} dp)")
         }
     }
@@ -937,6 +988,157 @@ class Cover(
     internal val martiForTest: View get() = martiBtn
     internal val todayHeadForTest: View get() = todayHeadTv
     internal val cardsForTest: View get() = scroll
+    internal val headerForTest: View get() = header
+    internal val clockForTest: View get() = clockTv
+    internal val dateForTest: TextView get() = dateTv
+    internal val weatherForTest: TextView get() = weatherTv
+    internal val clockLevelForTest: Int get() = clockLevel
+
+    // ------------------------------------------------------------ sığdırma (ölçülen boya göre)
+
+    // render'ın istediği: haftalık çubuk, brüt satırı, Bugün şeridi; yazışmada kaç satır var
+    private var wantWeek = false
+    private var wantGross = false
+    private var wantStrip = true
+    private var chatCount = 0
+    /** Ölçümün seçtiği ayar ([CoverPlan.shrink] adımları). */
+    private var fit = CoverPlan.Fit(false, 4, CoverPlan.CLOCK_FULL, false)
+    private var fitKey = ""
+    private var fitLogSig = ""
+    /** Dikeyde bilgi sütununa yer kalmadıysa eylem yuvası 64 dp'ye iner (en az dokunma ölçüsü). */
+    private var dockFitTight = false
+    /** Yatayda yan sütun taşıyorsa Bugün şeridi saatin yanına iner. */
+    private var sideTodayOff = false
+
+    /** Seçili sığdırma ayarını görünümlere uygular (yalnız değişen görünüm yeniden ölçülür). */
+    private fun applyFit() {
+        applyClockLevel(fit.clock)
+        if (codeOpen) return
+        show(weekBars, wantWeek && !fit.weekOff)
+        show(todayGrossTv, wantGross && !fit.weekOff)
+        val cap = fit.chatCap.coerceAtLeast(1)
+        chatRows.forEachIndexed { i, r -> if (i < chatCount) show(r.box, i >= chatCount - cap) }
+        val head = fit.todayHead || sideTodayOff
+        show(todayStrip, wantStrip && !head)
+        show(todayHeadTv, wantStrip && head && todayHeadTv.text.isNotEmpty())
+    }
+
+    /**
+     * Bilgi sütununun ölçümü: başlık (saat, tarih, hava) ilk çocuk ve tam boyda kalır. Kart listesi (para / karar)
+     * [CoverPlan.FIT_CARDS_DP] kadar yer bulamazsa sırayla haftalık çubuk, yazışma satırları, saat boyu ve Bugün
+     * şeridi küçülür. Ekran boyuna değil o an ölçülen gerçek boya bakar (durum çubuğu, gezinme çubuğu, yazı ölçeği,
+     * geri bildirim satırı, açılan "Diğer" hepsi hesaba girer). Aynı girdiyle tekrar hesaplanmaz.
+     */
+    private fun fitMain(col: FitColumn, ws: Int, hs: Int) {
+        if (View.MeasureSpec.getMode(hs) == View.MeasureSpec.UNSPECIFIED) { col.measureNow(ws, hs); return }
+        val key = listOf(View.MeasureSpec.getSize(ws), View.MeasureSpec.getSize(hs), lastSig, codeOpen, wantClock,
+            chatCount, wantWeek, wantGross, wantStrip, sideTodayOff, dateTv.text, weatherTv.visibility, weatherTv.text,
+            rainTv.text, todayHeadTv.text, ctx.resources.configuration.fontScale).joinToString("|")
+        if (key == fitKey) { col.measureNow(ws, hs); return }
+        fitKey = key
+        var f = CoverPlan.Fit(false, chatRows.size, wantClock, false)
+        fit = f; applyFit(); col.measureNow(ws, hs)
+        var guard = 0
+        while (!cardsFit() && guard++ < 12) {
+            f = CoverPlan.shrink(f, wantWeek && !codeOpen, if (codeOpen) 0 else chatCount,
+                wantStrip && !plan.landscape && !codeOpen && todayHeadTv.text.isNotEmpty()) ?: break
+            fit = f; applyFit(); col.measureNow(ws, hs)
+        }
+        logFit(View.MeasureSpec.getSize(hs))
+    }
+
+    /** Kart listesi istenen boyu buldu mu (içerik kısaysa içerik kadarı yeter). */
+    private fun cardsFit(): Boolean =
+        scroll.measuredHeight >= minOf(cardBox.measuredHeight, dp(CoverPlan.FIT_CARDS_DP.toInt()))
+
+    /** İçerik ölçümü: eylem yuvası bilgi sütununu başlığın altına ezmesin; yatayda yan sütun taşmasın. */
+    private fun fitContent(col: FitColumn, ws: Int, hs: Int) {
+        col.measureNow(ws, hs)
+        if (View.MeasureSpec.getMode(hs) == View.MeasureSpec.UNSPECIFIED || codeOpen || selfieOpen) return
+        val before = "$dockFitTight|$sideTodayOff"
+        if (!plan.landscape) {
+            if (!dockFitTight && !plan.tightDock && mainCol.measuredHeight < dp(MAIN_MIN_DP)) {
+                dockFitTight = true; applyDockSize(); col.measureNow(ws, hs)
+            }
+        } else if (!sideTodayOff) {
+            val room = View.MeasureSpec.getSize(hs) - col.paddingTop - col.paddingBottom
+            if (!dockFitTight && !plan.tightDock && sideOverflow(room) > 0) { dockFitTight = true; applyDockSize() }
+            if (sideOverflow(room) > 0 && todayStrip.visibility == View.VISIBLE && todayHeadTv.text.isNotEmpty()) {
+                sideTodayOff = true; applyFit()
+            }
+            col.measureNow(ws, hs)   // deneme ölçümünden sonra gerçek ölçü
+        }
+        if ("$dockFitTight|$sideTodayOff" != before) Recorder.log(ctx, "PERDE", "Yer dar: " +
+            listOfNotNull(if (dockFitTight) "eylem yuvası 64 dp" else null, if (sideTodayOff) "Bugün saatin yanında" else null)
+                .joinToString(" · ") + " (bilgi sütunu ${(mainCol.measuredHeight / density).toInt()} dp)")
+    }
+
+    /**
+     * Yan sütunun içeriği ayrılan boyu ne kadar aşıyor (piksel; 0 ya da eksi: sığıyor). Sütun sınırsız boyla
+     * yeniden ölçülür (sınırlı ölçümde taşan çocuk zaten kırpılmış görünür); ardından içerik yeniden ölçülmeli.
+     */
+    private fun sideOverflow(room: Int): Int {
+        sideCol.measure(View.MeasureSpec.makeMeasureSpec(sideCol.measuredWidth, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        var sum = sideCol.paddingTop + sideCol.paddingBottom
+        for (i in 0 until sideCol.childCount) {
+            val c = sideCol.getChildAt(i)
+            if (c.visibility == View.GONE) continue
+            val p = c.layoutParams as LinearLayout.LayoutParams
+            sum += c.measuredHeight + p.topMargin + p.bottomMargin
+        }
+        return sum - room
+    }
+
+    private fun dockTight() = plan.tightDock || dockFitTight
+
+    /** Eylem yuvasının yüksekliklerini yeniden kurmadan günceller (asıl eylem 80→64, karolar 76→64 dp). */
+    private fun applyDockSize() {
+        fun setH(v: View, hPx: Int) { val p = v.layoutParams; if (p != null && p.height != hPx) { p.height = hPx; v.layoutParams = p } }
+        val heroH = dp((if (dockTight()) Ui.TOUCH else Ui.TOUCH_L).toInt())
+        for (i in 0 until heroBtnBox.childCount) setH(heroBtnBox.getChildAt(i), heroH)
+        val tileH = dp((if (dockTight()) Ui.TOUCH else 76f).toInt())
+        for (i in 0 until tileBox.childCount) (tileBox.getChildAt(i) as? android.view.ViewGroup)?.let { row ->
+            for (j in 0 until row.childCount) row.getChildAt(j).let { setH(it, tileH); (it as? LinearLayout)?.let { t -> styleTile(t, dockTight()) } }
+        }
+    }
+
+    private fun clockName(l: Int) = when (l) { CoverPlan.CLOCK_FULL -> "tam"; CoverPlan.CLOCK_COMPACT -> "kompakt"; else -> "sıkı" }
+
+    /** Sığdırma ayarı değişince kayda yazılır (Hata Denetçisi saatin/başlığın hangi boyda kaldığını görür). */
+    private fun logFit(availPx: Int) {
+        val shown = minOf(chatCount, fit.chatCap.coerceAtLeast(1))
+        val sig = "$fit|$chatCount|$codeOpen"
+        if (sig == fitLogSig) return
+        val first = fitLogSig.isEmpty()
+        fitLogSig = sig
+        if (first && fit.clock == wantClock && shown == chatCount && !fit.todayHead && !fit.weekOff) {
+            Recorder.log(ctx, "PERDE", "Başlık: saat ${clockName(fit.clock)} · tarih · hava ${if (weatherTv.visibility == View.VISIBLE) "var" else "yok"} · sığdırma gerekmedi")
+            return
+        }
+        Recorder.log(ctx, "PERDE", "Başlık: saat ${clockName(fit.clock)}${if (fit.clock > wantClock) " (yer dar, küçültüldü)" else ""} · " +
+            "tarih · hava ${if (weatherTv.visibility == View.VISIBLE) "var" else "yok"} · yazışma $shown/$chatCount satır · " +
+            "haftalık ${if (wantWeek && !fit.weekOff) "var" else "yok"} · Bugün ${if (fit.todayHead) "saatin yanında" else "şeritte"} · " +
+            "kart alanı ${(scroll.measuredHeight / density).toInt()} dp (bilgi sütunu ${(availPx / density).toInt()} dp)")
+    }
+
+    /** Başlık (saat + tarih) ekranda ve tam boyda mı: değişince kayda yazılır. */
+    private var headerFit: Boolean? = null
+
+    private fun checkHeaderFit() {
+        if (!isShown || selfieOpen || root.height <= 0) return
+        val a = IntArray(2); val r = IntArray(2)
+        header.getLocationInWindow(a); root.getLocationInWindow(r)
+        val top = a[1] - r[1]
+        val ok = top >= 0 && clockTv.height > 0 && dateTv.height > 0 && header.bottom <= mainCol.height + dp(1) &&
+            top + header.height <= root.height
+        if (ok != headerFit) {
+            headerFit = ok
+            Recorder.log(ctx, "PERDE", if (ok) "Başlık tam görünür: saat (${clockName(clockLevel)}) · tarih" +
+                (if (weatherTv.visibility == View.VISIBLE) " · hava" else "") + " (${(header.height / density).toInt()} dp)"
+                else "UYARI: başlık ezildi (üst ${(top / density).toInt()} dp, görünen ${(minOf(header.height, mainCol.height - header.top) / density).toInt()} / ${(header.height / density).toInt()} dp)")
+        }
+    }
 
     private val root: FrameLayout = object : FrameLayout(ctx) {
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -976,7 +1178,7 @@ class Cover(
         addView(selfieLayer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         isClickable = true   // altına dokunuş geçmesin
         setOnApplyWindowInsetsListener { _, ins -> applyInsets(ins); ins }
-        viewTreeObserver.addOnGlobalLayoutListener { checkTodayFit() }
+        viewTreeObserver.addOnGlobalLayoutListener { checkTodayFit(); checkHeaderFit() }
     }
 
     private val lp = WindowManager.LayoutParams(
@@ -1008,6 +1210,7 @@ class Cover(
     init {
         regroup()
         loadBackground()
+        applyClockLevel(CoverPlan.CLOCK_FULL)
     }
 
     private var lastWeatherKey = ""
@@ -1144,9 +1347,10 @@ class Cover(
         val sig = sigOf(s) + "|" + s.glance + "|" + weekDays + "|" + target + "|" + todayTitle + "|" + todayBody + "|" + todayNote + "|" + proj + "|" + planKey
         if (sig == lastSig) return
         lastSig = sig
+        if (dockFitTight || sideTodayOff) { dockFitTight = false; sideTodayOff = false; applyDockSize() }  // yeni durumda yeniden ölçülür
 
         lastIdle = s.idle
-        setCompact(!s.idle || !plan.bigClock)
+        setCompact(!s.idle)
         val offer = s.verdict.isNotBlank()
 
         // Ana kart: durumun rengi başlıkta ve kartın kenarında (bekleme: Müsait yeşil / Meşgul amber; iş: mavi)
@@ -1206,9 +1410,10 @@ class Cover(
         if (t == null) Ui.style(todayTitleTv, Ui.Type.STRONG, FG) else Ui.style(todayTitleTv, Ui.Type.FIGURE_M, if (t.net < 0) SOFT_RED else FG)
         todayBodyTv.text = todayBody
         show(todayBodyTv, todayBody.isNotBlank())
-        val roomy = plan.showWeek && s.idle
+        // Haftalık çubuk ve brüt satırı beklerken istenir; sığıp sığmadığına ölçüm karar verir
+        val roomy = s.idle && !plan.landscape
         todayGrossTv.text = todayGross
-        show(todayGrossTv, roomy && todayGross.isNotBlank())
+        wantGross = roomy && todayGross.isNotBlank()
         // Hedef halkası ve haftanın gün gün neti
         val tgt = target
         val ringOn = t != null && tgt > 0
@@ -1222,19 +1427,18 @@ class Cover(
         if (roomy && wd.size == 7 && wd.any { it != null && it != 0.0 }) {
             val todayIdx = (java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7
             weekBars.set(wd.map { it ?: 0.0 }, listOf("P", "S", "Ç", "P", "C", "C", "P"), todayIdx)
-            weekBars.visibility = View.VISIBLE
-        } else weekBars.visibility = View.GONE
-        // Yeri: beklerken hep şerit; iş/teklif sürerken kısa ekranda başlıkta tek satır (ana karta yer kalsın)
-        val place = if (s.idle) plan.todayIdle else plan.todayJob
-        val stripOn = place != CoverPlan.Today.HEADER
+            wantWeek = true
+        } else wantWeek = false
+        // Yeri: dikeyde bilgi sütununda, yatayda yan sütunda şerit. Yer yetmezse ölçüm saatin yanına indirir.
+        val place = if (plan.landscape) CoverPlan.Today.SIDE else CoverPlan.Today.STRIP
         todayHeadTv.text = if (t != null) SpannableString(money(t.net) + "\nbugün net").apply {
             val from = length - "bugün net".length
             setSpan(RelativeSizeSpan(0.7f), from, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             setSpan(ForegroundColorSpan(DIM), from, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         } else ""
         todayHeadTv.setTextColor(if (t != null && t.net < 0) SOFT_RED else FG)
-        show(todayHeadTv, !stripOn && t != null)
-        show(todayStrip, stripOn)
+        wantStrip = true
+        applyFit()
         if (place != lastTodayPlace) {
             lastTodayPlace = place
             todayFit = null
@@ -1281,7 +1485,9 @@ class Cover(
      * Kayda yalnız görünürlük ve satır sayısı yazılır, mesajın kendisi yazılmaz.
      */
     private fun renderChat(raw: List<String>) {
-        val lines = CoverPlan.chatLines(raw, plan.chatRows)
+        // En çok 4 satır; kaçının görüneceğine ölçüm karar verir (eskisi gibi en yenisi altta, eskiler önce gider)
+        val lines = CoverPlan.chatLines(raw, chatRows.size)
+        chatCount = lines.size
         chatRows.forEachIndexed { i, r ->
             val l = lines.getOrNull(i)
             if (l == null) { r.box.visibility = View.GONE; return@forEachIndexed }
@@ -1434,17 +1640,27 @@ class Cover(
     /** Ana eylem karosu: üstte simge, altta yazı; 76 dp. */
     private fun tileButton(sl: Slot) = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-        setPadding(dp(6), dp(8), dp(6), dp(8))
         background = Ui.pressable(ctx, Ui.withAlpha(Ui.SURFACE2, 235), Ui.R_ACTION, EDGE)
         sl.btn.icon?.let { addView(ImageView(ctx).apply { setImageDrawable(Ico(it, iconTint(sl.btn.color), 2.2f)) },
-            LinearLayout.LayoutParams(dp(28), dp(28)).apply { bottomMargin = dp(6) }) }
+            LinearLayout.LayoutParams(dp(28), dp(28))) }
         addView(tv(Ui.Type.BUTTON, FG).apply {
             text = sl.btn.label; gravity = Gravity.CENTER; maxLines = 1
-            setAutoSizeTextTypeUniformWithConfiguration(12, 16, 1, TypedValue.COMPLEX_UNIT_SP)
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            setAutoSizeTextTypeUniformWithConfiguration(10, 16, 1, TypedValue.COMPLEX_UNIT_SP)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        styleTile(this, dockTight())
         contentDescription = sl.btn.label
         isClickable = true
         setOnClickListener { v -> runSlot(v, sl) }
+    }
+
+    /** Karo ölçüleri: 64 dp'lik sıkı yuvada simge küçülür, yazı kalan yere sığar (büyük yazı ölçeğinde de kesilmez). */
+    private fun styleTile(t: LinearLayout, tight: Boolean) {
+        t.setPadding(dp(6), dp(if (tight) 5 else 8), dp(6), dp(if (tight) 4 else 6))
+        (t.getChildAt(0) as? ImageView)?.let { iv ->
+            val p = iv.layoutParams as LinearLayout.LayoutParams
+            val s = dp(if (tight) 22 else 28); val m = dp(if (tight) 2 else 4)
+            if (p.width != s || p.bottomMargin != m) { p.width = s; p.height = s; p.bottomMargin = m; iv.layoutParams = p }
+        }
     }
 
     /** İkinci sıra: küçük, sakin; tehlikeli olan (iptal) soluk kırmızı yazılır. */
@@ -1500,10 +1716,10 @@ class Cover(
         val hero = primary.firstOrNull { it.btn.color == GREEN }
         val rest = primary.filter { it !== hero }
         if (hero != null) heroBtnBox.addView(heroButton(hero),
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp((if (plan.tightDock) Ui.TOUCH else Ui.TOUCH_L).toInt())))
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp((if (dockTight()) Ui.TOUCH else Ui.TOUCH_L).toInt())))
         val perRow = if (hero == null && rest.size == 4) 2 else 3
         rest.chunked(perRow).forEachIndexed { i, chunk ->
-            tileBox.addView(rowOf(chunk.map { tileButton(it) }, if (plan.tightDock) Ui.TOUCH else 76f), mlp().apply {
+            tileBox.addView(rowOf(chunk.map { tileButton(it) }, if (dockTight()) Ui.TOUCH else 76f), mlp().apply {
                 topMargin = if (i > 0 || hero != null) gap else 0
             })
         }
@@ -1560,6 +1776,7 @@ class Cover(
         refreshDigits()
         codeStatusTv.text = status
         if (keyBox.childCount == 0) buildKeypad()
+        fitKey = ""
         mainCard.visibility = View.GONE
         chatBox.visibility = View.GONE
         todayStrip.visibility = View.GONE
@@ -1590,6 +1807,7 @@ class Cover(
         lastTodayPlace = null    // sonraki çizimde Bugün yeri yeniden seçilir ve kayda yazılır
         dock.visibility = View.VISIBLE
         todayFit = null
+        fitKey = ""
         regroup()
         Recorder.log(ctx, "PERDE", "Kod kartı kapandı · Bugün ve yazışma yeniden gösteriliyor")
         lastSig = ""          // sonraki çizimde her şey yenilensin

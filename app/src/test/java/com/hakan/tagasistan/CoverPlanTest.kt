@@ -82,4 +82,20 @@ class CoverPlanTest {
         assertTrue(CoverPlan.newPassengerMessage(listOf("Sen: a", "Yolcu: b"), listOf("Yolcu: b", "Yolcu: c")))
         assertFalse(CoverPlan.newPassengerMessage(emptyList(), emptyList()))
     }
+
+    @Test fun sigdirmaSirasiBasligiGizlemez() {
+        // Sıra: haftalık → yazışma 4→1 → saat kompakt → sıkı → Bugün başlığa; sonra küçültecek bir şey yok
+        var f = CoverPlan.Fit(false, 4, CoverPlan.CLOCK_FULL, false)
+        val seen = ArrayList<CoverPlan.Fit>()
+        while (true) { f = CoverPlan.shrink(f, weekOn = true, chatLines = 4, stripOn = true) ?: break; seen += f }
+        assertEquals(listOf(
+            CoverPlan.Fit(true, 4, 0, false), CoverPlan.Fit(true, 3, 0, false), CoverPlan.Fit(true, 2, 0, false),
+            CoverPlan.Fit(true, 1, 0, false), CoverPlan.Fit(true, 1, 1, false), CoverPlan.Fit(true, 1, 2, false),
+            CoverPlan.Fit(true, 1, 2, true),
+        ), seen)
+        // Yazışma 2 satırsa doğrudan 1'e iner; yazışma yoksa saat küçülür
+        assertEquals(1, CoverPlan.shrink(CoverPlan.Fit(false, 4, 1, false), false, 2, false)!!.chatCap)
+        assertEquals(CoverPlan.CLOCK_TIGHT, CoverPlan.shrink(CoverPlan.Fit(false, 4, 1, false), false, 0, false)!!.clock)
+        assertEquals(null, CoverPlan.shrink(CoverPlan.Fit(false, 1, 2, false), false, 1, false))
+    }
 }

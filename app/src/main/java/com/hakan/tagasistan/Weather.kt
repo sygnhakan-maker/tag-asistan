@@ -26,7 +26,7 @@ object Weather {
         val at: Long,
     )
 
-    @Volatile var now: Now? = null; private set
+    @Volatile var now: Now? = null; internal set   // internal: çizim testleri hava verisi verebilsin
     @Volatile private var fetchingSince = 0L
     private val io = Executors.newSingleThreadExecutor()
     private const val EVERY_MS = 15 * 60_000L

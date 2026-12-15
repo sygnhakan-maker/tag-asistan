@@ -7,6 +7,7 @@ import android.view.View
 import android.widget.LinearLayout
 import org.robolectric.RuntimeEnvironment
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,6 +31,27 @@ class ScreenTest {
     @Before fun setUp() {
         ctx = RuntimeEnvironment.getApplication()
         Ui.init(ctx)
+        Weather.now = null
+    }
+
+    @After fun tearDown() {
+        Weather.now = null
+        RuntimeEnvironment.setFontScale(1f)
+    }
+
+    /** Gerçek telefon: durum çubuğu ve gezinme çubuğu (dp) perdeye kenar boşluğu olarak bildirilir. */
+    private fun applyInsets(c: Cover, topDp: Int, bottomDp: Int) {
+        val d = ctx.resources.displayMetrics.density
+        val ins = android.view.WindowInsets.Builder()
+            .setInsets(android.view.WindowInsets.Type.statusBars(), android.graphics.Insets.of(0, (topDp * d).toInt(), 0, 0))
+            .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0, 0, 0, (bottomDp * d).toInt()))
+            .build()
+        c.rootForTest.dispatchApplyWindowInsets(ins)
+        ShadowLooper.idleMainLooper()
+    }
+
+    private fun rainyWeather() {
+        Weather.now = Weather.Now(7, "Parçalı bulutlu", "cloud", "Yağmur 18:40'ta başlıyor", "2 saat sürecek", System.currentTimeMillis())
     }
 
     private fun draw(v: View, name: String, w: Int, h: Int? = null): Bitmap {
@@ -141,22 +163,52 @@ class ScreenTest {
      * Bugün (şerit ya da başlık satırı), yazışma alanı ve Martı düğmesi ekranın içinde, tam boyda;
      * ana kartın (para / karar) alanı da ezilmemiş.
      */
-    private fun assertInside(c: Cover, wPx: Int, hPx: Int, name: String, minCardsDp: Int) {
-        c.render(pickupState)
+    private fun assertInside(c: Cover, wPx: Int, hPx: Int, name: String, minCardsDp: Int,
+                             state: Cover.State = pickupState, weather: Boolean = false) {
+        c.render(state)
         ShadowLooper.idleMainLooper()
         val bmp = draw(c.rootForTest, name, wPx, hPx)
         assertPainted(bmp)
         val root = c.rootForTest
         val d = ctx.resources.displayMetrics.density
+        assertHeader(c, hPx, weather)
         val today = if (c.todayForTest.visibility == View.VISIBLE) c.todayForTest else c.todayHeadForTest
-        listOf("Bugün" to today, "Yazışma" to c.chatForTest, "Martı" to c.martiForTest).forEach { (n, v) ->
+        val parts = mutableListOf("Bugün" to today, "Geri" to c.martiForTest)
+        if (state.chat.isNotEmpty()) parts += "Yazışma" to c.chatForTest
+        parts.forEach { (n, v) ->
             assertTrue("$n görünmüyor", v.visibility == View.VISIBLE && v.height > 0)
             val top = topIn(v, root)
             assertTrue("$n taşıyor: $top..${top + v.height} / $hPx", top >= 0 && top + v.height <= hPx)
         }
-        assertTrue("Martı düğmesi 64 dp'den küçük", c.martiForTest.height >= (64 * d).toInt() - 1)
+        assertTrue("Geri düğmesi 64 dp'den küçük", c.martiForTest.height >= (64 * d).toInt() - 1)
         val cards = c.cardsForTest.height / d
         assertTrue("ana kart alanı ezildi: $cards dp", cards >= minCardsDp)
+    }
+
+    /**
+     * Başlık (saat + tarih, varsa hava) ekranda, bilgi sütununun içinde ve tam boyda: saat en az "sıkı" boyda (54 dp),
+     * tarih ve hava tek satırda kesilmeden ("…" yok). v0.9.40'ta sağ sütun Geri düğmesiyle daralıyor, hava ve tarih
+     * kesiliyor, başlık şişip kart listesini eziyordu.
+     */
+    private fun assertHeader(c: Cover, hPx: Int, weather: Boolean) {
+        val root = c.rootForTest
+        val d = ctx.resources.displayMetrics.density
+        val hd = c.headerForTest
+        val col = hd.parent as View
+        val top = topIn(hd, root)
+        assertTrue("başlık görünmüyor", hd.visibility == View.VISIBLE && hd.height > 0)
+        assertTrue("başlık ekran dışında: $top..${top + hd.height} / $hPx", top >= 0 && top + hd.height <= hPx)
+        assertTrue("başlık ezildi: ${hd.bottom} > ${col.height}", hd.bottom <= col.height)
+        assertTrue("başlık ölçülen boyundan kısa", hd.height >= hd.measuredHeight)
+        assertTrue("saat ezildi: ${c.clockForTest.height / d} dp", c.clockForTest.height >= (54 * d).toInt() - 1)
+        val date = c.dateForTest
+        assertTrue("tarih görünmüyor", date.visibility == View.VISIBLE && date.height > 0 && date.text.isNotBlank())
+        assertTrue("tarih kesildi: ${date.text}", (date.layout?.getEllipsisCount(0) ?: 0) == 0)
+        if (weather) {
+            val w = c.weatherForTest
+            assertTrue("hava görünmüyor", w.visibility == View.VISIBLE && w.height > 0)
+            assertTrue("hava kesildi: ${w.text}", (w.layout?.getEllipsisCount(0) ?: 0) == 0)
+        }
     }
 
     @Test fun perdeYolcuyaYazismaUzun() {
@@ -176,6 +228,66 @@ class ScreenTest {
     @Test @Config(qualifiers = "w852dp-h393dp-xhdpi")
     fun perdeYatay() {
         assertInside(cover(), 1704, 786, "perde_yatay", 150)
+    }
+
+    // ---- gerçek telefon: durum çubuğu (24-48 dp), gezinme çubuğu (48 dp), büyük yazı (1,3), hava verisi
+
+    private fun realCover(fontScale: Float, top: Int, bottom: Int, weather: Boolean): Cover {
+        RuntimeEnvironment.setFontScale(fontScale)
+        if (weather) rainyWeather()
+        val c = cover()
+        applyInsets(c, top, bottom)
+        return c
+    }
+
+    @Test fun perdeGercekYolcuyaBuyukYazi() {
+        val c = realCover(1.3f, 48, 48, weather = true)
+        assertInside(c, 786, 1704, "perde_gercek_yolcuya_yazi13", 120, weather = true)
+    }
+
+    @Test fun perdeGercekBeklemeHava() {
+        val c = realCover(1f, 36, 48, weather = true)
+        assertInside(c, 786, 1704, "perde_gercek_bekleme_hava", 120,
+            Cover.State(caption = "Durum", big = "Müsait · teklif bekleniyor", idle = true, shortcuts = buttons), weather = true)
+        // Uzun ekranda beklerken saat tam boyda kalır
+        assertTrue("beklerken saat küçüldü", c.clockLevelForTest == CoverPlan.CLOCK_FULL)
+    }
+
+    @Test fun perdeGercekBeklemeBuyukYazi() {
+        val c = realCover(1.3f, 48, 48, weather = true)
+        assertInside(c, 786, 1704, "perde_gercek_bekleme_yazi13", 120,
+            Cover.State(caption = "Durum", big = "Müsait · teklif bekleniyor", idle = true, shortcuts = buttons), weather = true)
+    }
+
+    @Test fun perdeGercekTeklifBuyukYazi() {
+        val c = realCover(1.3f, 48, 48, weather = true)
+        assertInside(c, 786, 1704, "perde_gercek_teklif_yazi13", 150,
+            offerState(Verdict.Level.GOOD, 402.0, 25.4, 0.6f), weather = true)
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun perdeGercekKisaTelefon() {
+        val c = realCover(1.3f, 24, 48, weather = true)
+        assertInside(c, 720, 1280, "perde_gercek_kisa_yazi13", 60, weather = true)
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun perdeGercekKisaTeklif() {
+        val c = realCover(1.3f, 24, 48, weather = true)
+        assertInside(c, 720, 1280, "perde_gercek_kisa_teklif_yazi13", 60,
+            offerState(Verdict.Level.OK, 260.0, 19.0, null), weather = true)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    fun perdeGercekKucukTelefon() {
+        val c = realCover(1.3f, 24, 48, weather = false)
+        assertInside(c, 640, 1136, "perde_gercek_kucuk_yazi13", 40)
+    }
+
+    @Test @Config(qualifiers = "w852dp-h393dp-xhdpi")
+    fun perdeGercekYatay() {
+        val c = realCover(1.3f, 24, 48, weather = true)
+        assertInside(c, 1704, 786, "perde_gercek_yatay_yazi13", 60, weather = true)
     }
 
     @Test fun baloncuk() {

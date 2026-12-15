@@ -79,6 +79,38 @@ object CoverPlan {
         }
     }
 
+    // ------------------------------------------------------------ sığdırma (ölçülen boya göre)
+
+    /** Saat boyu: 0 tam (beklerken), 1 kompakt (iş sürerken), 2 sıkı (yer çok darsa). Başlık hiç gizlenmez. */
+    const val CLOCK_FULL = 0
+    const val CLOCK_COMPACT = 1
+    const val CLOCK_TIGHT = 2
+
+    /** Kart listesinin (para / karar) istenen en az boyu (dp); içerik daha kısaysa içerik kadar. */
+    const val FIT_CARDS_DP = 160f
+
+    /**
+     * Bilgi sütununun o anki sığdırma ayarı: haftalık çubuklar kapalı mı, yazışmanın en çok kaç satırı görünür,
+     * saat boyu, Bugün şeridi başlığa (saatin yanına tek rakam) indi mi.
+     */
+    data class Fit(val weekOff: Boolean, val chatCap: Int, val clock: Int, val todayHead: Boolean)
+
+    /**
+     * Ölçülen kullanılabilir boy kart listesine yetmiyorsa bir adım küçült; küçültecek bir şey kalmadıysa null.
+     * Sıra: haftalık çubuklar → yazışma satırları (en az 1) → saat kompakt → saat sıkı → Bugün başlığa.
+     * Başlık (saat, tarih, hava) hiçbir adımda gizlenmez.
+     */
+    fun shrink(f: Fit, weekOn: Boolean, chatLines: Int, stripOn: Boolean): Fit? {
+        val cap = minOf(f.chatCap, chatLines)
+        return when {
+            weekOn && !f.weekOff -> f.copy(weekOff = true)
+            cap > 1 -> f.copy(chatCap = cap - 1)
+            f.clock < CLOCK_TIGHT -> f.copy(clock = f.clock + 1)
+            stripOn && !f.todayHead -> f.copy(todayHead = true)
+            else -> null
+        }
+    }
+
     // ------------------------------------------------------------ yazışma
 
     /** Perdedeki bir yazışma satırı: [mine] sürücü/asistanın gönderdiği ("Sen"). */
