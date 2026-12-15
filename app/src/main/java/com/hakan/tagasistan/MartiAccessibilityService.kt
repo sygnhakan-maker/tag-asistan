@@ -553,7 +553,9 @@ class MartiAccessibilityService : AccessibilityService() {
             Recorder.log(this, "SOHBET", "Martı mesaj bildirimi")
             // Bildirimde yolcunun yazdığı varsa hemen işlenir (Martı arkadayken sohbet açılana kadar beklenmez)
             val body = text.trim()
-            if (title.contains("Mesajın Var", true) && body.isNotBlank() && !body.contains("mesajın var", true) && notifMsgs.add(body)) {
+            if (queuedChatOnly()) {
+                onQueuedPassengerMessage(if (body.contains("mesajın var", true)) "" else body, "bildirim")
+            } else if (title.contains("Mesajın Var", true) && body.isNotBlank() && !body.contains("mesajın var", true) && notifMsgs.add(body)) {
                 onPassengerMessage(body, "bildirim")
             } else requestChatRead()
         }
@@ -650,6 +652,9 @@ class MartiAccessibilityService : AccessibilityService() {
             cancelJob("talep düştü")
             queued = null; queuedSet = false; queuedAddr = ""
         }
+        // v0.9.37 (15.12 19:13): iş iptal edilip boş ekran görülmüşken (4 sn'lik doğrulama bitmeden) gelen teklif
+        // "sıradaki" sanıldı, perde açıldı, iş kapanınca perde yine kapandı. Boş ekran görüldüyse iş önce kapanır.
+        if (phase != Tracker.Phase.NONE && !queuedSet && idleSeenAt != 0L) confirmIdle()
         if (phase == Tracker.Phase.NONE) {
             // Teklif yan kartta: perde iş kabul edilince açılır. İlk anlarda ekran dokunmaya kapalı (o an değen parmak sayılmasın)
             coverIdleOk = false
@@ -1026,7 +1031,9 @@ class MartiAccessibilityService : AccessibilityService() {
         // Yolcu sohbeti: mesajları oku / "mesajın var" uyarısında sohbeti aç
         if (phase != Tracker.Phase.NONE) {
             if (MartiScreen.isChat(texts)) onChatScreen(root, texts)
-            else if (Chat.hasNewMessageBanner(texts)) requestChatRead()
+            else if (Chat.hasNewMessageBanner(texts)) {
+                if (queuedChatOnly()) onQueuedPassengerMessage(bannerBody(texts), "uyarı") else requestChatRead()
+            }
         }
 
         // 1) Bitti
@@ -1061,7 +1068,9 @@ class MartiAccessibilityService : AccessibilityService() {
             // Boş ekran bir an görünüp kaybolabilir: 4 sn sonra hâlâ iş ekranı gelmediyse kapat.
             if (idleSeenAt == 0L) {
                 idleSeenAt = now
-                h.postDelayed({ confirmIdle() }, 4000)
+                // İptali sürücü az önce onayladıysa (Martı'nın iptal ekranı görüldü) boş ekran kalıcıdır: kısa bekle
+                val wait = if (phase == Tracker.Phase.PICKUP && now - cancelScreenAt < 20_000) 1000L else 4000L
+                h.postDelayed({ confirmIdle() }, wait)
             }
             return
         }
@@ -1239,6 +1248,10 @@ class MartiAccessibilityService : AccessibilityService() {
         startJob(v, "Sıradaki iş başladı")
         h.postDelayed({ speaker?.say("Sıradaki işe geçiliyor.") }, 1800)
         startAfterAccept(prevPassenger)
+        if (queuedMsgPending) {
+            queuedMsgPending = false; queuedMsgLast = ""
+            h.postDelayed({ if (phase != Tracker.Phase.NONE) requestChatRead() }, 1500)
+        }
         return true
     }
 
@@ -2506,6 +2519,31 @@ class MartiAccessibilityService : AccessibilityService() {
         enqueue(JobQueue.Kind.MSG, "cevap", text = text, chip = chip)
     }
 
+    /**
+     * Yolcu araçta ve sıradaki iş alınmış: Martı'da sohbet ikonu yerine Yolculuk Planlayıcı çıkar, gelen mesaj sıradaki
+     * yolcudandır (15.12 19:09–19:10: sohbet açılamadı, iki kez planlayıcı açıldı, Martı 15 sn didiklendi, perde gidip
+     * geldi; mesajlar B. B.'nindi). Sohbet açılmaz, cevap yazılmaz: mesaj perdede ve araç ekranında gösterilir, sohbet
+     * sıradaki işe geçilince okunur.
+     */
+    private fun queuedChatOnly() = queuedSet && phase == Tracker.Phase.DROPOFF
+
+    private var queuedMsgPending = false
+    private var queuedMsgLast = ""
+
+    private fun bannerBody(texts: List<String>): String =
+        texts.firstOrNull { it.contains("Mesajın Var", true) }?.substringAfter("\n", "")?.trim().orEmpty()
+
+    private fun onQueuedPassengerMessage(body: String, from: String) {
+        queuedMsgPending = true
+        chatHintAt = System.currentTimeMillis()
+        if (body.isBlank() || body == queuedMsgLast) return
+        queuedMsgLast = body
+        Recorder.log(this, "SOHBET", "Sıradaki yolcu yazdı ($from): $body · sohbet o işe geçilince okunacak")
+        addChat("Sıradaki yolcu", body)
+        sayStatus("Sıradaki yolcu: $body")
+        CarNotify.post(this, CarNotify.ID_CHAT, "Sıradaki yolcu: $body", important = true)
+    }
+
     /** Martı "mesajın var" dedi: sohbet açılıp okunur. */
     private fun requestChatRead() {
         val now = System.currentTimeMillis()
@@ -2823,7 +2861,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val r = martiRoot() ?: return
         val t = textsOf(r)
         if (MartiScreen.isChat(t)) return
-        if (MartiScreen.isPlanner(t)) { clickByText(r, "Yolcuyla mesajlaş", exact = true); return }
+        if (MartiScreen.isPlanner(t)) { clickLabelledIcon(r, "Yolcuyla mesajlaş"); return }
         // Pencere hâlâ kayıyorsa basılmaz, kısa aralıklarla en çok 3 kez beklenir (toplam ~1 sn)
         if (waited < 3 && !martiSettled(r)) { h.postDelayed({ openChat(waited + 1) }, 350); return }
         val icons = sheetIcons(r)
@@ -4271,6 +4309,29 @@ class MartiAccessibilityService : AccessibilityService() {
         return cur?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
     }
     private var passiveLogAt = 0L
+
+    /**
+     * Planlayıcıdaki gibi yazısı ayrı duran ikon (yazı tıklanamaz, üstündeki ikon tıklanır; 15.12 19:09: "Yolcuyla
+     * mesajlaş" yazısına basılamadığı için sohbet hiç açılmadı). Yazının hemen üstündeki tıklanabilir kardeşe basılır.
+     */
+    private fun clickLabelledIcon(root: AccessibilityNodeInfo, label: String): Boolean {
+        val n = findNode(root, label, exact = true) ?: return false
+        if (clickNode(n)) return true
+        val lr = Rect(); n.getBoundsInScreen(lr)
+        val p = n.parent ?: return false
+        var best: AccessibilityNodeInfo? = null
+        var bestBottom = Int.MIN_VALUE
+        for (i in 0 until p.childCount) {
+            val c = p.getChild(i) ?: continue
+            if (!c.isClickable) continue
+            val r = Rect(); c.getBoundsInScreen(r)
+            val cx = r.centerX()
+            if (cx >= lr.left - 40 && cx <= lr.right + 40 && r.bottom <= lr.top + 20 && lr.top - r.bottom < 200 && r.bottom > bestBottom) {
+                best = c; bestBottom = r.bottom
+            }
+        }
+        return best?.let { clickNode(it) } ?: false
+    }
 
     private fun clickByText(root: AccessibilityNodeInfo, text: String, exact: Boolean = false): Boolean {
         val n = findNode(root, text, exact) ?: return false
