@@ -79,13 +79,24 @@ object Chat {
 
     private fun norm(s: String) = s.lowercase(java.util.Locale("tr", "TR"))
 
-    /** "Neredesiniz?", "nerdesin", "ne zaman gelirsiniz", "kaç dakika" */
+    /**
+     * Türkçe harfler olmadan yazılmış gibi: küçük harf, ç→c, ğ→g, ı→i, ö→o, ş→s, ü→u, tek boşluk.
+     * 15.12 22:16 kaydı: yolcu "kac dakika" yazdı, süre sorusu tanınmadı; yapay zekâ kabul mesajındaki "8 dk"dan 6 sn
+     * sonra "7 dakika" yazdı.
+     */
+    fun fold(s: String): String = norm(s)
+        .replace('ç', 'c').replace('ğ', 'g').replace('ı', 'i').replace('ö', 'o').replace('ş', 's').replace('ü', 'u')
+        .replace('â', 'a').replace('î', 'i').replace('û', 'u').replace("\u0307", "")
+        .replace(Regex("\\s+"), " ").trim()
+
+    /** "Neredesiniz?", "nerdesin", "ne zaman gelirsiniz", "kaç dakika" (Türkçe harfsiz yazılanlar da: "kac dk") */
     fun asksWhere(s: String): Boolean {
-        val x = norm(s)
-        return x.contains("nerede") || x.contains("nerde") || x.contains("ne zaman") ||
-            x.contains("kaç dk") || x.contains("kaç dakika") || x.contains("geliyor musun") ||
-            x.contains("geliyormusun") || x.contains("yakın mı")
+        val x = fold(s)
+        return WHERE_MARKS.any { x.contains(it) }
     }
+
+    private val WHERE_MARKS = listOf("nerede", "nerde", "ne zaman", "kac dk", "kac dak", "kacdk", "kac dakka",
+        "geliyor musun", "geliyormusun", "geliyor musunuz", "yakin mi", "yakinda mi")
 
     /**
      * Yolcu işi iptal etmek istiyor mu ("İptal edebilir miyiz", "iptal et lütfen", "vazgeçtim", "gerek kalmadı").

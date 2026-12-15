@@ -42,6 +42,58 @@ object Tracker {
     private var jobKmAtStart = 0.0
     private var jobKmAtPickup = 0.0
 
+    /**
+     * Servisin bu işteki akış durumu (alış navigasyonu, yaklaşma, kabul haberi, asistanın gönderdiği mesajlar).
+     * 15.12 kaydı: servis 22:21'de iş ortasında yeniden başladı; iş geri yüklendi ama navigasyon anı (navAt) bellekte
+     * kaldığı için yaklaşma mesajı, Adresteyim ve Haritalar varış algısı hiç çalışmadı; asistanın kendi mesajları da
+     * "Sen yazışırken görüldü" sayıldı. Bu durum canlı kayda yazılır, geri yüklemede servise verilir.
+     */
+    data class FlowSave(
+        val navAt: Long = 0L,
+        val nearDone: Boolean = false,
+        val nearMsgSent: Boolean = false,
+        val contacted: Boolean = false,
+        val jobFlowAt: Long = 0L,
+        val kabulSentAt: Long = 0L,
+        val lastPassengerMsgAt: Long = 0L,
+        val sent: List<String> = emptyList(),
+        val notified: List<String> = emptyList(),
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("navAt", navAt).put("nearDone", nearDone).put("nearMsgSent", nearMsgSent).put("contacted", contacted)
+            .put("jobFlowAt", jobFlowAt).put("kabulSentAt", kabulSentAt).put("lastPassengerMsgAt", lastPassengerMsgAt)
+            .put("sent", org.json.JSONArray(sent.takeLast(MAX_TEXTS))).put("notified", org.json.JSONArray(notified.takeLast(MAX_TEXTS)))
+
+        companion object {
+            /** Kayıt şişmesin: işte en çok bu kadar mesaj hatırlanır. */
+            const val MAX_TEXTS = 30
+
+            fun fromJson(o: JSONObject?): FlowSave? {
+                o ?: return null
+                fun list(k: String): List<String> {
+                    val a = o.optJSONArray(k) ?: return emptyList()
+                    return (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }
+                }
+                return FlowSave(
+                    o.optLong("navAt", 0L), o.optBoolean("nearDone", false), o.optBoolean("nearMsgSent", false),
+                    o.optBoolean("contacted", false), o.optLong("jobFlowAt", 0L), o.optLong("kabulSentAt", 0L),
+                    o.optLong("lastPassengerMsgAt", 0L), list("sent"), list("notified"),
+                )
+            }
+        }
+    }
+
+    /** Süren işin servis akış durumu (iş yokken null). */
+    @Volatile var flow: FlowSave? = null
+        private set
+
+    /** Servis akış durumu değişti: canlı kayda hemen yazılır (iş yokken yazılmaz). */
+    fun saveFlow(ctx: Context, f: FlowSave) {
+        if (phase == Phase.NONE || job == null) return
+        flow = f
+        saveLive(ctx, true)
+    }
+
     // ------------------------------------------------------------ vardiya
 
     /** Canlı kayıt bu kadar süredir güncellenmediyse vardiya yarım kalmış sayılır ve son kayıt anında kapatılır. */
@@ -62,6 +114,8 @@ object Tracker {
             job = j; phase = ph
             jobKmAtStart = o.optDouble("jobKmAtStart", shiftKm)
             jobKmAtPickup = o.optDouble("jobKmAtPickup", shiftKm)
+            // 15.12 kaydı: navigasyon / yaklaşma / gönderilen mesajlar da geri yüklenir (bkz. [FlowSave])
+            flow = FlowSave.fromJson(o.optJSONObject("flow"))
         }
         WorkDay.open(ctx, shiftStart)
         // Telefon vardiya açıkken kapandıysa eski vardiya günler sonra devam etmesin.
@@ -132,6 +186,7 @@ object Tracker {
             try {
                 o.put("job", JSONObject(j.toString()))
                     .put("jobKmAtStart", jobKmAtStart).put("jobKmAtPickup", jobKmAtPickup)
+                flow?.let { o.put("flow", it.toJson()) }
             } catch (_: Exception) {}
         }
         Store.writeObj(ctx, Store.LIVE, o)
@@ -202,6 +257,7 @@ object Tracker {
     fun onJobAccepted(ctx: Context, v: Verdict?) {
         phase = Phase.PICKUP
         jobKmAtStart = shiftKm
+        flow = null
         val now = System.currentTimeMillis()
         job = JSONObject().put("accepted", now).put("status", "aktif")
         currentCell()?.let { job!!.put("cell", it) }
@@ -287,6 +343,7 @@ object Tracker {
             Recorder.log(ctx, "İŞ", j.toString())
         }
         job = null
+        flow = null
         phase = Phase.NONE
         saveLive(ctx, true)
         return amortized

@@ -141,6 +141,19 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Asistanın mesaj kutusuna en son yazdığı yazı (kutuda görülünce sürücünün yazısı sayılmaz). */
     private var typedByAssistant = ""
     private var lastPassengerMsgAt = 0L
+    // 15.12 kaydı: servis iş ortasında yeniden başlayınca akış durumu kayboluyordu (bkz. [Tracker.FlowSave])
+    /** Bu iş servis yeniden başlayınca geri yüklendi (Haritalar'da süren navigasyon bu işin sayılabilir). */
+    private var restoredJob = false
+    /** Canlı kayda en son yazılan akış durumu (değişince yeniden yazılır). */
+    private var flowSig = ""
+    // 15.12 22:02 / 22:05 kaydı: Martı panelindeki okunmamış mesaj rozeti ("TAG\n1") yolcu mesajı sayılır
+    /** Martı panelinde en son görülen okunmamış mesaj sayısı. */
+    private var chatBadge = 0
+    // 15.12 22:16 kaydı: sıradaki yolcunun mesajı geldiği an (cevap "soruldu" anı okunduğu an değil geldiği andır)
+    private val queuedMsgTimes = HashMap<String, Long>()
+    /** Kod düğmesi (Adresteyim'den sonra) bu işte ilk ne zaman görüldü; Martı'nın varış satırı rozete bir kez sayıldı mı. */
+    private var codeBtnSeenAt = 0L
+    private var badgeLineCounted = false
     /** Bu işin kabul mesajı (içinde varış süresi yazar) ne zaman gönderildi. */
     private var kabulSentAt = 0L
     private var chatHintAt = 0L
@@ -246,6 +259,7 @@ class MartiAccessibilityService : AccessibilityService() {
         Car.onChange = { h.post { refreshCover() } }
         Car.watch(this)
         Recorder.log(this, "ASISTAN", "Servis başladı · ${BuildConfigInfo.version(this)}")
+        restoreFlow()
         if (phase != Tracker.Phase.NONE) h.postDelayed(jobTick, 1000)
     }
 
@@ -303,12 +317,52 @@ class MartiAccessibilityService : AccessibilityService() {
         return now - pauseSince < 3 * 60_000
     }
 
+    /**
+     * 15.12 kaydı: servis iş ortasında yeniden başladı (22:21); iş PICKUP'a geri yüklendi ama navAt / nearDone / contacted
+     * ve asistanın gönderdiği mesajlar kayboldu: yaklaşma akışı hiç çalışmadı, asistanın kendi mesajları "Sen yazışırken
+     * görüldü" sayıldı. Akış durumu canlı kayıttan geri yüklenir.
+     */
+    private fun restoreFlow() {
+        if (phase == Tracker.Phase.NONE) return
+        restoredJob = true
+        val f = Tracker.flow ?: run {
+            Recorder.log(this, "YOLCULUK", "Geri yüklenen işin akış durumu yok: Haritalar'da navigasyon görülünce yaklaşma takibi başlar")
+            return
+        }
+        job.navAt = f.navAt; job.nearDone = f.nearDone; job.nearMsgSent = f.nearMsgSent; job.contacted = f.contacted
+        jobFlowAt = f.jobFlowAt; kabulSentAt = f.kabulSentAt; lastPassengerMsgAt = f.lastPassengerMsgAt
+        sentTexts += f.sent; notifMsgs += f.notified
+        flowSig = flowSignature()
+        Recorder.log(this, "YOLCULUK", "Akış durumu geri yüklendi · navigasyon: ${if (f.navAt > 0L) "doğrulanmıştı" else "yok"}" +
+            " · yaklaşma: ${if (f.nearDone) "yapıldı" else "bekliyor"} · kabul haberi: ${if (f.contacted) "verildi" else "verilmedi"}" +
+            " · ${f.sent.size} mesaj")
+    }
+
+    private fun flowSignature() = "${job.navAt}|${job.nearDone}|${job.nearMsgSent}|${job.contacted}|$jobFlowAt|$kabulSentAt|" +
+        "$lastPassengerMsgAt|${sentTexts.size}|${notifMsgs.size}"
+
+    /** İş sürerken saniyede bir: akış durumu değiştiyse canlı kayda yazılır. */
+    private fun saveFlowIfChanged() {
+        if (phase == Tracker.Phase.NONE) return
+        val sig = flowSignature()
+        if (sig == flowSig) return
+        flowSig = sig
+        Tracker.saveFlow(this, Tracker.FlowSave(job.navAt, job.nearDone, job.nearMsgSent, job.contacted, jobFlowAt, kabulSentAt,
+            lastPassengerMsgAt, sentTexts.toList(), notifMsgs.toList()))
+    }
+
     /** Baloncuk ve perde sadece vardiya açıkken görünür. */
     /** Vardiya başlatıldı: Martı'yı öne al, iş yoksa Müsait'e geç. */
     fun onShiftStarted() {
         h.postDelayed({
-            Recorder.log(this, "VARDİYA", "Başlatıldı: Martı açılıyor, Müsait'e geçiliyor")
             busyByDriverAt = 0L
+            // 15.12 22:21 kaydı: iş sürerken vardiya başlatılınca Martı öne alındı (Haritalar'ın önüne geçti).
+            // İş varken Martı'ya dokunulmaz, durum da değiştirilmez; yalnız kayda yazılır.
+            if (phase != Tracker.Phase.NONE) {
+                Recorder.log(this, "VARDİYA", "Başlatıldı: aktif iş var, Martı öne alınmadı, durum değiştirilmedi")
+                return@postDelayed
+            }
+            Recorder.log(this, "VARDİYA", "Başlatıldı: Martı açılıyor, Müsait'e geçiliyor")
             if (!martiTop()) bringMarti()
             h.postDelayed({
                 val t = mt()
@@ -410,6 +464,12 @@ class MartiAccessibilityService : AccessibilityService() {
                     mapsNavSeenAt = now
                     // Rota sürücüdeyken Haritalar başka bir hedefe gidiyor olabilir: süre ve mesafe bu işin sayılmaz
                     if (!routeOwner.manual) {
+                        // 15.12 kaydı: geri yüklenen işte navAt yoktu, yaklaşma hiç algılanmadı. Haritalar'da navigasyon
+                        // sürüyorsa bu işin alış navigasyonu sayılır (yalnız servis yeniden başladıysa).
+                        if (phase == Tracker.Phase.PICKUP && restoredJob && job.navAt == 0L && !arrived && !arriveStarted && !job.nearDone) {
+                            job.navAt = now
+                            Recorder.log(this, "YOLCULUK", "Geri yüklenen işte Haritalar'da navigasyon sürüyor: yaklaşma takibi yeniden başladı")
+                        }
                         Nav.onMapsNav(v, now)
                         if (phase == Tracker.Phase.PICKUP) checkNear(now)
                         checkAwaitNav(now)
@@ -586,9 +646,9 @@ class MartiAccessibilityService : AccessibilityService() {
             if (!martiTop() && !inCall()) bringMarti()
         }
 
-        if (isMarti && (title.contains("meşgule çekildi", true) || text.contains("meşgule çekildi", true))) {
-            available = false
-            scheduleCover()
+        // 15.12 23:01 kaydı: "durumun meşgule alındı" da tanınır (eskiden yalnız "meşgule çekildi")
+        if (isMarti && (MartiScreen.isBusyNotice(title) || MartiScreen.isBusyNotice(text))) {
+            onMartiBusy("bildirim", (title + " " + text).contains("selfie", true))
         }
         val isRequest = title.contains("Yolculuk Talebi", true) || text.contains("yolculuk talebi", true)
         if (isMarti && isRequest && KeepAwakeService.running) {
@@ -959,27 +1019,78 @@ class MartiAccessibilityService : AccessibilityService() {
         return t.firstNotNullOfOrNull { s -> if (s.trim().startsWith("₺")) moneyIn(s) else null }
     }
 
+    private var martiBusyWarnAt = 0L
+
+    /**
+     * Martı durumu kendisi Meşgul'e aldı (selfie doğrulaması vb.). 15.12 23:01 kaydı: "durumun meşgule alındı" tanınmadı,
+     * asistan 9 dk Müsait sandı, sürücüye de söylenmedi. Durum Meşgul olur; selfie içinse sürücü uyarılır (selfie akışı
+     * Martı'nın ana ekranı görülünce [checkTrip]'teki selfie kısmından başlar).
+     */
+    private fun onMartiBusy(from: String, selfie: Boolean) {
+        val was = available
+        available = false
+        scheduleCover()
+        if (was == false) return
+        val now = System.currentTimeMillis()
+        Recorder.log(this, "ASISTAN", "Durum: Meşgul (Martı kendisi aldı, $from)" + if (selfie) " · selfie doğrulaması istiyor" else "")
+        if (!selfie || now - martiBusyWarnAt < 60_000) return
+        martiBusyWarnAt = now
+        val msg = "Martı selfie için seni Meşgul'e aldı. Selfie çekilmeden iş gelmez."
+        speaker?.say(msg)
+        CarNotify.post(this, CarNotify.ID_JOB, msg, important = true)
+        sayStatus("Martı seni Meşgul'e aldı · selfie gerekli")
+    }
+
+    /**
+     * Martı panelindeki okunmamış mesaj rozeti arttı: yolcu yazmıştır (sohbet açılmadan, bildirim gelmeden de).
+     * Cevap bekleme / arama sayacı durur, sohbet okunur. 15.12 22:05 kaydı: rozet "TAG\n1" görünürken 20 sn dolunca arandı.
+     */
+    private fun onChatBadge(n: Int, now: Long) {
+        val prev = chatBadge
+        chatBadge = n
+        if (n <= prev) return
+        val arriveMark = listOf(arrivedAt, codeBtnSeenAt).filter { it > 0L }.minOrNull() ?: 0L
+        val (rise, line) = AutoCall.badgePassengerRise(prev, n, arriveMark, now, badgeLineCounted)
+        if (line) badgeLineCounted = true
+        if (rise <= 0) {
+            Recorder.log(this, "SOHBET", "Martı'da okunmamış mesaj rozeti arttı ($prev → $n): Adresteyim sonrası Martı'nın kendi satırı sayıldı")
+            return
+        }
+        lastPassengerMsgAt = now
+        val waiting = job.waitFrom > 0L
+        job.waitFrom = 0L
+        Recorder.log(this, "SOHBET", "Martı'da okunmamış mesaj rozeti arttı ($prev → $n): yolcu yazdı sayıldı" +
+            if (waiting) ", cevap bekleme durdu (aranmayacak)" else "")
+        requestChatRead()
+    }
+
     private fun checkTrip(root: AccessibilityNodeInfo, texts: List<String>, pkg: String) {
         val now = System.currentTimeMillis()
         if (offerVisible) offerGoneAt = now
         offerVisible = false
         martiNeedsUser = needsUser(texts)
+        if (phase == Tracker.Phase.PICKUP) {
+            if (codeBtnSeenAt == 0L && MartiScreen.hasCodeButton(texts)) codeBtnSeenAt = now
+            MartiScreen.chatBadge(texts)?.let { onChatBadge(it, now) }
+        }
 
-        if (texts.any { it.contains("meşgule çekildi", true) }) available = false
+        if (MartiScreen.isBusyNotice(texts)) onMartiBusy("ekran", MartiScreen.isSelfieRequest(texts))
         MartiScreen.photoWarning(texts)?.let { onPhotoWarning(it) }
         if (photoRunning()) return   // selfie / araç fotoğrafı akışı ekranı kendisi yürütüyor
         // Durum Martı'nın ana ekranından okunur: Müsait'ken alttaki TAG başlığının altında dönen bir yazı vardır
         // ("Yolcu aranıyor" → "Yol arkadaşı aranıyor" → "Çevrimiçisin" → "Sana uygun yolculuk aranıyor", 10 sn'de bir),
         // Meşgul'de başlık yalnız "TAG"tır. 13.12 22:48 kaydı: yalnız ilk iki yazı tanındığı için durum
         // 20-30 sn'de bir Müsait/Meşgul diye değişiyordu.
-        if (MartiScreen.isHome(texts) && phase == Tracker.Phase.NONE && !runner.isRunning(FLOW_STATUS)) {
-            val searching = MartiScreen.isSearching(texts)
-            if (searching && available != true) {
+        // 15.12 23:01 kaydı: "Değerlendirilmemiş TAG Yolculuğun Var!" kartı açıkken de okunur (bkz. [MartiScreen.statusOf])
+        val screenStatus = if (phase == Tracker.Phase.NONE && !runner.isRunning(FLOW_STATUS)) MartiScreen.statusOf(texts) else null
+        if (screenStatus != null) {
+            val card = !MartiScreen.isHome(texts)
+            if (screenStatus && available != true) {
                 available = true
-                Recorder.log(this, "ASISTAN", "Durum Martı ekranından okundu: Müsait")
-            } else if (!searching && available == true && now - statusSetAt > 3000) {
+                Recorder.log(this, "ASISTAN", "Durum Martı ekranından okundu: Müsait" + if (card) " (değerlendirme kartı açık)" else "")
+            } else if (!screenStatus && available == true && now - statusSetAt > 3000) {
                 available = false
-                Recorder.log(this, "ASISTAN", "Durum Martı ekranından okundu: Meşgul")
+                Recorder.log(this, "ASISTAN", "Durum Martı ekranından okundu: Meşgul" + if (card) " (değerlendirme kartı açık)" else "")
             }
         }
         if (MartiScreen.isCarPhotoRequest(texts) || (MartiScreen.isCamera(texts) && !MartiScreen.isFrontCamera(texts))) {
@@ -1253,6 +1364,7 @@ class MartiAccessibilityService : AccessibilityService() {
         noAutoCall = false
         codeFullAt = 0L; adoptMapsUntil = 0L
         job = JobState(); queue.clear(); rerouteSeenAt = 0L
+        restoredJob = false; flowSig = ""; chatBadge = 0; codeBtnSeenAt = 0L; badgeLineCounted = false
         routeOwner.newLeg(); arriveIgnoredAt = 0L
         cancelConfirmedAt = 0L; pumpBlockedAt = 0L; pumpBlockLogged = false
         unpeekNav()
@@ -1370,6 +1482,7 @@ class MartiAccessibilityService : AccessibilityService() {
         callAttempts = 0; passengerCallActive = false; noAutoCall = false
         codeFullAt = 0L; adoptMapsUntil = 0L
         job = JobState(); queue.clear(); prevPassengerKey = null
+        restoredJob = false; flowSig = ""; chatBadge = 0; codeBtnSeenAt = 0L; badgeLineCounted = false
         routeOwner.newLeg()
         unpeekNav()
         h.removeCallbacks(jobTick); rerouteSeenAt = 0L
@@ -1903,6 +2016,7 @@ class MartiAccessibilityService : AccessibilityService() {
         checkAwaitNav(now)
         trackCall(now)
         pump()
+        saveFlowIfChanged()
     }
 
     /**
@@ -2560,7 +2674,20 @@ class MartiAccessibilityService : AccessibilityService() {
                 scheduleCover()
             }
         })
-        return Flow(FLOW_CALL, 3, listOf(wait, first) + skippable(callSteps(t.why)) { skip }, onFail = { st ->
+        // 15.12 22:02 / 22:06 kaydı: akış Martı'yı açınca yolcunun mesajı okundu, 1 sn sonra yine "Yolcuyu ara"ya basıldı.
+        // Basmadan hemen önce yeniden bakılır: akış başladıktan sonra yolcu yazdıysa arama yapılmaz.
+        val beforePress: () -> Boolean = {
+            if (!skip && AutoCall.skipAfterPassengerMsg(t.byDriver, lastPassengerMsgAt, t.createdAt)) {
+                skip = true
+                callAttempts = (callAttempts - 1).coerceAtLeast(0)
+                passengerCallActive = false
+                Recorder.log(this, "ARAMA", "Arama atlandı: yolcu yazdı (${t.why})")
+                sayStatus("")
+                scheduleCover()
+            }
+            skip
+        }
+        return Flow(FLOW_CALL, 3, listOf(wait, first) + skippable(callSteps(t.why, beforePress)) { skip }, onFail = { st ->
             passengerCallActive = false
             speaker?.say("Arama düğmesini bulamadım.")
             Recorder.log(this, "ASISTAN", "Arama akışı durdu: $st")
@@ -2658,6 +2785,9 @@ class MartiAccessibilityService : AccessibilityService() {
         chatHintAt = System.currentTimeMillis()
         if (body.isBlank() || body == queuedMsgLast) return
         queuedMsgLast = body
+        val now = System.currentTimeMillis()
+        queuedMsgTimes.entries.removeAll { now - it.value > 15 * 60_000L }
+        queuedMsgTimes.putIfAbsent(ChatGuard.norm(body), now)
         Recorder.log(this, "SOHBET", "Sıradaki yolcu yazdı ($from): $body · sohbet o işe geçilince okunacak")
         addChat("Sıradaki yolcu", body)
         sayStatus("Sıradaki yolcu: $body")
@@ -2725,7 +2855,7 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     /** Yolcuyu arama adımları: ana panel → sohbet → Yolcuyu ara → hoparlör → arama bitince Martı. */
-    private fun callSteps(why: String): List<Step> {
+    private fun callSteps(why: String, beforePress: () -> Boolean = { false }): List<Step> {
         var pressedAt = 0L
         // Adresteyim'den sonra Martı'nın kod ekranı arkada açık kalıyor; orada "Yolcuyu ara" yok
         // (14.12 00:11 ve 00:30 kayıtları: arama hiç yapılamadı). Önce kod ekranı kapatılır.
@@ -2735,8 +2865,10 @@ class MartiAccessibilityService : AccessibilityService() {
         return sheetSteps(chatOk = true) + leaveCode + sheetSteps(chatOk = true) + listOf(
             Step("Yolcuyu ara",
                 act = {
-                    pressedAt = System.currentTimeMillis()
-                    if (!inCall()) { sayStatus("Yolcu aranıyor"); pressCall() }
+                    if (!beforePress()) {
+                        pressedAt = System.currentTimeMillis()
+                        if (!inCall()) { sayStatus("Yolcu aranıyor"); pressCall() }
+                    }
                 },
                 done = { callSeenAt > pressedAt || inCall() },
                 // 15.12 21:26 kaydı: "rota değişti" penceresi / öne gelen Haritalar yüzünden düğme bulunamadı: pencere
@@ -3140,6 +3272,9 @@ class MartiAccessibilityService : AccessibilityService() {
     /** [reply] = false: mesaj cevap için geç görüldü, yalnız okunur. */
     private fun onPassengerMessage(text: String, via: String, reply: Boolean = true) {
         lastPassengerMsgAt = System.currentTimeMillis()
+        // 15.12 22:16 kaydı: cevabın "soruldu" anı mesajın geldiği andır (sıradaki yolcunun mesajı sohbet açılınca okunur);
+        // arada görüşme olduysa hazırlanan cevap gönderilmez (bkz. [sendChat])
+        val askedAt = queuedMsgTimes.remove(ChatGuard.norm(text))?.coerceAtMost(lastPassengerMsgAt) ?: lastPassengerMsgAt
         job.waitFrom = 0L
         addChat("Yolcu", text)
         Recorder.log(this, "SOHBET", "Yolcu ($via): $text")
@@ -3159,22 +3294,30 @@ class MartiAccessibilityService : AccessibilityService() {
         }
         if (phase == Tracker.Phase.PICKUP && Chat.asksCancel(text)) {
             Recorder.log(this, "SOHBET", "Yolcu iptal istiyor: iptali yolcunun yapması istenecek")
-            sendChat(Chat.CANCEL_REPLY, null, System.currentTimeMillis())
+            sendChat(Chat.CANCEL_REPLY, null, askedAt)
             return
         }
         if (phase == Tracker.Phase.PICKUP && Chat.asksWhere(text)) {
             // Kabul mesajı (içinde süre var) gönderilmek üzereyse ya da az önce gittiyse ikinci bir süre yazılmaz
             // (15.12 17:43: 6 sn arayla "14 dk" ve "20 dk" yazıldı)
-            val kabulPending = queue.pending().any { it.kind == JobQueue.Kind.MSG && it.why == "kabul" } ||
-                queue.running?.let { it.kind == JobQueue.Kind.MSG && it.why == "kabul" && !it.done } == true
-            if (kabulPending || System.currentTimeMillis() - kabulSentAt < 45_000) {
+            if (kabulGivesEta(askedAt)) {
                 Recorder.log(this, "SOHBET", "Süre sorusu: kabul mesajı süreyi zaten söylüyor, ayrıca cevaplanmadı")
                 return
             }
-            replyWhere(); return
+            replyWhere(askedAt); return
         }
         if (Chat.isAck(text)) return
-        if (Gemini.ready(prefs)) aiReply(text)
+        if (Gemini.ready(prefs)) aiReply(text, askedAt)
+    }
+
+    /**
+     * Kabul mesajı (içinde varış süresi yazar) sırada / gönderiliyor ya da az önce ([askedAt]'ten sonra veya son 45 sn
+     * içinde) gitti mi? Öyleyse aynı akışta ikinci bir süre yazılmaz (15.12 17:43 ve 22:17 kayıtları).
+     */
+    private fun kabulGivesEta(askedAt: Long): Boolean {
+        val kabulPending = queue.pending().any { it.kind == JobQueue.Kind.MSG && it.why == "kabul" } ||
+            queue.running?.let { it.kind == JobQueue.Kind.MSG && it.why == "kabul" && !it.done } == true
+        return Reply.etaAlreadySent(kabulPending, kabulSentAt, askedAt, System.currentTimeMillis())
     }
 
     private fun onPassengerPhone(phone: String) {
@@ -3201,9 +3344,8 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     /** "Neredesiniz?" → GPS'ten semt + Haritalar'dan az önce okunan süre (yoksa dakika yazılmaz); varıldıysa varıldığı. */
-    private fun replyWhere() {
-        val askedAt = System.currentTimeMillis()
-        val f = replyFacts(askedAt)
+    private fun replyWhere(askedAt: Long = System.currentTimeMillis()) {
+        val f = replyFacts(System.currentTimeMillis())
         if (f.leg == Reply.Leg.AT_PICKUP) {
             Reply.whereText(f, null)?.let { sendChat(it, "Adrese geldim.", askedAt) }
             return
@@ -3217,9 +3359,8 @@ class MartiAccessibilityService : AccessibilityService() {
         Nav.placeName(this, loc.latitude, loc.longitude) { name -> h.post { send(name) } }
     }
 
-    private fun aiReply(text: String) {
-        val askedAt = System.currentTimeMillis()
-        val facts = replyFacts(askedAt)
+    private fun aiReply(text: String, askedAt: Long = System.currentTimeMillis()) {
+        val facts = replyFacts(System.currentTimeMillis())
         Gemini.ask(this, prefs, Gemini.passengerSystem(prefs.carInfo), Reply.prompt(facts, text), json = true) { out ->
             h.post {
                 if (out == null) return@post
@@ -3243,7 +3384,12 @@ class MartiAccessibilityService : AccessibilityService() {
                         val d = Reply.decide(reply, facts, prefs.carInfo)
                         if (d.rejected != null) Recorder.log(this, "SOHBET", "Yapay zekâ cevabı reddedildi (${d.rejected}): $reply" +
                             (d.text?.let { " · yerine: $it" } ?: " · yerine mesaj gönderilmedi"))
-                        d.text?.let { sendChat(it, null, askedAt) }
+                        // 15.12 22:17 kaydı: kabul mesajı "8 dk" dedikten 6 sn sonra yapay zekâ "7 dakika" yazdı.
+                        // Kabul mesajı süreyi zaten verdiyse süre yazan cevap gönderilmez.
+                        val out2 = d.text
+                        if (out2 != null && phase == Tracker.Phase.PICKUP && Reply.mentionsDuration(out2) && kabulGivesEta(askedAt))
+                            Recorder.log(this, "SOHBET", "Yapay zekâ cevabı gönderilmedi (kabul mesajı süreyi zaten söyledi): $out2")
+                        else out2?.let { sendChat(it, null, askedAt) }
                     }
                     if (place.isNotBlank() && phase == Tracker.Phase.PICKUP) {
                         // Yer adı yolcunun mesajında geçmiyorsa uydurmadır (13.12 20:23: "25 dk" mesajından yer çıkarıldı)

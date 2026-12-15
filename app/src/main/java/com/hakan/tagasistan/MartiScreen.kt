@@ -220,6 +220,52 @@ object MartiScreen {
         return s.size <= 2 && s.all { it.uppercase(TR) in LEVELS }
     }
 
+    private val badgeRe = Regex("""^TAG\s*\n\s*(\d{1,2})\s*$""")
+
+    /**
+     * Martı'nın yolculuk panelindeki okunmamış mesaj rozeti: "TAG\n1", "TAG\n2" → 1, 2; rozet yoksa ("TAG") 0;
+     * panelde TAG başlığı yoksa null. 15.12 22:02 ve 22:05 kaydı: yolcu yazmıştı, rozet "1" / "2" görünüyordu, yine arandı.
+     */
+    fun chatBadge(t: List<String>): Int? {
+        var plain = false
+        for (s in t) {
+            val x = s.trim()
+            badgeRe.find(x)?.let { return it.groupValues[1].toInt() }
+            if (x == "TAG") plain = true
+        }
+        return if (plain) 0 else null
+    }
+
+    /**
+     * Martı durumu kendisi Meşgul'e aldı ("durumun meşgule alındı", "meşgule çekildi", "meşgule geçirildi").
+     * 15.12 23:01 kaydı: "Selfie doğrulaması gerektiği için durumun meşgule alındı" yazısı tanınmadı, asistan 9 dk
+     * Müsait sandı.
+     */
+    fun isBusyNotice(s: String): Boolean {
+        val x = s.lowercase(TR)
+        return BUSY_MARKS.any { x.contains(it) }
+    }
+
+    fun isBusyNotice(t: List<String>) = t.any { isBusyNotice(it) }
+
+    private val BUSY_MARKS = listOf("meşgule çekildi", "meşgule alındı", "meşgule geçirildi", "meşgule alındın",
+        "meşgul durumuna alındı", "meşgul durumuna geçirildi")
+
+    /** "Değerlendirilmemiş TAG Yolculuğun Var!" kartı açık (Meşgul / Müsait düğmelerini örter). */
+    fun isUnratedCard(t: List<String>) = t.any { it.contains("Değerlendirilmemiş", true) }
+
+    /**
+     * Ana ekranda ya da "Değerlendirilmemiş" kartı açıkken Martı'daki durum: dönen arama yazısı varsa Müsait (true),
+     * başlık yalnız "TAG" ise Meşgul (false), okunamıyorsa null. 15.12 23:01 kaydı: kart açıkken durum hiç okunmadı.
+     */
+    fun statusOf(t: List<String>): Boolean? {
+        if (!isHome(t) && !isUnratedCard(t)) return null
+        if (isSearching(t)) return true
+        if (isHome(t)) return false
+        // Kart açıkken: başlık tek başına "TAG" ise Meşgul; başka bir şey yazıyorsa okunamadı sayılır
+        return if (t.any { it.trim() == "TAG" }) false else null
+    }
+
     /** Ana ekran: Meşgul / Müsait düğmeleri görünüyor. */
     fun isHome(t: List<String>) = t.any { it.equals("Müsait", true) } && t.any { it.equals("Meşgul", true) }
 

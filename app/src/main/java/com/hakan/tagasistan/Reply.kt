@@ -173,6 +173,25 @@ object Reply {
         return null
     }
 
+    /** Kabul mesajı süreyi bu kadar süre "yeni" söylemiş sayılır. */
+    const val KABUL_ETA_MS = 45_000L
+
+    /**
+     * Kabul mesajı (içinde varış süresi yazar) süreyi zaten veriyor mu: sırada / gönderiliyor ([kabulPending]), soru
+     * geldikten ([askedAt]) sonra gitti ya da son [KABUL_ETA_MS] içinde gitti. 15.12 22:17 kaydı: "8 dk" + 6 sn sonra "7 dakika".
+     */
+    fun etaAlreadySent(kabulPending: Boolean, kabulSentAt: Long, askedAt: Long, now: Long): Boolean =
+        kabulPending || (kabulSentAt > 0L && (kabulSentAt >= askedAt || now - kabulSentAt < KABUL_ETA_MS))
+
+    /** Cevapta bir süre yazıyor mu ("7 dakikaya", "yedi dk", "1 saat")? */
+    fun mentionsDuration(reply: String): Boolean {
+        val tok = tokenRe.findAll(low(reply)).map { it.value }.toList()
+        return tok.withIndex().any { (i, w) ->
+            (w == "dk" || w.startsWith("dakika") || w.startsWith("dakka") || w == "sa" || w.startsWith("saat")) &&
+                numberBefore(tok, i) != null
+        }
+    }
+
     /** Denetimden geçmeyen cevabın yerine: gerçeklerden kurulan cümle. Hiçbir şey bilinmiyorsa null (mesaj gitmez). */
     fun safe(f: Facts): String? = when (f.leg) {
         Leg.TO_PICKUP -> f.etaMin?.let { "Yoldayım, yaklaşık $it dk içinde oradayım." }

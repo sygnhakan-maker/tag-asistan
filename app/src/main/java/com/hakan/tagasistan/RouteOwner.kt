@@ -211,4 +211,28 @@ object AutoCall {
      */
     fun nearAtStart(km: Double?, etaMin: Int?, thresholdM: Float): Boolean =
         (km != null && km > 0.0 && km * 1000 <= thresholdM) || (etaMin != null && etaMin <= 1)
+
+    /**
+     * "Yolcuyu ara"ya basmadan hemen önce: otomatik aramanın akışı başladıktan sonra ([flowStartAt]) yolcu yazdıysa
+     * ([passengerMsgAt]) arama yapılmaz. Sürücünün kendi istediği arama ([byDriver]) her zaman yapılır.
+     * 15.12 22:02 ve 22:06 kaydı: arama akışı Martı'yı açınca yolcunun "Bekliyorum" mesajı okundu, 1 sn sonra yine arandı.
+     */
+    /** Adresteyim'den sonra Martı sohbete kendi satırını bu süre içinde yazar. */
+    const val ARRIVE_LINE_MS = 20_000L
+
+    /**
+     * Martı panelindeki okunmamış mesaj rozeti [prev]'den [n]'ye çıktı: kaçı yolcu mesajı? Adresteyim'den ([arrivedAt])
+     * sonra Martı sohbete kendi satırını yazar ("Arkadaşından aldığın kodu girip…", 15.12 22:05:46 kaydında rozet bu
+     * yüzden 1 oldu, yolcunun "Bekliyorum"u 2 yaptı); bu artış bir kez ([lineCounted] değilse) yolcu sayılmaz.
+     * Dönen ikinci değer: Martı'nın satırı bu artışta düşüldü mü.
+     */
+    fun badgePassengerRise(prev: Int, n: Int, arrivedAt: Long, now: Long, lineCounted: Boolean): Pair<Int, Boolean> {
+        val rise = n - prev
+        if (rise <= 0) return 0 to false
+        val line = !lineCounted && arrivedAt > 0L && now - arrivedAt in 0..ARRIVE_LINE_MS
+        return (if (line) rise - 1 else rise) to line
+    }
+
+    fun skipAfterPassengerMsg(byDriver: Boolean, passengerMsgAt: Long, flowStartAt: Long): Boolean =
+        !byDriver && passengerMsgAt > 0L && flowStartAt > 0L && passengerMsgAt >= flowStartAt
 }
