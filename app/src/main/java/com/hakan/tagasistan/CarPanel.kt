@@ -66,6 +66,8 @@ object CarPanel {
     @Volatile var info = Info(); private set
     /** Araç ekranında iptal sebebi seçildi (null = vazgeçildi). Asistan servisi bağlar. */
     @Volatile var onCancel: ((String?) -> Unit)? = null
+    /** Panel araç ekranında göründü: asistan servisi perdenin güncel hâlini hemen gönderir. */
+    @Volatile var onOpen: (() -> Unit)? = null
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
     private val main = Handler(Looper.getMainLooper())
 
@@ -241,7 +243,17 @@ class CarPanelService : CarAppService() {
     override fun createHostValidator(): HostValidator = HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
 
     override fun onCreateSession(): Session = object : Session() {
-        override fun onCreateScreen(intent: Intent): Screen = CarPanelScreen(carContext)
+        init {
+            // Oturum yalnız telefon araca bağlıyken vardır: açık kaldıkça bağlı sayılır (Car.kt, 15.12 19:00 kaydı)
+            lifecycle.addObserver(object : DefaultLifecycleObserver {
+                override fun onCreate(owner: LifecycleOwner) { Car.onSession(carContext, true) }
+                override fun onDestroy(owner: LifecycleOwner) { Car.onSession(carContext, false) }
+            })
+        }
+        override fun onCreateScreen(intent: Intent): Screen {
+            Recorder.log(carContext, "ARAÇ", "Panel açılıyor · Android Auto sürümü ${carContext.carAppApiLevel}")
+            return CarPanelScreen(carContext)
+        }
     }
 }
 
@@ -260,18 +272,43 @@ class CarPanelScreen(ctx: CarContext) : Screen(ctx) {
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) { Car.onSession(true); CarPanel.listen(onChange); h.postDelayed(minute, 60_000) }
+            override fun onStart(owner: LifecycleOwner) {
+                Car.onSession(carContext, true)
+                CarPanel.listen(onChange); h.postDelayed(minute, 60_000)
+                try { CarPanel.onOpen?.invoke() } catch (_: Exception) {}
+            }
             override fun onStop(owner: LifecycleOwner) { CarPanel.unlisten(onChange); h.removeCallbacks(minute) }
         })
     }
 
+    private var failed = ""
+
     override fun onGetTemplate(): Template {
         lastDraw = System.currentTimeMillis()
         val info = CarPanel.info
+        return try { full(info) } catch (e: Exception) {
+            // Çizilemeyen panel Android Auto'da hata ekranı olur: sade sürüm gösterilir, sebep bir kez kayda yazılır
+            val why = "${e.javaClass.simpleName}: ${e.message}"
+            if (why != failed) { failed = why; Recorder.log(carContext, "ARAÇ", "Panel çizilemedi, sade görünüm: $why") }
+            plain(info)
+        }
+    }
+
+    /** Görselsiz, düğmesiz en sade panel (asıl çizim hata verirse). */
+    private fun plain(info: CarPanel.Info): Template {
+        val row = Row.Builder().setTitle(info.big.ifBlank { "Co-Pilot" })
+        info.sub.lines().firstOrNull { it.isNotBlank() }?.let { row.addText(it) }
+        return PaneTemplate.Builder(Pane.Builder().addRow(row.build()).build())
+            .setTitle(info.caption.ifBlank { "Co-Pilot" })
+            .setHeaderAction(Action.APP_ICON)
+            .build()
+    }
+
+    private fun full(info: CarPanel.Info): Template {
         val pane = Pane.Builder()
         val rows = info.lines.ifEmpty { listOf(CarPanel.Line(Ico.Kind.WHEEL, info.big, info.sub.ifBlank { " " })) }
         rows.forEach { l ->
-            val row = Row.Builder().setTitle(l.title).setImage(CarPanel.icon(l.icon, l.color))
+            val row = Row.Builder().setTitle(l.title.ifBlank { "Bilgi" }).setImage(CarPanel.icon(l.icon, l.color))
             l.text.lines().filter { it.isNotBlank() }.take(2).forEach { row.addText(it) }
             pane.addRow(row.build())
         }
@@ -279,7 +316,7 @@ class CarPanelScreen(ctx: CarContext) : Screen(ctx) {
         if (carContext.carAppApiLevel >= 4) {
             try { pane.setImage(CarPanel.coverImage(carContext, info)) } catch (_: Exception) {}
         }
-        info.buttons.forEachIndexed { i, b ->
+        info.buttons.filter { it.label.isNotBlank() }.take(2).forEachIndexed { i, b ->
             val a = Action.Builder().setTitle(b.label)
             // Durum rengi düğmenin zemininde değil simgesinde görünür (perdedeki kural); ana düğme biraz daha belirgin
             b.icon?.let { a.setIcon(CarPanel.icon(it, b.color)) }
@@ -291,7 +328,7 @@ class CarPanelScreen(ctx: CarContext) : Screen(ctx) {
             pane.addAction(a.build())
         }
         val t = PaneTemplate.Builder(pane.build())
-            .setTitle(info.caption)
+            .setTitle(info.caption.ifBlank { "Co-Pilot" })
             .setHeaderAction(Action.APP_ICON)
         if (info.cancelable) {
             t.setActionStrip(ActionStrip.Builder().addAction(Action.Builder().setTitle("İptal")

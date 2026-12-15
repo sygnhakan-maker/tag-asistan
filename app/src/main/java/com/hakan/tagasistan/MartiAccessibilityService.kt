@@ -229,6 +229,10 @@ class MartiAccessibilityService : AccessibilityService() {
         callGuard?.start()
         applyPrefs()
         CarPanel.onCancel = { reason -> h.post { onCancelChoice(reason) } }
+        // Android Auto: bağlantı değişince ya da panel açılınca perde özeti panele beklemeden gider
+        CarPanel.onOpen = { h.post { refreshCover() } }
+        Car.onChange = { h.post { refreshCover() } }
+        Car.watch(this)
         Recorder.log(this, "ASISTAN", "Servis başladı · ${BuildConfigInfo.version(this)}")
         if (phase != Tracker.Phase.NONE) h.postDelayed(jobTick, 1000)
     }
@@ -4331,6 +4335,9 @@ class MartiAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        Car.unwatch(this)
+        Car.onChange = null
+        CarPanel.onOpen = null
         callGuard?.stop()
         bubble?.hide()
         cover?.hide()
