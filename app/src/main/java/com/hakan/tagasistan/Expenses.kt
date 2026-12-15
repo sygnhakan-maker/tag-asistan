@@ -8,10 +8,10 @@ import org.json.JSONObject
  * Kaynaklar: banka (Enpara vb.) harcama bildirimleri ve elle ekleme.
  * Gelen paralar işlerle eşleştirilir (havale ile ödeme takibi).
  *
- * v0.9.21: gelir-gider hesabının tek kaynağı bu dosyadır. Gider = sürücünün elle girdikleri
- * (yakıt, Martı paketi, diğer) + Enpara kartından yakalananlar. Km × litre fiyatı hesaba girmez.
- * Elle girilen yakıt alımı ve paket de burada birer harcama satırıdır ([addFuel], [addPackage]);
- * vardiya ya da asistan kapalıyken girilenler de sayılır.
+ * Ödenen her şey burada birer harcama satırıdır: sürücünün elle girdikleri (yakıt alımı, Martı paketi,
+ * diğer) + Enpara kartından yakalananlar; vardiya ya da asistan kapalıyken girilenler de yazılır.
+ * Kazanç tablosunda ([Earnings]) yakıt alımı gider değildir (yakıt km üzerinden, yakıldıkça düşer),
+ * haftalık paket yedi güne bölünür, öbür satırlar ödendiği dönemin gideridir.
  */
 object Expenses {
     val CATEGORIES = listOf("Yemek", "Kahve", "Market", "Otopark", "Köprü/Otoyol", "Yakıt", "Martı", "Diğer")
@@ -129,7 +129,7 @@ object Expenses {
     }
 
     /**
-     * Elle girilen yakıt alımı: gider olarak yazılır. Litre verildiyse litre fiyatı güncellenir ve
+     * Elle girilen yakıt alımı: harcama satırı olarak yazılır (depoya alınan). Litre verildiyse litre fiyatı güncellenir ve
      * alım yakıt geçmişine bu harcamaya bağlı olarak eklenir (iki kez sayılmaz).
      */
     fun addFuel(ctx: Context, amount: Double, liters: Double?) {
@@ -145,7 +145,7 @@ object Expenses {
             f.lastOrNull()?.put("exp", t)
             Store.writeAll(ctx, Store.FUEL, f)
         }
-        Recorder.log(ctx, "YAKIT", (if (liters != null && liters > 0.0) "$liters L · " else "") + "₺$amount (elle, gider yazıldı)")
+        Recorder.log(ctx, "YAKIT", (if (liters != null && liters > 0.0) "$liters L · " else "") + "₺$amount (elle, depoya alınan)")
     }
 
     /** Elle girilen Martı paketi / üyelik alımı: gider olarak yazılır ve paket o tutarla başlar. */
@@ -185,7 +185,7 @@ object Expenses {
         return out
     }
 
-    /** Dönemde gider sayılan satırlar (çift kayıtlar ayıklanmış). */
+    /** Dönemde sayılan harcama satırları (çift kayıtlar ayıklanmış). */
     fun counted(ctx: Context, from: Long, to: Long = Long.MAX_VALUE): List<JSONObject> {
         ensure(ctx)
         val all = Store.readAll(ctx, FILE)

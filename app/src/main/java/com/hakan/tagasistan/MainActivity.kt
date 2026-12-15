@@ -234,7 +234,7 @@ class MainActivity : Activity() {
         col.addView(dayEndBtn)
 
         val c1 = cardBox(); col.addView(c1)
-        c1.addView(cap("BU VARDİYA"))
+        c1.addView(cap("BU VARDİYA (kâr = brüt − yakıt)"))
         liveNet = tv("", 34f).apply { typeface = Ui.MEDIUM }; c1.addView(liveNet)
         liveLine = tv("", 14f, false, dim); c1.addView(liveLine)
 
@@ -269,7 +269,7 @@ class MainActivity : Activity() {
         val dayOpen = WorkDay.isOpen(this)
         dayEndBtn?.visibility = if (dayOpen && !KeepAwakeService.running) View.VISIBLE else View.GONE
         dayCap?.text = when {
-            Reports.todayPending(this) -> "SIRADAKİ GÜN (vardiya başlamadı, girdiğin giderler yazıldı)"
+            Reports.todayPending(this) -> "SIRADAKİ GÜN (vardiya başlamadı, girdiğin harcamalar yazıldı)"
             dayOpen -> "BU GÜN (sen \"Günü bitir\" diyene kadar sürer)"
             WorkDay.lastEnd(this) > 0L -> "SON GÜN (kapatıldı)"
             else -> "BUGÜN"
@@ -280,17 +280,18 @@ class MainActivity : Activity() {
                 tvNet.text = "—"; tvNet.setTextColor(dim)
                 liveLine?.text = "Vardiya kapalı. Başlatınca GPS ile km ve kazanç canlı sayılır."
             } else {
-                tvNet.text = money(t.net); tvNet.setTextColor(if (t.net >= 0) fg else red)
+                // Vardiyada net yazılmaz: paket ve diğer harcamalar günün hesabında düşülür
+                tvNet.text = money(t.shiftProfit); tvNet.setTextColor(if (t.shiftProfit >= 0) fg else red)
                 liveLine?.text = "${hm(t.onlineMin)} · ${km(t.gpsKm)} (boş ${km(t.emptyKm)}) · ${t.jobsDone} iş\n" +
-                    "Kazanç ${money(t.income)} · gider −${money(t.expenseTotal)} · saat başı kazanç ${money(t.perHour)}"
+                    "Brüt ${money(t.gross)} · yakıt −${money(t.fuelBurned)} · saat başı kâr ${money(t.shiftProfitPerHour)}"
             }
         }
         dayNet?.let {
             val d = Reports.today(this)
             it.text = money(d.net); it.setTextColor(if (d.net >= 0) fg else red)
             val w = Reports.week(this)
-            dayLine?.text = "Kazanç ${money(d.income)} · gider −${money(d.expenseTotal)} · ${d.jobsDone} iş · ${hm(d.onlineMin)}\n" +
-                "Bu hafta (Pzt–Paz): net ${money(w.net)} · kazanç ${money(w.income)} · gider −${money(w.expenseTotal)}"
+            dayLine?.text = "Brüt ${money(d.gross)} · gider −${money(d.cost)} · ${d.jobsDone} iş · ${hm(d.onlineMin)}\n" +
+                "Bu hafta (Pzt–Paz): net ${money(w.net)} · brüt ${money(w.gross)} · gider −${money(w.cost)}"
         }
         lastOfferTv?.text = prefs.lastOffer.ifBlank { "Henüz teklif yok" }
         pkgShort?.text = prefs.pkgSummary()
@@ -340,8 +341,9 @@ class MainActivity : Activity() {
 
         val c = cardBox(); col.addView(c)
         c.addView(tv(money(t.net), 32f, false, if (t.net >= 0) fg else red).apply { typeface = Ui.MEDIUM })
-        c.addView(tv("net = kazanç ${money(t.income)} − gider ${money(t.expenseTotal)}", 14f, false, dim))
-        c.addView(tv("Gider: yakıt ${money(t.fuelExp)} · Martı ${money(t.pkgExp)} · diğer ${money(t.otherExp)}", 14f, false, dim))
+        c.addView(tv("net = brüt ${money(t.gross)} − gider ${money(t.cost)}", 14f, false, dim))
+        c.addView(tv("Gider: yakıt (yakılan) ${money(t.fuelBurned)} · Martı ${money(t.martiShare)} · diğer ${money(t.other)}", 14f, false, dim))
+        Earnings.tankLine(t).takeIf { it.isNotBlank() }?.let { c.addView(tv(it, 14f, false, dim)) }
         c.addView(tv(Reports.text(t), 13f, false, dim).apply { typeface = Typeface.MONOSPACE; setPadding(0, dp(10), 0, 0) })
 
         col.addView(tv("Raporlar otomatik kaydedilir: vardiya ve gün bitince günlük, hafta ve ay dolunca haftalık ve aylık (Belgeler/Asistan/Raporlar; kayıt zip'leri Belgeler/Asistan/Debug).", 12f, false, dim).apply { setPadding(0, dp(10), 0, 0) })
@@ -425,21 +427,21 @@ class MainActivity : Activity() {
     private fun buildExpensesTab(col: LinearLayout) {
         val c = cardBox(); col.addView(c)
         c.addView(cap("YAKIT"))
-        c.addView(tv("Yakıt alımı gider yazılır: vardiya ya da asistan kapalıyken girsen de o günün ve o haftanın giderine eklenir.", 12f, false, dim))
+        c.addView(tv("Yakıt alımı depoya alınan yakıt olarak kaydedilir, gidere yazılmaz: gider, sürdüğün km üzerinden yaktıkça düşer. Litre yazarsan litre fiyatı güncellenir.", 12f, false, dim))
         c.addView(label("Yakıt alımı: ödenen TL"))
         val amt = num(null); c.addView(amt)
         c.addView(label("Yakıt alımı: litre (bilmiyorsan boş bırak)"))
         val lit = num(null); c.addView(lit)
-        c.addView(label("Tüketim (L/100 km, göstergeden; yalnız teklif değerlendirmesinde kullanılır)"))
+        c.addView(label("Tüketim (L/100 km, göstergeden; yakıt gideri ve teklif hesabında kullanılır)"))
         val cons = num(prefs.consumption); c.addView(cons)
-        c.addView(tv("Teklif hesabı: ₺${f2(prefs.fuelPrice)}/L · ${f1(prefs.consumption)} L/100 km → ₺${f2(prefs.fuelTlPerKm)}/km", 13f, false, dim))
+        c.addView(tv("Yakıt hesabı: ₺${f2(prefs.fuelPrice)}/L × ${f1(prefs.consumption)} L/100 km = ₺${f2(prefs.fuelTlPerKm)}/km", 13f, false, dim))
         c.addView(button("Yakıtı kaydet", green) {
             fun v(e: EditText) = e.text.toString().replace(',', '.').toDoubleOrNull()
             v(cons)?.let { prefs.consumption = it.toFloat() }
             val l = v(lit); val a = v(amt)
             if (a != null && a > 0) {
                 Expenses.addFuel(this, a, l?.takeIf { it > 0 })
-                toast("Yakıt ${money(a)} gider yazıldı")
+                toast("Yakıt alımı ${money(a)} kaydedildi")
             } else if (l != null && l > 0) toast("Ödenen tutarı da yaz")
             else toast("Tüketim kaydedildi")
             showTab(2)
@@ -452,11 +454,12 @@ class MainActivity : Activity() {
         val e = cardBox(); col.addView(e)
         e.addView(cap("GİDERLER"))
         val dT = Reports.today(this); val wT = Reports.week(this)
-        e.addView(tv("Bu gün: −${money(dT.expenseTotal)}", 18f, true))
-        e.addView(tv("yakıt ${money(dT.fuelExp)} · Martı ${money(dT.pkgExp)} · diğer ${money(dT.otherExp)}", 13f, false, dim))
-        e.addView(tv("Bu hafta (Pzt–Paz): −${money(wT.expenseTotal)}", 18f, true).apply { setPadding(0, dp(8), 0, 0) })
-        e.addView(tv("yakıt ${money(wT.fuelExp)} · Martı ${money(wT.pkgExp)} · diğer ${money(wT.otherExp)}", 13f, false, dim))
-        e.addView(tv("Gider = elle girdiklerin + Enpara kartından yakalananlar (vardiya kapalıyken karttan yalnız yakıt ve Martı ödemesi alınır). Aynı yakıt ya da paket hem karttan gelip hem elle girildiyse bir kez sayılır. Düzeltmek ya da silmek için satıra dokun.", 12f, false, dim))
+        // Bu sekmedeki toplamlar ödemedir (pompa ve paket tam tutarıyla); net hesabındaki gider Raporlar'dadır
+        e.addView(tv("Bu gün ödenen: ${money(dT.paidTotal)}", 18f, true))
+        e.addView(tv("yakıt alımı ${money(dT.tankPaid)} · Martı ${money(dT.pkgPaid)} · diğer ${money(dT.other)}", 13f, false, dim))
+        e.addView(tv("Bu hafta ödenen (Pzt–Paz): ${money(wT.paidTotal)}", 18f, true).apply { setPadding(0, dp(8), 0, 0) })
+        e.addView(tv("yakıt alımı ${money(wT.tankPaid)} · Martı ${money(wT.pkgPaid)} · diğer ${money(wT.other)}", 13f, false, dim))
+        e.addView(tv("Ödenen = elle girdiklerin + Enpara kartından yakalananlar (vardiya kapalıyken karttan yalnız yakıt ve Martı ödemesi alınır). Aynı yakıt ya da paket hem karttan gelip hem elle girildiyse bir kez sayılır. Net hesabında yakıt alımı değil yakılan yakıt, haftalık pakette günlük pay (1/7) düşülür. Düzeltmek ya da silmek için satıra dokun.", 12f, false, dim))
         val f = SimpleDateFormat("dd.MM HH:mm", tr)
         // Bu haftanın ve bu günün satırları (gün haftadan önce başlamış olabilir)
         val allExp = Expenses.list(this, minOf(Reports.weekStart(), Reports.todayFrom(this)))

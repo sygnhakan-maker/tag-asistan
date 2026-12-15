@@ -135,9 +135,9 @@ class Cover(
         private set
 
     /** Bugünün toplamları (servis kendi önbelleğinden verir; perde diske bakmaz). */
-    var totals: Reports.Totals? = null
+    var totals: Earnings.Totals? = null
     /** Bu haftanın (Pzt–Paz) hesabı: perdede haftalık net olarak görünür. */
-    var week: Reports.Totals? = null
+    var week: Earnings.Totals? = null
 
     private var shownAt = 0L
     private var lastSig = ""
@@ -695,7 +695,7 @@ class Cover(
         shortcutActions = s.shortcuts
         if (codeOpen) return
 
-        // Bugün: kazanç ve vardiya/gün ortalaması (net ÷ çalışılan süre)
+        // Bugün: net (brüt − gider) ve günün saatlik neti (net ÷ çalışılan süre)
         val t = totals
         val todayTitle: String
         val todayBody: String
@@ -703,8 +703,8 @@ class Cover(
         if (t != null) {
             todayTitle = "${money(t.net)} net"
             todayBody = listOfNotNull(
-                "kazanç ${money(t.income)}" + (if (t.expenseTotal > 0) " · gider −${money(t.expenseTotal)}" else ""),
-                listOfNotNull("${t.jobsDone} iş", if (t.onlineMin > 0) "saatlik kazanç ${money(t.perHour)}" else null).joinToString(" · "),
+                "brüt ${money(t.gross)}" + (if (t.cost > 0) " · gider −${money(t.cost)}" else ""),
+                listOfNotNull("${t.jobsDone} iş", if (t.onlineMin > 0) "saatlik net ${money(t.netPerHour)}" else null).joinToString(" · "),
                 week?.let { "Hafta: ${money(it.net)} net" },
             ).joinToString("\n")
             todayNote = if (t.onlineMin > 0) "${t.onlineMin / 60} sa ${t.onlineMin % 60} dk" else ""
@@ -714,12 +714,12 @@ class Cover(
             todayNote = ""
         }
 
-        // Teklif: kabul edilirse ortalama ne olur
+        // Teklif: kabul edilirse saatlik net ne olur (iki yanı da yakıt düşülmüş net)
         val on = s.offerNet
         val om = s.offerMin
         val proj = if (s.verdict.isNotBlank() && t != null && t.onlineMin > 0 && on != null && om != null && om > 0) {
-            val after = (t.income + on) / ((t.onlineMin + om) / 60.0)
-            "Kabul edersen saatlik kazancın ${money(t.perHour)} → ${money(after)}"
+            val after = (t.net + on) / ((t.onlineMin + om) / 60.0)
+            "Kabul edersen saatlik netin ${money(t.netPerHour)} → ${money(after)}"
         } else ""
 
         val sig = sigOf(s) + "|" + todayTitle + "|" + todayBody + "|" + todayNote + "|" + proj

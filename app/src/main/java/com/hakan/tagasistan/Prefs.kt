@@ -54,6 +54,8 @@ class Prefs(private val context: Context) {
     /** Ortalama tüketim, L/100 km. */
     var consumption: Float get() = f("consumption", 6.2f); set(v) = putF("consumption", v)
     val fuelTlPerKm: Float get() = fuelPrice * consumption / 100f
+    /** Kazanç tablosunun yakıt hesabı: şimdiki litre fiyatı ve tüketim ([Earnings]). */
+    val fuel: Earnings.Fuel get() = Earnings.Fuel(fuelPrice.toDouble(), consumption.toDouble())
 
     var refuelHistory: String
         get() = sp.getString("refuelHistory", "") ?: ""

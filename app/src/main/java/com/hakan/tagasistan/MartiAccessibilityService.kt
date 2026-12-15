@@ -3740,7 +3740,7 @@ class MartiAccessibilityService : AccessibilityService() {
         if (Car.connected == true) {
             CarPanel.publish(
                 if (shift) CarPanel.fromCover(coverState(now, top), todayLine(now),
-                    cover?.week?.let { "₺${it.net.roundToInt()} · ${it.jobsDone} iş" } ?: "") else CarPanel.Info()
+                    cover?.week?.let { "${Earnings.money(it.net)} net · ${it.jobsDone} iş" } ?: "") else CarPanel.Info()
             )
         }
 
@@ -4024,7 +4024,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 val d = Reports.today(this)
                 cover?.totals = d
                 cover?.week = Reports.week(this)
-                "Bugün ₺${d.net.roundToInt()} · ${d.jobsDone} iş"
+                "Bugün ${Earnings.money(d.net)} net · ${d.jobsDone} iş"
             } catch (_: Exception) { "" }
         }
         return todayCache

@@ -74,10 +74,13 @@ object Tracker {
 
     /** Vardiyayı [end] anında kapatıp dosyaya yazar; vardiya kaydını döner. */
     private fun closeShift(ctx: Context, end: Long): JSONObject {
+        // Yakıt hesabı vardiyayla saklanır: fiyat ya da tüketim sonradan değişince eski vardiyanın gideri değişmesin.
+        val fuel = Prefs(ctx).fuel
         val o = JSONObject()
             .put("start", shiftStart).put("end", end.coerceAtLeast(shiftStart))
             .put("empty", emptyKm).put("pickup", pickupKm).put("trip", tripKm)
             .put("jobs", shiftJobs).put("gross", shiftGross).put("bonus", shiftBonus)
+            .put("fuelPrice", fuel.price).put("consumption", fuel.consumption).put("tlPerKm", fuel.tlPerKm)
         Store.append(ctx, Store.SHIFTS, o)
         Store.delete(ctx, Store.LIVE)
         // Önce kapat, sonra özet çıkar: yoksa rapor biten vardiyayı bir de "süren vardiya" olarak sayar.
