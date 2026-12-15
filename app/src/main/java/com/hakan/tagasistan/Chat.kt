@@ -12,12 +12,46 @@ object Chat {
 
     private val msgRe = Regex("""^(.+)\n\s*(\d{1,2}:\d{2})\s*$""", RegexOption.DOT_MATCHES_ALL)
 
-    /** Ekrandaki mesaj balonları (sırayla). */
+    /** Ekrandaki mesaj balonları (sırayla). Boş balonlar ve Martı'nın sistem satırları mesaj değildir. */
     fun messages(t: List<String>): List<Msg> = t.mapNotNull { s ->
         val m = msgRe.find(s.trim()) ?: return@mapNotNull null
-        val body = m.groupValues[1].trim()
-        if (body.isBlank() || body.contains("★") || body.length > 500) return@mapNotNull null
+        val body = m.groupValues[1].trim { it.isWhitespace() || it == '\u200B' || it == '\uFEFF' }
+        if (body.isBlank() || body.contains("★") || body.length > 500 || isSystemLine(body)) return@mapNotNull null
         Msg(body, m.groupValues[2])
+    }
+
+    /**
+     * Martı'nın sohbete kendi yazdığı satırlar (sürücüye hitap eder, yolcu yazmamıştır). 15.12 kaydında saatten önce
+     * satır sonu yok ("…başlatabilirsin. 02:07"), o yüzden zaten balon sayılmıyor; Martı ileride satır sonu eklerse de
+     * mesaj sayılmasın diye ayrıca tanınır.
+     */
+    fun isSystemLine(body: String): Boolean {
+        val x = norm(body)
+        return SYSTEM_MARKS.any { x.contains(it) }
+    }
+
+    private val SYSTEM_MARKS = listOf(
+        "arkadaşından aldığın kodu",            // "Arkadaşından aldığın kodu girip, yolculuğu başlatabilirsin."
+        "yolculuğu başlatabilirsin",
+        "arkadaşın konumunda değişiklik",       // "Arkadaşın konumunda değişiklik yaptı. Tekrar rota almayı unutma."
+        "tekrar rota almayı unutma",
+    )
+
+    private val timeTailRe = Regex("""\d{1,2}:\d{2}\s*$""")
+
+    /**
+     * Sohbet ekranındaki hazır cevap düğmeleri ("Neredesiniz?", "👍", "Adrese geldim.", "Tamam"; varmadan önce
+     * "Yoldayım, geliyorum.", "Birazdan orada olacağım"): başlığın altındaki, saat taşımayan kısa yazılar.
+     * Mesaj kutusuna yazılmakta olan yazı da böyle görünür; onu çağıran ayırır ([except]).
+     */
+    fun chips(t: List<String>, except: String = ""): List<String> {
+        val from = t.indexOfFirst { it.equals("Yolcuyu Ara", true) }
+        if (from < 0) return emptyList()
+        return t.drop(from + 1).map { it.trim() }.filter { s ->
+            s.isNotEmpty() && s.length <= 40 && !s.contains('\n') && !s.contains("★") && !timeTailRe.containsMatchIn(s) &&
+                !s.equals("opaklık katmanı", true) && !s.equals("Yolcuyu Ara", true) &&
+                (except.isBlank() || !s.equals(except.trim(), true))
+        }
     }
 
     /** Yolcunun "mesajın var" uyarısı. */

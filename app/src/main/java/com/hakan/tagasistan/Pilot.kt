@@ -10,7 +10,11 @@ package com.hakan.tagasistan
 object MapsScreen {
     enum class Kind { NONE, NAV, PREVIEW, ARRIVED, SEARCHING, OTHER }
 
-    data class View(val kind: Kind, val hedef: String = "", val km: Double? = null, val etaMin: Int? = null) {
+    data class View(
+        val kind: Kind, val hedef: String = "", val km: Double? = null, val etaMin: Int? = null,
+        /** Hedef arama / seçme ekranı: sürücü Haritalar'da hedefi kendi arıyor ([Kind.SEARCHING] ile birlikte gelir). */
+        val search: Boolean = false,
+    ) {
         /** Rota ile ilgili bir şey açık (kapatılmadan yeni rota istenmez). */
         val routeUi get() = kind == Kind.NAV || kind == Kind.PREVIEW || kind == Kind.ARRIVED || kind == Kind.SEARCHING
     }
@@ -24,19 +28,41 @@ object MapsScreen {
         return if (unit.equals("m", true)) v / 1000.0 else v
     }
 
+    /**
+     * Hedef arama / seçme ekranı mı ("Varış noktası seçin", "Başlangıç konumunu seçin", "Harita üzerinde seçin"; arama
+     * kutusu: "Yukarı git" + "Sesli arama")? Haritalar'ın ana ekranı ("Burada arayın") arama ekranı sayılmaz.
+     * 15.12 03:09 kaydı: sürücü köprü kapalı diye başka hedef ararken bu ekran "Varış noktası" yazısı yüzünden
+     * varış ekranı sanıldı; 4,5 km uzaktayken yolcuya "150 metre kaldı" yazıldı, Adresteyim denendi, yolcu arandı.
+     */
+    fun isSearch(t: List<String>): Boolean {
+        fun has(x: String) = t.any { it.trim().equals(x, true) }
+        return has("Varış noktası seçin") || has("Başlangıç konumunu seçin") || has("Harita üzerinde seçin") ||
+            (has("Yukarı git") && has("Sesli arama") && !has("Burada arayın"))
+    }
+
+    /**
+     * Gerçek varış ekranı: "Varış noktası:" (iki noktayla) ya da "Yeniden Başlat". 36 kaydın hepsinde varış ekranı
+     * tam olarak "Varış noktası:" yazar (85 kez) ve "Yeniden Başlat" düğmesi vardır; "Varış noktası seçin" yalnız
+     * arama ekranındadır.
+     */
+    fun isArrived(t: List<String>) =
+        t.any { it.trim().startsWith("Varış noktası:", true) || it.trim().equals("Yeniden Başlat", true) }
+
     fun parse(t: List<String>): View {
         if (t.isEmpty()) return View(Kind.NONE)
         val start = t.any { it.equals("Başla", true) || it.equals("Başlat", true) }
         val navOn = t.any { it.equals("Navigasyonu kapat", true) }
         val hedef = t.firstOrNull { it.startsWith("Hedef,", true) }?.substringAfter(",")?.trim().orEmpty()
         return when {
+            // Arama ekranı önizlemenin üstünde de açılır (15.12 03:09:10: altta "Başla" duruyordu), o yüzden en önce
+            isSearch(t) -> View(Kind.SEARCHING, hedef, search = true)
             // Önizleme: süren navigasyonun üstünde de açılabilir (13.12 20:54), o yüzden önce buna bakılır
             start -> View(Kind.PREVIEW, hedef,
                 t.firstNotNullOfOrNull { s -> previewKmRe.find(s.trim())?.let { km(it.groupValues[1], it.groupValues[2]) } })
             navOn -> View(Kind.NAV, hedef,
                 t.firstNotNullOfOrNull { s -> navKmRe.find(s)?.let { km(it.groupValues[1], it.groupValues[2]) } },
                 t.firstNotNullOfOrNull { s -> etaRe.find(s)?.let { (it.groupValues[1].toIntOrNull() ?: 0) * 60 + it.groupValues[2].toInt() } })
-            t.any { it.startsWith("Varış noktası", true) || it.equals("Yeniden Başlat", true) } -> View(Kind.ARRIVED, hedef)
+            isArrived(t) -> View(Kind.ARRIVED, hedef)
             t.any { it.contains("En iyi rota bulunuyor", true) } || hedef.isNotBlank() -> View(Kind.SEARCHING, hedef)
             else -> View(Kind.OTHER)
         }

@@ -1,0 +1,212 @@
+package com.hakan.tagasistan
+
+/**
+ * Yolcuya kendiliğinden giden cevaplar: yapay zekâya verilen gerçekler, cevabın gönderilmeden önceki denetimi ve
+ * denetimden geçmeyen cevabın yerine yazılan güvenli cümle. Android'e bağlı değil; saat parametredir.
+ *
+ * 15.12 kaydı: 02:07:21'de "9 dakikaya yanı ۱nıdayım." gitti; dokuz saniye önce asistanın kendisi "150 metre kaldı"
+ * yazmıştı (9 dk, kabul anında Martı panelinden okunan bayat süreydi; yazıda Latin olmayan bir rakam vardı).
+ * 02:00:23'te yolcu "sariyer" yazınca "Anladım, Sarıyer'e gidiyoruz." gitti; işin varışı başka ilçeydi.
+ * Kural: gerçeklerde olmayan süre, mesafe, yer, varış durumu yolcuya gitmez. Şüphede model cevabı hiç gönderilmez.
+ */
+object Reply {
+    enum class Leg {
+        /** Sürücü yolcuyu almaya gidiyor. */
+        TO_PICKUP,
+        /** Sürücü alış noktasında (Adresteyim gönderildi), yolcuyu bekliyor. */
+        AT_PICKUP,
+        /** Yolcu araçta, varışa gidiliyor. */
+        ON_BOARD,
+    }
+
+    /** Yolcuya yazılabilecek gerçekler. null / boş = bilinmiyor. */
+    data class Facts(
+        val leg: Leg,
+        /** Haritalar'dan az önce okunan kalan süre (dk). */
+        val etaMin: Int? = null,
+        /** Haritalar'dan az önce okunan kalan mesafe (km). */
+        val km: Double? = null,
+        val pickup: String = "",
+        val drop: String = "",
+    )
+
+    /** Haritalar okuması en çok bu kadar eskiyse "şimdiki" süre sayılır. */
+    const val ETA_MAX_AGE_MS = 90_000L
+    const val MAX_LEN = 160
+
+    private val TR = java.util.Locale("tr", "TR")
+    private fun low(s: String) = s.lowercase(TR)
+    /** Yer adı karşılaştırması için: Martı ilçeyi büyük harfle ve yanlış "I" ile yazar (ATAŞEHIR), i / ı ayrımı yapılmaz. */
+    private fun letters(s: String) = s.uppercase(TR).replace('İ', 'I').filter { it.isLetterOrDigit() }
+
+    /**
+     * Canlı durumdan gerçekler. Süre ve mesafe yalnız bu bacağın navigasyonundan ([legNavAt]'ten sonra) ve en çok
+     * [ETA_MAX_AGE_MS] önce okunduysa verilir; Martı panelindeki bayat süre hiç kullanılmaz. [manualRoute]: sürücü
+     * rotayı kendi yönetiyor, Haritalar'daki süre başka bir hedefe ait olabilir → bilinmiyor.
+     */
+    fun facts(
+        leg: Leg, mapsEtaMin: Int?, mapsKm: Double?, mapsAt: Long, legNavAt: Long, now: Long,
+        manualRoute: Boolean, pickup: String, drop: String,
+    ): Facts {
+        val fresh = !manualRoute && leg != Leg.AT_PICKUP && legNavAt > 0L && mapsAt > legNavAt &&
+            now - mapsAt in 0..ETA_MAX_AGE_MS
+        val eta = if (fresh) mapsEtaMin?.let { (it - ((now - mapsAt) / 60_000).toInt()).coerceAtLeast(1) } else null
+        return Facts(leg, eta, if (fresh) mapsKm else null, pickup.trim(), drop.trim())
+    }
+
+    private fun fmtKm(km: Double): String =
+        if (km < 1.0) "${Math.round(km * 100) * 10} m" else String.format(TR, "%.1f km", km)
+
+    /** Modele giden durum yazısı. Bilinmeyen her şey açıkça "bilinmiyor" yazılır. */
+    fun prompt(f: Facts, message: String): String {
+        val stage = when (f.leg) {
+            Leg.TO_PICKUP -> "Sürücü yolcuyu almaya gidiyor, henüz varmadı."
+            Leg.AT_PICKUP -> "Sürücü alış noktasına vardı, yolcuyu bekliyor."
+            Leg.ON_BOARD -> "Yolcu araçta, varış adresine gidiliyor."
+        }
+        val eta = if (f.leg == Leg.AT_PICKUP) "yok (sürücü vardı)" else f.etaMin?.let { "yaklaşık $it dk" } ?: "bilinmiyor"
+        val km = if (f.leg == Leg.AT_PICKUP) "yok (sürücü vardı)" else f.km?.let { fmtKm(it) } ?: "bilinmiyor"
+        return "Bilgiler:\n" +
+            "Durum: $stage\n" +
+            "Kalan süre: $eta\n" +
+            "Kalan mesafe: $km\n" +
+            "Alış adresi: ${MartiScreen.shortAddress(f.pickup).ifBlank { "bilinmiyor" }}\n" +
+            "Uygulamada kayıtlı varış adresi: ${MartiScreen.shortAddress(f.drop).ifBlank { "bilinmiyor" }}\n" +
+            "Yolcunun mesajı: \"${message.replace("\"", "'").take(300)}\""
+    }
+
+    // ------------------------------------------------------------------ denetim
+
+    private val allowedRe = Regex("""^[a-zA-ZçğıöşüÇĞİÖŞÜâîûÂÎÛ0-9 .,!?:;'’‘"“”()\-–…/%+]*$""")
+    private val tokenRe = Regex("""\d+(?:[.,]\d+)?|\p{L}+""")
+    private val clockRe = Regex("""(?<!\d)\d{1,2}[:.]\d{2}(?!\d)""")
+
+    private val ONES = mapOf("bir" to 1, "iki" to 2, "üç" to 3, "dört" to 4, "beş" to 5, "altı" to 6, "yedi" to 7,
+        "sekiz" to 8, "dokuz" to 9)
+    private val TENS = mapOf("on" to 10, "yirmi" to 20, "otuz" to 30, "kırk" to 40, "elli" to 50)
+    private val VAGUE = setOf("birkaç", "yarım", "çeyrek", "buçuk")
+
+    private val ARRIVED_WORDS = setOf("geldim", "geldik", "vardım", "vardık", "ulaştım", "ulaştık", "buradayım", "buradayız",
+        "kapıdayım", "kapıdayız", "adresteyim", "adresteyiz", "önündeyim", "önündeyiz", "aşağıdayım", "aşağıdayız",
+        "konumdayım", "konumdayız", "noktadayım", "noktasındayım", "bekliyorum", "bekliyoruz", "beklemekteyim")
+    private val ONWAY_WORDS = setOf("yoldayım", "yoldayız", "geliyorum", "geliyoruz", "yaklaşıyorum", "yaklaşıyoruz",
+        "yaklaştım", "yaklaştık", "varıyorum", "oradayım", "oradayız", "geleceğim", "geleceğiz", "varacağım", "gelirim",
+        "birazdan")
+
+    private val GO_VERBS = "gidiyoruz|gideceğiz|gidiyorum|gideceğim|gideriz|gidelim|götürüyorum|götüreceğim|götürürüm|" +
+        "bırakıyorum|bırakacağım|bırakırım|geçiyoruz|geçeceğiz|geçeriz|uğrarız|uğrayacağız|uğruyoruz"
+    /** "Sarıyer'e gidiyoruz", "Levent'e doğru geçeriz": kesme işaretiyle yönelme eki almış özel ad + gitme fiili. */
+    private val destRe = Regex("""(\p{L}[\p{L}\d]*(?: \p{Lu}[\p{L}\d]*)*)['’‘](?:y?[ea]|n[ea])\s+(?:doğru\s+)?(?:$GO_VERBS)""",
+        RegexOption.IGNORE_CASE)
+
+    private sealed class Num { class Value(val v: Double) : Num(); object Vague : Num() }
+
+    /** [i]. sözcükten (birim) önce yazan sayı: rakam ("9"), yazıyla ("dokuz", "on beş") ya da belirsiz ("birkaç"). */
+    private fun numberBefore(tok: List<String>, i: Int): Num? {
+        val p = tok.getOrNull(i - 1) ?: return null
+        p.replace(',', '.').toDoubleOrNull()?.let { return Num.Value(it) }
+        if (p in VAGUE) return Num.Vague
+        val ones = ONES[p]
+        val tens = TENS[p]
+        if (ones != null) return Num.Value((ones + (tok.getOrNull(i - 2)?.let { TENS[it] } ?: 0)).toDouble())
+        if (tens != null) return Num.Value(tens.toDouble())
+        return null
+    }
+
+    /**
+     * Model cevabı yolcuya gönderilebilir mi? Gönderilebilirse null, değilse ret nedeni (kayda yazılır).
+     * [carInfo]: Ayarlar'daki araç bilgisi; cevapta aynen geçiyorsa içindeki rakamlar (plaka) süre / mesafe sayılmaz.
+     */
+    fun check(reply: String, f: Facts, carInfo: String = ""): String? {
+        val text = reply.replace(Regex("\\s+"), " ").trim()
+        if (text.isEmpty()) return "boş cevap"
+        if (text.length > MAX_LEN) return "$MAX_LEN karakterden uzun"
+        if (!allowedRe.matches(text)) return "Türkçe / Latin olmayan karakter ya da emoji var"
+
+        val body = low(if (carInfo.isNotBlank()) text.replace(carInfo.trim(), " ", ignoreCase = true) else text)
+        if (clockRe.containsMatchIn(body)) return "bilgilerde olmayan bir saat yazıyor"
+        val tok = tokenRe.findAll(body).map { it.value }.toList()
+        for ((i, w) in tok.withIndex()) {
+            val minutes = w == "dk" || w.startsWith("dakika")
+            val hours = w == "sa" || w.startsWith("saat")
+            val seconds = w == "sn" || w.startsWith("saniye")
+            val metres = w == "m" || w == "mt" || w.startsWith("metre")
+            val kms = w == "km" || w.startsWith("kilometre")
+            val money = w == "tl" || w.startsWith("lira")
+            if (!(minutes || hours || seconds || metres || kms || money)) continue
+            val n = numberBefore(tok, i) ?: continue
+            if (money) return "ücret yazıyor"
+            if (minutes || hours || seconds) {
+                val eta = f.etaMin ?: return "bilgilerde süre yokken süre yazıyor"
+                if (n !is Num.Value) return "belirsiz süre yazıyor"
+                val said = when {
+                    hours -> n.v * 60
+                    seconds -> Math.ceil(n.v / 60.0)
+                    else -> n.v
+                }
+                if (Math.abs(said - eta) > 1.0) return "süre uyuşmuyor (${said.toInt()} dk yazıyor, gerçek $eta dk)"
+            } else {
+                val km = f.km ?: return "bilgilerde mesafe yokken mesafe yazıyor"
+                if (n !is Num.Value) return "belirsiz mesafe yazıyor"
+                val said = if (metres) n.v / 1000.0 else n.v
+                if (Math.abs(said - km) > maxOf(0.2, km * 0.2)) return "mesafe uyuşmuyor (${fmtKm(said)} yazıyor, gerçek ${fmtKm(km)})"
+            }
+        }
+
+        val words = tok.toSet()
+        if (f.leg != Leg.AT_PICKUP) words.firstOrNull { it in ARRIVED_WORDS }?.let {
+            return if (f.leg == Leg.TO_PICKUP) "alış noktasına varmadan \"$it\" diyor" else "yolcu araçtayken \"$it\" diyor"
+        }
+        if (f.leg == Leg.AT_PICKUP) words.firstOrNull { it in ONWAY_WORDS }?.let { return "vardıktan sonra \"$it\" diyor" }
+
+        // Yer: bilgilerde (alış / varış adresi) geçmeyen bir ilçe adı ya da kayıtlı varışta olmayan "…'e gidiyoruz"
+        val known = letters(f.pickup + " " + f.drop)
+        tokenRe.findAll(text).map { it.value }.firstOrNull { MartiScreen.isDistrict(it) && !known.contains(letters(it)) }
+            ?.let { return "bilgilerde olmayan yer: $it" }
+        val drop = letters(f.drop)
+        destRe.findAll(text).forEach { m ->
+            val place = m.groupValues[1]
+            // "Tamam Sarıyer'e" gibi başa yapışan sözcükler: adın son sözcüğü varışta geçiyorsa yeter
+            val last = letters(place.substringAfterLast(' '))
+            if (last.length < 3 || !drop.contains(last)) return "kayıtlı varışta olmayan yer: $place"
+        }
+        return null
+    }
+
+    /** Denetimden geçmeyen cevabın yerine: gerçeklerden kurulan cümle. Hiçbir şey bilinmiyorsa null (mesaj gitmez). */
+    fun safe(f: Facts): String? = when (f.leg) {
+        Leg.TO_PICKUP -> f.etaMin?.let { "Yoldayım, yaklaşık $it dk içinde oradayım." }
+        Leg.AT_PICKUP -> "Alış noktasındayım, sizi bekliyorum."
+        Leg.ON_BOARD -> null
+    }
+
+    /** Model cevabıyla ne yapılacak: [text] gönderilir (null = hiçbir şey gitmez); [rejected] = ret nedeni. */
+    data class Decision(val text: String?, val rejected: String? = null)
+
+    fun decide(reply: String, f: Facts, carInfo: String = ""): Decision {
+        val text = reply.replace(Regex("\\s+"), " ").trim()
+        // Model "cevap gerekmiyor" dedi (reply boş): eskisi gibi hiçbir şey gönderilmez
+        if (text.isEmpty()) return Decision(null)
+        val why = check(text, f, carInfo) ?: return Decision(text)
+        return Decision(safe(f), why)
+    }
+
+    /**
+     * "Neredesiniz?" cevabı. Taze süre yoksa dakika yazılmaz; alış noktasına varıldıysa varıldığı yazılır.
+     * [place]: konumun semt adı (yoksa null).
+     */
+    fun whereText(f: Facts, place: String?): String? = when (f.leg) {
+        Leg.AT_PICKUP -> "Alış noktasındayım, sizi bekliyorum."
+        Leg.ON_BOARD -> null
+        Leg.TO_PICKUP -> {
+            val p = place?.trim()?.takeIf { it.isNotEmpty() }
+            val eta = f.etaMin
+            when {
+                p != null && eta != null -> "Şu an $p civarındayım, yaklaşık $eta dk içinde oradayım."
+                p != null -> "Şu an $p civarındayım, yoldayım."
+                eta != null -> "Yoldayım, yaklaşık $eta dk içinde oradayım."
+                else -> "Yoldayım, geliyorum."
+            }
+        }
+    }
+}

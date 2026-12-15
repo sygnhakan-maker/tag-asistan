@@ -130,9 +130,17 @@ object Gemini {
         }
     }
 
+    // 15.12 kaydı: model "9 dakikaya yanı ۱nıdayım." yazdı (bayat süre, Latin olmayan rakam) ve yolcunun yazdığı
+    // "sariyer"i "Anladım, Sarıyer'e gidiyoruz." diye onayladı; işin varışı başka ilçeydi. Kurallar bu yüzden açık yazıldı;
+    // model yine de uymazsa cevap gönderilmeden [Reply.check] ile denetlenir.
     private const val PASSENGER_HEAD =
         "Sen İstanbul'da çalışan bir Martı TAG sürücüsünün asistanısın. Sürücü araç kullanıyor. " +
-        "Yolcunun Martı sohbetinden yazdığı mesaja sürücü adına çok kısa (en çok 90 karakter), kibar, Türkçe bir cevap yaz. "
+        "Yolcunun Martı sohbetinden yazdığı mesaja sürücü adına kibar, Türkçe bir cevap yaz: 1-2 kısa cümle, en çok 90 karakter. " +
+        "Yalnız Türkçe (Latin) harfler ve 0-9 rakamları kullan; emoji ve başka alfabe kullanma. " +
+        "Yalnız sana verilen Bilgiler'e dayan. Bilgiler'de yazmayan süre, mesafe, ücret, yer adı ya da varış durumu ASLA yazma; " +
+        "\"bilinmiyor\" yazan bilgi hakkında tahmin yürütme. Sürücü varmadıysa vardığını, vardıysa yolda olduğunu yazma. " +
+        "Yolcu bir varış yeri, ücret ya da güzergâh önerir ya da sorarsa onaylama ve reddetme: yolculuğun uygulamada kayıtlı adrese göre yapılacağını yaz. " +
+        "Emin değilsen kısa ve yansız bir cevap yaz (örnek: \"Tamam, anlaşıldı.\"). "
     private const val PASSENGER_TAIL =
         "Söz veremeyeceğin şeyleri yazma. Veda ya da iyi dilek cümlesi ekleme. " +
         "Cevap gerekmiyorsa reply boş olsun. Yolcu bulunduğu yeri tarif ediyorsa place alanına haritada aranabilecek kısa bir yer adı yaz, yoksa boş bırak. " +
