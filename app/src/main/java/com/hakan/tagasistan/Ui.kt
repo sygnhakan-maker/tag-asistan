@@ -57,6 +57,27 @@ object Ui {
     const val ROW = 64f        // liste satırı en az yüksekliği
     const val CONTROL = 54f    // düğme ve alan yüksekliği
 
+    // ── Araç içi dokunma ölçüleri (dp): perde ve iş kartı, eldivenle de basılsın ───────────────
+    const val TOUCH = 64f      // sürüşte basılan her hedefin en az yüksekliği
+    const val TOUCH_L = 80f    // ekranın tek ana eylemi (Kabul et, Bitir, Adresteyim)
+    const val TOUCH_S = 56f    // seyrek kullanılan ikinci sıra (İptal, Meşgul ol, Co-Pilot)
+    const val TOUCH_GAP = 12f  // dokunma hedefleri arası en az boşluk
+    const val R_ACTION = 22f   // perdedeki büyük eylem düğmeleri
+
+    /**
+     * Hareket: süreler (ms) ve eğri. Hareket durum değişimini anlatır; sürekli dönen, yanıp sönen şey yok.
+     * Eğri malzeme "vurgulu" eğrisi: hızlı başlar, yumuşak oturur.
+     */
+    object Motion {
+        const val FAST = 150L      // basış geri bildirimi, küçük solma
+        const val BASE = 220L      // perde içeriği geçişi
+        const val MORPH = 260L     // baloncuk ↔ iş kartı
+        const val PULSE = 340L     // kabulde onay nabzı
+        const val SLIDE = 200L     // reddedince kartın yana kayışı
+        fun ease(): android.view.animation.Interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+        fun exit(): android.view.animation.Interpolator = android.view.animation.PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
+    }
+
     // ── Yazı tipleri ───────────────────────────────────────────────────────────────────────────
     // Dosyalar yüklenene kadar (ya da yüklenemezse) sistem yazısı kullanılır.
     var TEXT_REGULAR: Typeface = Typeface.create("sans-serif", Typeface.NORMAL); private set
@@ -140,8 +161,9 @@ object Ui {
     fun card(ctx: Context, radiusDp: Float = R_CARD): Drawable = shape(ctx, SURFACE, radiusDp, EDGE)
 
     /** Dokununca hafif parlayan arka plan. */
-    fun pressable(ctx: Context, fill: Int, radiusDp: Float, stroke: Int = 0, ripple: Int = withAlpha(Color.WHITE, 26)): Drawable =
-        RippleDrawable(ColorStateList.valueOf(ripple), shape(ctx, fill, radiusDp, stroke),
+    fun pressable(ctx: Context, fill: Int, radiusDp: Float, stroke: Int = 0, ripple: Int = withAlpha(Color.WHITE, 26),
+                  strokeDp: Float = 1f): Drawable =
+        RippleDrawable(ColorStateList.valueOf(ripple), shape(ctx, fill, radiusDp, stroke, strokeDp),
             shape(ctx, Color.WHITE, radiusDp))
 
     fun icon(ctx: Context, kind: Ico.Kind, color: Int, sizeDp: Float, stroke: Float = 1.9f) =

@@ -194,6 +194,14 @@ class Prefs(private val context: Context) {
     var uploadRepo: String get() = str("uploadRepo", "sygnhakan-maker/tag-asistan-kayit"); set(v) = putS("uploadRepo", v.trim())
     var uploadToken: String get() = str("uploadToken", ""); set(v) = putS("uploadToken", v.trim())
     var uploadOnShiftEnd: Boolean get() = b("uploadOnShiftEnd", false); set(v) = putB("uploadOnShiftEnd", v)
+    /** Geliştirici modu: vardiya açıkken 30 dk'da bir kayıt yüklenir, kayıt tutucu ayrıntı yazar ([DevMode]). */
+    var devMode: Boolean get() = b("devMode", false); set(v) { putB("devMode", v); Recorder.verbose = v }
+    /** Son başarılı geliştirici yüklemesinin zamanı (ms, 0: hiç). */
+    var lastDevUpload: Long get() = sp.getLong("lastDevUpload", 0L); set(v) = sp.edit().putLong("lastDevUpload", v).apply()
+    /** Yapay zekâ denetçisi ([Supervisor]): tanınmayan pencerede Gemini'ye güvenli bir eylem sorar. */
+    var supervisor: Boolean get() = b("supervisor", true); set(v) = putB("supervisor", v)
+    /** Bildirimi gösterilmiş en yeni sürüm kodu ([UpdateWatch]): aynı sürüm için bir daha bildirim çıkmaz. */
+    var notifiedUpdateCode: Int get() = sp.getInt("notifiedUpdateCode", 0); set(v) = sp.edit().putInt("notifiedUpdateCode", v).apply()
     var geminiModel: String
         get() = str("geminiModel", "gemini-3.5-flash-lite").let { if (it == "gemini-flash-latest") "gemini-3.5-flash-lite" else it }
         set(v) = putS("geminiModel", v.trim())

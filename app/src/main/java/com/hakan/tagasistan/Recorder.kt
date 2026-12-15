@@ -73,8 +73,22 @@ object Recorder {
         .replace(mailRe, "(e-posta gizlendi)")
         .replace(plateRe, "(plaka gizlendi)")
 
+    /**
+     * Geliştirici modu açıkken true: akışlar [detail] ile ekstra ayrıntı yazabilir.
+     * İlk [log] çağrısında ayardan okunur; ayar değişince [Prefs.devMode] günceller.
+     */
+    @Volatile var verbose = false
+    @Volatile private var verboseRead = false
+
+    /** Yalnız geliştirici modunda yazılan ayrıntı satırı. */
+    fun detail(ctx: Context, tag: String, msg: String) {
+        if (!verboseRead) { verbose = Prefs(ctx).devMode; verboseRead = true }
+        if (verbose) log(ctx, tag, msg)
+    }
+
     /** Her şey için tek satır. */
     fun log(ctx: Context, tag: String, msg: String) {
+        if (!verboseRead) { verbose = Prefs(ctx).devMode; verboseRead = true }
         if (!enabled(ctx) && tag != "ASISTAN") return
         val line = "[${stamp()}] [$tag] ${mask(msg)}\n"
         io.execute {
@@ -247,6 +261,48 @@ object Recorder {
 
     fun shotCount(ctx: Context): Int =
         shotDir(ctx).listFiles()?.size ?: 0
+
+    /** Yükleme kendi satırını yazar; sadece bu etiketler varsa "yeni kayıt yok" sayılır. */
+    private val bookkeepingTags = setOf("KAYIT", "GÜNCELLEME")
+
+    /** Saf: kayıt başındaki satırlarda yükleme/güncelleme dışında bir satır var mı. */
+    fun hasMeaningful(lines: List<String>): Boolean = lines.any { l ->
+        val tag = Regex("""^\[[^\]]*] \[([^\]]*)]""").find(l)?.groupValues?.get(1) ?: return@any l.isNotBlank()
+        tag !in bookkeepingTags
+    }
+
+    /** Son yüklemeden (temizlemeden) beri yeni kayıt var mı (geliştirici modu, [DevMode]). */
+    fun hasNew(ctx: Context): Boolean = try {
+        val base = dir(ctx)
+        val f = logFile(ctx)
+        when {
+            (treeDir(ctx).listFiles()?.isNotEmpty() == true) || (shotDir(ctx).listFiles()?.isNotEmpty() == true) -> true
+            !f.exists() || f.length() == 0L -> base.walkTopDown().any { it.isFile && it != f }
+            f.length() > 8192 -> true
+            else -> hasMeaningful(f.readLines())
+        }
+    } catch (_: Exception) { false }
+
+    /**
+     * Olay kaydının son [maxBytes] baytının satırları. Kayıt sırasıyla aynı iş parçacığında okunur:
+     * önceden yazılan satırlar da içindedir. [done] arka planda çağrılır.
+     */
+    fun tail(ctx: Context, maxBytes: Int = 300_000, done: (List<String>) -> Unit) {
+        io.execute {
+            val lines = try {
+                val f = logFile(ctx)
+                if (!f.exists()) emptyList() else java.io.RandomAccessFile(f, "r").use { r ->
+                    val start = (r.length() - maxBytes).coerceAtLeast(0L)
+                    r.seek(start)
+                    val buf = ByteArray((r.length() - start).toInt())
+                    r.readFully(buf)
+                    val all = buf.decodeToString().lines()
+                    if (start > 0) all.drop(1) else all   // yarım kalan ilk satır atılır
+                }
+            } catch (_: Exception) { emptyList() }
+            try { done(lines) } catch (_: Exception) {}
+        }
+    }
 
     fun clear(ctx: Context) {
         dir(ctx).deleteRecursively()

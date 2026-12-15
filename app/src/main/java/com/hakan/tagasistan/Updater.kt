@@ -20,13 +20,16 @@ object Updater {
         @Suppress("DEPRECATION") pi.versionCode
     } catch (_: Exception) { 0 }
 
-    /** Ağ işlemi: arka planda çağır. Yeni sürüm yoksa null. */
-    fun check(ctx: Context): Info? = try {
+    /**
+     * Ağ işlemi: arka planda çağır. Yeni sürüm yoksa null.
+     * [quiet]: hata kayda yazılmaz (30 dk'lık arka plan kontrolü kaydı doldurmasın, [UpdateWatch]).
+     */
+    fun check(ctx: Context, quiet: Boolean = false): Info? = try {
         val o = JSONObject(get(BASE + "version.json").decodeToString())
         val info = Info(o.optInt("versionCode"), o.optString("versionName"))
         if (info.code > currentCode(ctx)) info else null
     } catch (e: Exception) {
-        Recorder.log(ctx, "GÜNCELLEME", "Kontrol edilemedi: ${e.message}")
+        if (!quiet) Recorder.log(ctx, "GÜNCELLEME", "Kontrol edilemedi: ${e.message}")
         null
     }
 

@@ -18,7 +18,7 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
         WHEEL, CHART, FUEL, SLIDERS, PHONE, NAV, KEYPAD, PIN, CHECK, CLOSE, SPEAKER, PLAY, STOP,
         CASH, DOWNLOAD, SHARE, TRASH, IMAGE, SHIELD, BELL, CLOCK, ROUTE, DOT,
         SUN, MOON, CLOUD, PARTLY, RAIN, SNOW, FOG, STORM, BACKSPACE, UP, LOCK, CUP,
-        SPARK, FILE, INFO, CHEVRON, BACK, ALERT,
+        SPARK, FILE, INFO, CHEVRON, BACK, ALERT, MORE, CAR, FACE,
     }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -246,6 +246,27 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
             }
             Kind.CHEVRON -> poly(c, false, 9.5f, 6f, 15.5f, 12f, 9.5f, 18f)
             Kind.BACK -> poly(c, false, 14.5f, 6f, 8.5f, 12f, 14.5f, 18f)
+            // Araç (yandan): gövde, cam ve iki teker. Araç fotoğrafı panelinde büyük çizilir
+            Kind.CAR -> {
+                val p = Path()
+                p.moveTo(2.5f, 16.5f); p.lineTo(2.5f, 12.5f); p.quadTo(2.5f, 11f, 4f, 10.8f)
+                p.lineTo(6.5f, 10.3f); p.lineTo(9f, 6.8f); p.quadTo(9.6f, 6f, 10.6f, 6f)
+                p.lineTo(15.2f, 6f); p.quadTo(16.2f, 6f, 16.8f, 6.8f); p.lineTo(19.2f, 10.3f)
+                p.lineTo(20.3f, 10.6f); p.quadTo(21.5f, 11f, 21.5f, 12.3f); p.lineTo(21.5f, 16.5f)
+                p.lineTo(19.3f, 16.5f)
+                c.drawPath(p, stroke)
+                line(c, 9.3f, 16.5f, 14.7f, 16.5f)
+                line(c, 7f, 10.3f, 18.8f, 10.3f); line(c, 12.8f, 6.3f, 12.8f, 10.3f)
+                c.drawCircle(7f, 16.8f, 2.2f, stroke); c.drawCircle(17f, 16.8f, 2.2f, stroke)
+            }
+            // Yüz: selfie paneli
+            Kind.FACE -> {
+                c.drawCircle(12f, 12f, 8.5f, stroke)
+                c.drawCircle(9f, 10.3f, 1.1f, fill); c.drawCircle(15f, 10.3f, 1.1f, fill)
+                val p = Path(); p.moveTo(8.6f, 14.2f); p.quadTo(12f, 17.4f, 15.4f, 14.2f); c.drawPath(p, stroke)
+            }
+            // Diğer: yan yana üç nokta
+            Kind.MORE -> { c.drawCircle(5.5f, 12f, 1.8f, fill); c.drawCircle(12f, 12f, 1.8f, fill); c.drawCircle(18.5f, 12f, 1.8f, fill) }
             Kind.BACKSPACE -> {
                 poly(c, true, 8.5f, 5.5f, 20.5f, 5.5f, 20.5f, 18.5f, 8.5f, 18.5f, 3f, 12f)
                 line(c, 11.5f, 9.5f, 16.5f, 14.5f); line(c, 16.5f, 9.5f, 11.5f, 14.5f)

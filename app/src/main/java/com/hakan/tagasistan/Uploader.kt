@@ -23,8 +23,9 @@ object Uploader {
      * Zip oluşturup yükler. [done]: (başarılı mı, kısa açıklama) ana iş parçacığında çağrılır.
      * [auto]: vardiya sonundaki otomatik gönderim; başarısız olursa ekranda kısa bir uyarı gösterilir.
      * Başarılı yüklemeden sonra telefondaki kayıt temizlenir (bir sonraki gönderim sadece yenileri taşır).
+     * [quiet]: başarısızlıkta ekranda uyarı gösterilmez (geliştirici modunun 30 dk'lık yüklemesi, [DevMode]).
      */
-    fun upload(ctx: Context, auto: Boolean = false, done: (Boolean, String) -> Unit = { _, _ -> }) {
+    fun upload(ctx: Context, auto: Boolean = false, quiet: Boolean = false, done: (Boolean, String) -> Unit = { _, _ -> }) {
         val app = ctx.applicationContext
         val p = Prefs(app)
         if (!ready(p)) { done(false, "Önce depo adını ve anahtarı gir"); return }
@@ -79,7 +80,7 @@ object Uploader {
             if (ok) Recorder.clear(app)
             Recorder.log(app, "KAYIT", if (ok) "$msg · telefondaki kayıt temizlendi" else "Yükleme başarısız · $msg")
             main.post {
-                if (auto && !ok) try {
+                if (auto && !ok && !quiet) try {
                     android.widget.Toast.makeText(app, "Kayıt gönderilemedi: $msg", android.widget.Toast.LENGTH_LONG).show()
                 } catch (_: Exception) {}
                 done(ok, msg)

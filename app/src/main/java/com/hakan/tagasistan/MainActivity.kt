@@ -145,7 +145,7 @@ class MainActivity : Activity() {
         setContentView(root)
         showTab(0)
         if (intent?.action == Updater.ACTION_INSTALL) installPendingUpdate()
-        checkUpdate(false)
+        if (intent?.action == UpdateWatch.ACTION_SHOW) openUpdateSection() else checkUpdate(false)
         Thread { Reports.autoSave(this, includeToday = false) }.start()
     }
 
@@ -798,7 +798,7 @@ class MainActivity : Activity() {
             "yolcu mesaj arama çağrı gelen martı hattı 0850 sms rehber reddet ses hoparlör bluetooth kulaklık android auto", automation = true) {
             "Arama yönetimi ${onOff(prefs.callGuard)}" },
         SetPage(P.AI, "Yolcu ve iletişim", "Yapay zekâ", Ico.Kind.SPARK,
-            "yapay zekâ gemini anahtar model cevap", automation = true) {
+            "yapay zekâ gemini anahtar model cevap denetçi karar", automation = true) {
             "Otomatik cevap ${onOff(prefs.aiReplies)} · " + (if (prefs.geminiKey.isNotBlank()) "anahtar kayıtlı" else "anahtar yok") },
 
         SetPage(P.COVER, "Ekran ve ses", "Perde ve baloncuk", Ico.Kind.LOCK,
@@ -816,8 +816,8 @@ class MainActivity : Activity() {
             "kayıt zip debug ekran görüntüsü gizlilik klasör temizle paylaş") {
             "Kayıt tutucu ${onOff(prefs.recorder)} · ${Recorder.sizeKb(this)} KB" },
         SetPage(P.UPLOAD, "Veri ve sistem", "Claude'a gönderim", Ico.Kind.UP,
-            "claude github depo anahtar gönder yükle") {
-            "Vardiya sonunda otomatik ${onOff(prefs.uploadOnShiftEnd)}" },
+            "claude github depo anahtar gönder yükle geliştirici modu") {
+            "Vardiya sonunda otomatik ${onOff(prefs.uploadOnShiftEnd)}" + (if (prefs.devMode) " · geliştirici modu açık" else "") },
         SetPage(P.BACKUP, "Veri ve sistem", "Yedekleme", Ico.Kind.DOWNLOAD,
             "yedek yedekle geri yükle") { "Ayarlar ve bütün geçmiş tek dosyada" },
         SetPage(P.ABOUT, "Veri ve sistem", "Güncelleme ve hakkında", Ico.Kind.INFO,
@@ -1068,6 +1068,25 @@ class MainActivity : Activity() {
         col.addView(textField(prefs.carColor).also { e -> onText(e) { t -> prefs.carColor = t } })
         col.addView(label("Plaka (örn. 34 ABC 123)"))
         col.addView(textField(prefs.carPlate).also { e -> onText(e) { t -> prefs.carPlate = t } })
+        col.addView(section("Yapay zekâ denetçisi"))
+        col.addView(sw("Yapay zekâ denetçisi", prefs.supervisor && Gemini.ready(prefs)) { prefs.supervisor = it }.apply {
+            isEnabled = Gemini.ready(prefs)
+        })
+        col.addView(tv(if (Gemini.ready(prefs))
+            "Asistan tanımadığı bir pencereye takılırsa ekrandaki yazılar (isim, numara ve plaka gizlenerek) Gemini'ye sorulur. Yalnız Tamam/Kapat gibi zararsız bir düğmeye basabilir; kabul, iptal, ödeme ve durum düğmelerine asla basmaz. Öğrenilen karar telefonda saklanır, aynı pencere bir daha sorulmaz."
+            else "Gemini anahtarı girilince açılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        val learned = Kit.hbox(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, 0) }
+        learned.addView(tv("Öğrenilen kararlar: ${Supervisor.learnedCount(this)}", 13f, false, dim), Kit.lp(0, Kit.WRAP, 1f))
+        learned.addView(Kit.text(this, "Temizle", Ui.Type.LABEL).apply {
+            setPadding(dp(14), dp(8), dp(4), dp(8))
+            isClickable = true; isFocusable = true
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity).setMessage("Yapay zekâ denetçisinin öğrendiği kararlar silinsin mi?")
+                    .setPositiveButton("Sil") { _, _ -> Supervisor.clearBook(this@MainActivity); showTab(3) }
+                    .setNegativeButton("Vazgeç", null).show()
+            }
+        })
+        col.addView(learned)
         col.addView(section("Gemini anahtarı"))
         col.addView(tv("aistudio.google.com → Get API key ile ücretsiz anahtar al ve buraya yapıştır. Yolcunun mesajı ve yukarıdaki araç bilgisi Google'a gönderilir; yolcunun adı ve numarası gönderilmez. Raporlardaki yapay zekâ yorumu da bu anahtarı kullanır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
         col.addView(label("API anahtarı" + (if (prefs.geminiKey.isNotBlank()) " (kayıtlı)" else "")))
@@ -1234,6 +1253,11 @@ class MainActivity : Activity() {
             toast("Gönderiliyor…")
             Uploader.upload(this) { ok, msg -> toast(msg); if (ok && !isFinishing) showTab(3) }
         })
+        col.addView(section("Geliştirici modu"))
+        col.addView(sw("Geliştirici modu", prefs.devMode) { prefs.devMode = it; showTab(3) })
+        col.addView(tv("Açıkken vardiya sürerken kayıt 30 dakikada bir yukarıdaki depoya gönderilir (sadece yeni kayıt varsa; olmazsa sessizce bir sonrakine kalır) ve kayıt tutucu daha ayrıntılı yazar." +
+            (if (prefs.devMode && !Uploader.ready(prefs)) " Önce depo ve anahtarı gir." else ""), 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(tv(DevMode.lastLine(prefs), 13f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
     }
 
     private fun pageBackup(col: LinearLayout) {
@@ -1260,6 +1284,8 @@ class MainActivity : Activity() {
                 if (info != null) {
                     updateBtn.text = "Güncelleme var: v${info.name} · indir"
                     updateBtn.visibility = View.VISIBLE
+                    // Açılışta bulunan sürüm de bir kez bildirilir (sürücü o an bakmıyorsa sonra hatırlasın)
+                    if (!loud) UpdateWatch.onInfo(this, info)
                 } else if (loud) toast("En son sürümü kullanıyorsun")
             }
         }.start()
@@ -1320,6 +1346,15 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         if (intent?.action == Updater.ACTION_INSTALL) installPendingUpdate()
+        if (intent?.action == UpdateWatch.ACTION_SHOW) openUpdateSection()
+    }
+
+    /** Yeni sürüm bildirimine dokunuldu: Güncelleme sayfası açılır, "Güncelleme var" düğmesi gösterilir. Kurulum sürücü dokununca. */
+    private fun openUpdateSection() {
+        UpdateWatch.cancel(this)
+        settingsPage = P.ABOUT
+        showTab(3)
+        checkUpdate(true)
     }
 
     private fun installPendingUpdate() {

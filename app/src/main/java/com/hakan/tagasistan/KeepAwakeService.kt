@@ -38,6 +38,17 @@ class KeepAwakeService : Service(), LocationListener {
         }
     }
 
+    // 30 dk'lık arka plan turu: geliştirici modu yüklemesi ([DevMode]) ve yeni sürüm kontrolü ([UpdateWatch]).
+    // Sadece vardiya açıkken; uygulama açılışında sürüm ayrıca kontrol edilir.
+    private val slowTicker = object : Runnable {
+        override fun run() {
+            try { DevMode.tick(this@KeepAwakeService) } catch (_: Exception) {}
+            try { UpdateWatch.checkAsync(this@KeepAwakeService) } catch (_: Exception) {}
+            h.postDelayed(this, DevMode.INTERVAL_MS)
+        }
+    }
+    private val firstUpdateCheck = Runnable { try { UpdateWatch.checkAsync(this) } catch (_: Exception) {} }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -59,6 +70,12 @@ class KeepAwakeService : Service(), LocationListener {
         startGps()
         h.removeCallbacks(ticker)
         h.postDelayed(ticker, 60_000)
+        if (!running) {
+            // Servis her başlatma isteğinde zamanlayıcı baştan kurulmasın (30 dk hiç dolmazdı)
+            h.removeCallbacks(slowTicker); h.removeCallbacks(firstUpdateCheck)
+            h.postDelayed(slowTicker, DevMode.INTERVAL_MS)
+            h.postDelayed(firstUpdateCheck, 60_000)
+        }
         running = true
         MartiAccessibilityService.instance?.applyPrefs()
         // Kullanıcı "Vardiyayı başlat"a bastıysa: Martı'yı aç ve Müsait'e geç
@@ -156,6 +173,8 @@ class KeepAwakeService : Service(), LocationListener {
 
     override fun onDestroy() {
         h.removeCallbacks(ticker)
+        h.removeCallbacks(slowTicker)
+        h.removeCallbacks(firstUpdateCheck)
         try { lm?.removeUpdates(this) } catch (_: Exception) {}
         gpsOn = false
         Tracker.flush(this)

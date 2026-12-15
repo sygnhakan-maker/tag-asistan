@@ -762,7 +762,7 @@ class MartiAccessibilityService : AccessibilityService() {
         // Teklif perdeye beklemeden düşsün; ne kadar sürdüğü kayda yazılır
         refreshCover()
         Recorder.log(this, "PERDE", if (cover?.isShown == true) "Teklif perdede · okunduktan ${System.currentTimeMillis() - now} ms sonra"
-            else "Teklif geldi, perde kapalı")
+            else "Teklif geldi, perde kapalı · iş kartı " + (if (bubble?.isExpanded == true) "açık" else "açılmadı"))
 
         // Navigasyondayken gelen sıradaki teklif: karar verilince Haritalar'a dön
         if (queuedNow && now - lastMapsNavAt < 5 * 60_000) backToMapsPending = true
@@ -3493,6 +3493,7 @@ class MartiAccessibilityService : AccessibilityService() {
         speaker?.say(say, always = true)
         CarNotify.post(this, CarNotify.ID_JOB, "Martı uyarısı: $text", important = true)
         statusNote = "Martı uyarısı: ${text.take(80)}"
+        if (photoRunning()) cover?.setPhotoWarning(text.take(90))
         scheduleCover()
         h.postDelayed({ if (statusNote.startsWith("Martı uyarısı")) sayStatus("") }, 30_000)
     }
@@ -3571,7 +3572,8 @@ class MartiAccessibilityService : AccessibilityService() {
             Recorder.log(this, tag, "Araç fotoğrafında yüz var: gönderilmedi, yeniden çekilecek")
             speaker?.say("Bu bir selfie, araç fotoğrafı lazım. Yeniden çek, arka kamerayla plakayı göster.", always = true)
             CarNotify.post(this, CarNotify.ID_JOB, "Bu bir selfie! Araç fotoğrafı (plaka) lazım. Yeniden çek.", important = true)
-            cover?.openSelfie("Bu bir selfie!", "Martı ARAÇ fotoğrafı istiyor (plaka dahil). Gönderilmedi.", listOf(retake, mine))
+            cover?.openSelfie("Bu bir selfie!", "Martı ARAÇ fotoğrafı istiyor (plaka dahil). Gönderilmedi.", listOf(retake, mine), car = true)
+            cover?.setPhotoWarning("Bu bir selfie! Araç fotoğrafı (plaka) lazım")
         } else if (car) {
             speaker?.say("Fotoğrafta plaka görünüyor mu? Görünüyorsa perdede gönder'e bas.", always = true)
             cover?.openSelfie("Araç fotoğrafı doğru mu?", "Plaka okunuyor ve aracın tamamı görünüyorsa gönder", listOf(
