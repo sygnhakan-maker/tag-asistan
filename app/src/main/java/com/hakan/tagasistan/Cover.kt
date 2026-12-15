@@ -80,7 +80,7 @@ class Cover(
     )
 
     companion object {
-        val FG: Int = Color.rgb(0xF2, 0xF5, 0xF9)
+        val FG: Int = Ui.FG
         val DIM: Int = Color.rgb(0xC9, 0xD2, 0xDE)
         val FAINT: Int = Color.rgb(0xA9, 0xB4, 0xC4)
         val GREEN: Int = Ui.SUCCESS
@@ -94,7 +94,8 @@ class Cover(
         const val WALLPAPER_FILE = "perde_arkaplan.jpg"
         private const val TAP_GUARD_MS = 900L
 
-        private val BG_SOLID = Color.rgb(0x0A, 0x0E, 0x16)
+        // Duvar kâğıdı yoksa tam siyah (gece, AMOLED): uygulamanın zemini ile aynı
+        private val BG_SOLID = Ui.BG
         private const val PRESS_GAP_MS = 1200L
         /** [feedback] türleri. */
         const val FB_WORK = 0
@@ -104,11 +105,11 @@ class Cover(
         // Kutular yarı saydam nötr koyu: duvar kâğıdı altından belli olur, yazı beyaz + gölgeli kalır.
         // Düğmeler renkli değil: hepsi saydam beyaz cam; ana düğme biraz daha belirgin.
         // Durum (yeşil/sarı/kırmızı) yalnız düğmenin içindeki küçük simgede ve kısa yazıda görünür.
-        private val CARD = Color.argb(122, 0x0C, 0x0E, 0x12)
+        private val CARD = Ui.withAlpha(Ui.SURFACE, 170)
         private val EDGE = Color.argb(26, 255, 255, 255)
         private val KEY = Color.argb(30, 255, 255, 255)
         private val KEY_PRIMARY = Color.argb(58, 255, 255, 255)
-        private val PILL = Color.argb(122, 0x0C, 0x0E, 0x12)
+        private val PILL = Ui.withAlpha(Ui.SURFACE, 170)
         private val SOFT_GREEN = Color.rgb(0x9C, 0xD3, 0xB4)
         val SOFT_AMBER = Color.rgb(0xDD, 0xC3, 0x8C)
         private val SOFT_RED = Color.rgb(0xE8, 0xA3, 0xA3)
@@ -410,7 +411,7 @@ class Cover(
     private val fbTv = tv(14.5f, FG, Ui.MEDIUM, shadow = true).apply {
         gravity = Gravity.CENTER; maxLines = 2
         setPadding(dp(14), dp(9), dp(14), dp(9))
-        background = GradientDrawable().apply { setColor(Color.argb(160, 0x0C, 0x0E, 0x12)); setStroke(dp(1), EDGE); cornerRadius = dpf(20f) }
+        background = GradientDrawable().apply { setColor(Ui.withAlpha(Ui.SURFACE, 200)); setStroke(dp(1), EDGE); cornerRadius = dpf(20f) }
         visibility = View.GONE
     }
     private val bottomRow = LinearLayout(ctx).apply {
@@ -444,13 +445,13 @@ class Cover(
         visibility = View.GONE
         val top = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(235, 0x0C, 0x0E, 0x12))
+            setBackgroundColor(Ui.withAlpha(Ui.SURFACE, 240))
             setPadding(dp(16), dp(48), dp(16), dp(14))
             addView(selfieTitle); addView(selfieInfo)
         }
         val bottom = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(235, 0x0C, 0x0E, 0x12))
+            setBackgroundColor(Ui.withAlpha(Ui.SURFACE, 240))
             setPadding(dp(16), dp(14), dp(16), dp(30))
             addView(selfieBtns, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(60)))
         }

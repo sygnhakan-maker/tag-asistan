@@ -196,7 +196,7 @@ object CarPanel {
                 ((wp.width + sw) / 2).toInt(), ((wp.height + sh) / 2).toInt())
             c.drawBitmap(wp, src, full, Paint(Paint.FILTER_BITMAP_FLAG))
             c.drawColor(Color.argb(112, 0, 0, 0))   // perdedeki karartma
-        } else c.drawColor(Color.rgb(0x0A, 0x0E, 0x16))
+        } else c.drawColor(Ui.BG)
         fun p(size: Float, col: Int, face: Typeface) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = size; color = col; typeface = face
             setShadowLayer(4f, 0f, 1f, Color.argb(190, 0, 0, 0))   // perdedeki yazı gölgesi
@@ -212,22 +212,22 @@ object CarPanel {
         val cap = wrap(i.caption, 1) { capP.measureText(it) <= maxW - 76f }.firstOrNull().orEmpty()
         val pillTop = 330f; val pillH = 64f
         val pill = RectF(left, pillTop, left + 62f + capP.measureText(cap) + 28f, pillTop + pillH)
-        c.drawRoundRect(pill, pillH / 2, pillH / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(122, 0x0C, 0x0E, 0x12) })
+        c.drawRoundRect(pill, pillH / 2, pillH / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.withAlpha(Ui.SURFACE, 170) })
         c.drawRoundRect(pill, pillH / 2, pillH / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.argb(26, 255, 255, 255) })
+            style = Paint.Style.STROKE; strokeWidth = 2f; color = Ui.EDGE })
         c.drawCircle(left + 34f, pillTop + pillH / 2, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = i.tone })
         c.drawText(cap, left + 62f, pillTop + pillH / 2 + 11f, capP)
 
         var y = 478f
         // Perdede teklifin büyük satırı kalın, diğer durumlarda orta kalınlıkta
-        val bigP = p(66f, Cover.FG, if (i.verdict.isNotBlank()) Typeface.DEFAULT_BOLD else Ui.MEDIUM)
+        val bigP = p(66f, Cover.FG, if (i.verdict.isNotBlank()) Ui.FIG_SEMIBOLD else Ui.MEDIUM)
         wrap(i.big, 2) { bigP.measureText(it) <= maxW }.forEach { c.drawText(it, left, y, bigP); y += 74f }
         if (i.verdict.isNotBlank()) {
             val vP = p(40f, Cover.softTone(i.tone), Ui.MEDIUM)
             c.drawText(wrap(i.verdict, 1) { vP.measureText(it) <= maxW }.firstOrNull().orEmpty(), left, y - 12f, vP)
             y += 46f
         }
-        val subP = p(34f, Cover.SOFT_AMBER, Ui.REGULAR)   // perdedeki not satırının rengi
+        val subP = p(34f, Ui.MUTED, Ui.REGULAR)   // not satırı: renk yalnız durum için
         val room = if (y > 600f) 1 else 2
         y -= 14f
         wrap(i.sub, room) { subP.measureText(it) <= maxW }.forEach { if (y < h - 30f) { c.drawText(it, left, y, subP); y += 44f } }

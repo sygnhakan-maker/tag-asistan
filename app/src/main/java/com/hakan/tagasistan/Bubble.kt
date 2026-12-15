@@ -27,7 +27,7 @@ class Bubble(
 
     enum class Mode(val color: Int) {
         // Soluk tonlar: baloncuk dışarıdan bakınca göze batmasın
-        IDLE(Color.rgb(96, 102, 112)),
+        IDLE(Ui.FAINT),
         GOOD(Ui.SUCCESS),
         OK(Ui.WARNING),
         BAD(Ui.DANGER),
@@ -129,7 +129,7 @@ class Bubble(
     /** Halka rengini değiştirir. [hint] gösterilmez (gizlilik); geriye dönük uyumluluk için duruyor. */
     @Suppress("UNUSED_PARAMETER")
     fun setMode(mode: Mode, hint: String = "") {
-        bg.setColor(Color.argb(230, 24, 27, 33))
+        bg.setColor(Ui.withAlpha(Ui.SURFACE, 235))
         val w = if (mode == Mode.IDLE) 1.5f else 2.5f
         bg.setStroke((w * density).toInt(), mode.color)
     }
