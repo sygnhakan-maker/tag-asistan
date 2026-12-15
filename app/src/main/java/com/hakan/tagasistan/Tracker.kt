@@ -20,6 +20,10 @@ object Tracker {
     @Volatile var emptyKm = 0.0; private set
     @Volatile var pickupKm = 0.0; private set
     @Volatile var tripKm = 0.0; private set
+    /** Vardiya açıkken Martı'da "Müsait değil"ken gidilen yol (mola, şahsi iş): boş km sayılmaz. */
+    @Volatile var personalKm = 0.0; private set
+    /** Martı'daki durum (servis bildirir). null: bilinmiyor, boş km sayılır. */
+    @Volatile var martiAvailable: Boolean? = null
     @Volatile var shiftJobs = 0; private set
     @Volatile var shiftGross = 0.0; private set
     @Volatile var shiftBonus = 0.0; private set
@@ -49,7 +53,7 @@ object Tracker {
         if (o.optLong("start", 0L) <= 0L) return
         shiftStart = o.optLong("start")
         emptyKm = o.optDouble("empty", 0.0); pickupKm = o.optDouble("pickup", 0.0)
-        tripKm = o.optDouble("trip", 0.0); shiftJobs = o.optInt("jobs", 0)
+        tripKm = o.optDouble("trip", 0.0); personalKm = o.optDouble("personal", 0.0); shiftJobs = o.optInt("jobs", 0)
         shiftGross = o.optDouble("gross", 0.0); shiftBonus = o.optDouble("bonus", 0.0)
         // Süren iş de geri yüklenir: uygulama iş ortasında kapanırsa (güncelleme, çökme) iş kaybolmasın.
         val j = o.optJSONObject("job")
@@ -78,7 +82,7 @@ object Tracker {
         val fuel = Prefs(ctx).fuel
         val o = JSONObject()
             .put("start", shiftStart).put("end", end.coerceAtLeast(shiftStart))
-            .put("empty", emptyKm).put("pickup", pickupKm).put("trip", tripKm)
+            .put("empty", emptyKm).put("pickup", pickupKm).put("trip", tripKm).put("personal", personalKm)
             .put("jobs", shiftJobs).put("gross", shiftGross).put("bonus", shiftBonus)
             .put("fuelPrice", fuel.price).put("consumption", fuel.consumption).put("tlPerKm", fuel.tlPerKm)
         Store.append(ctx, Store.SHIFTS, o)
@@ -92,7 +96,7 @@ object Tracker {
     fun startShift(ctx: Context) {
         if (shiftActive) return
         shiftStart = System.currentTimeMillis()
-        emptyKm = 0.0; pickupKm = 0.0; tripKm = 0.0
+        emptyKm = 0.0; pickupKm = 0.0; tripKm = 0.0; personalKm = 0.0
         shiftJobs = 0; shiftGross = 0.0; shiftBonus = 0.0; shiftPayments = 0.0
         lastLoc = null
         WorkDay.open(ctx, shiftStart)
@@ -107,6 +111,8 @@ object Tracker {
         val summary = Reports.shiftText(ctx, o)
         Recorder.log(ctx, "VARDİYA", "Bitti · " + summary.replace("\n", " · "))
         Reports.updateExpectedKm(ctx)
+        // GPS'ten öğrenilenler: hata olsa da vardiya kapanışı etkilenmesin
+        try { Reports.updateKmFactors(ctx); Reports.updateAutoTarget(ctx) } catch (_: Exception) {}
         Reports.autoSave(ctx, includeToday = true)
         Prefs(ctx).let { p -> if (p.uploadOnShiftEnd && Uploader.ready(p)) Uploader.upload(ctx, auto = true) }
         return summary
@@ -119,7 +125,7 @@ object Tracker {
         lastSaveAt = now
         val o = JSONObject()
             .put("start", shiftStart).put("empty", emptyKm).put("pickup", pickupKm)
-            .put("trip", tripKm).put("jobs", shiftJobs).put("gross", shiftGross).put("bonus", shiftBonus)
+            .put("trip", tripKm).put("personal", personalKm).put("jobs", shiftJobs).put("gross", shiftGross).put("bonus", shiftBonus)
             .put("saved", now).put("phase", phase.name)
         val j = job
         if (j != null && phase != Phase.NONE) {
@@ -143,12 +149,14 @@ object Tracker {
         if (prev == null) return
         val dtSec = (loc.time - prev.time) / 1000.0
         if (dtSec <= 0) return
-        val m = prev.distanceTo(loc).toDouble()
-        if (m < 8) return                      // yerinde titreşim
-        if (m / dtSec > 45) return             // 160 km/s üstü: hatalı ölçüm
+        val straight = prev.distanceTo(loc).toDouble()
+        if (straight < 8) return               // yerinde titreşim
+        if (straight / dtSec > 45) return      // 160 km/s üstü: hatalı ölçüm
+        // Uzun GPS boşluğu (tünel, kapalı otopark): düz çizgi gerçek yoldan kısa, yol payı eklenir
+        val m = GpsLearn.gapDistance(straight, dtSec)
         val km = m / 1000.0
         when (phase) {
-            Phase.NONE -> emptyKm += km
+            Phase.NONE -> if (martiAvailable == false) personalKm += km else emptyKm += km
             Phase.PICKUP -> pickupKm += km
             Phase.DROPOFF -> tripKm += km
         }
@@ -166,13 +174,37 @@ object Tracker {
 
     // ------------------------------------------------------------ işler
 
-    fun onOffer(ctx: Context) = hourAdd(ctx, "offers", 1.0)
+    fun onOffer(ctx: Context) {
+        hourAdd(ctx, "offers", 1.0)
+        zoneAdd(ctx, currentCell(), "offers", 1.0)
+    }
+
+    // ------------------------------------------------------------ bölge (yaklaşık 1 km'lik kare, yalnız telefonda)
+
+    /** Şimdiki konumun karesi; konum yoksa ya da 2 dakikadan eskiyse null. */
+    fun currentCell(): String? {
+        val l = lastLocation ?: return null
+        if (System.currentTimeMillis() - l.time > 120_000) return null
+        return GpsLearn.cellOf(l.latitude, l.longitude)
+    }
+
+    @Synchronized
+    private fun zoneAdd(ctx: Context, cell: String?, field: String, v: Double) {
+        if (cell == null) return
+        try {
+            val all = Store.readObj(ctx, Store.ZONES)
+            val b = all.optJSONObject(cell) ?: JSONObject().also { all.put(cell, it) }
+            b.put(field, b.optDouble(field, 0.0) + v)
+            Store.writeObj(ctx, Store.ZONES, all)
+        } catch (_: Exception) {}
+    }
 
     fun onJobAccepted(ctx: Context, v: Verdict?) {
         phase = Phase.PICKUP
         jobKmAtStart = shiftKm
         val now = System.currentTimeMillis()
         job = JSONObject().put("accepted", now).put("status", "aktif")
+        currentCell()?.let { job!!.put("cell", it) }
         v?.let {
             job!!.put("fare", it.offer.fareTl).put("bonus", it.offer.bonusTl)
                 .put("passenger", it.offer.passengerTl).put("offerKm", it.offer.totalKm)
@@ -246,6 +278,9 @@ object Tracker {
                 shiftBonus -= j.optDouble("bonus", 0.0)
             } else {
                 hourAdd(ctx, "net", net, j.optLong("accepted", now))
+                val cell = j.optString("cell").ifBlank { null }
+                zoneAdd(ctx, cell, "jobs", 1.0)
+                zoneAdd(ctx, cell, "net", net)
                 amortized = prefs.addJob(j.optDouble("passenger", 0.0), j.optDouble("bonus", 0.0), km)
             }
             Store.append(ctx, Store.JOBS, j)

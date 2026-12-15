@@ -49,7 +49,20 @@ object Reports {
     fun period(
         ctx: Context, title: String, kind: Earnings.Kind,
         from: Long, to: Long = Long.MAX_VALUE, expFrom: Long = from,
-    ): Earnings.Totals {
+    ): Earnings.Totals = load(ctx).period(title, kind, from, to, expFrom)
+
+    /** Dosyalardan bir kez okunmuş kayıtlar: birçok dönemi (gün gün grafik) aynı okumayla hesaplamak için. */
+    class Loaded(
+        private val now: Long,
+        val shifts: List<Earnings.Shift>, val jobs: List<Earnings.Job>,
+        private val transfers: List<Earnings.Transfer>, private val incoming: List<Earnings.Incoming>,
+        private val expenses: List<Earnings.Expense>, private val fuel: Earnings.Fuel,
+    ) {
+        fun period(title: String, kind: Earnings.Kind, from: Long, to: Long = Long.MAX_VALUE, expFrom: Long = from) =
+            Earnings.compute(Earnings.Input(title, kind, from, to, expFrom, now, shifts, jobs, transfers, incoming, expenses, fuel))
+    }
+
+    fun load(ctx: Context): Loaded {
         val now = System.currentTimeMillis()
         // Vardiya kapanırken saklanan yakıt hesabı; eski kayıtlarda yoktur (şimdiki ayar kullanılır)
         fun fuelOf(s: JSONObject): Earnings.Fuel? {
@@ -60,10 +73,12 @@ object Reports {
             Earnings.Shift(
                 s.optLong("start"), s.optLong("end"),
                 s.optDouble("empty", 0.0), s.optDouble("pickup", 0.0), s.optDouble("trip", 0.0), fuelOf(s),
+                s.optDouble("personal", 0.0),
             )
         }.toMutableList()
         if (Tracker.shiftActive) {
-            shifts += Earnings.Shift(Tracker.shiftStart, now, Tracker.emptyKm, Tracker.pickupKm, Tracker.tripKm)
+            shifts += Earnings.Shift(Tracker.shiftStart, now, Tracker.emptyKm, Tracker.pickupKm, Tracker.tripKm,
+                personalKm = Tracker.personalKm)
         }
         val jobs = Store.readAll(ctx, Store.JOBS).map { j ->
             Earnings.Job(
@@ -83,9 +98,17 @@ object Reports {
                 it.optString("pkg"), it.optDouble("liters", 0.0),
             )
         }
-        return Earnings.compute(
-            Earnings.Input(title, kind, from, to, expFrom, now, shifts, jobs, transfers, incoming, expenses, Prefs(ctx).fuel)
-        )
+        return Loaded(now, shifts, jobs, transfers, incoming, expenses, Prefs(ctx).fuel)
+    }
+
+    /** [from] gününden başlayarak [days] takvim gününün hesabı (grafik için), tek okumayla. */
+    fun daily(ctx: Context, from: Long, days: Int): List<Earnings.Totals> {
+        val l = load(ctx)
+        return (0 until days).map { k ->
+            val a = Calendar.getInstance().apply { timeInMillis = dayStart(from); add(Calendar.DAY_OF_YEAR, k) }.timeInMillis
+            val b = Calendar.getInstance().apply { timeInMillis = a; add(Calendar.DAY_OF_YEAR, 1) }.timeInMillis
+            l.period("Gün", Earnings.Kind.CALENDAR, a, b)
+        }
     }
 
     /**
@@ -284,9 +307,75 @@ object Reports {
         val first = shifts.minOf { it.optLong("start") }
         val days = (System.currentTimeMillis() - first) / (24.0 * 3600 * 1000)
         if (days < 7) return
+        // Şahsi yol ("Müsait değil"ken) paketin iş km'sine girmez
         val kmTotal = shifts.sumOf { it.optDouble("empty", 0.0) + it.optDouble("pickup", 0.0) + it.optDouble("trip", 0.0) }
         val perWeek = kmTotal / (days / 7.0)
         if (perWeek > 50) Prefs(ctx).expectedKmPerWeek = perWeek.toFloat()
+    }
+
+    // ------------------------------------------------------------ GPS'ten öğrenilenler
+
+    /** Biten işlerden km oranını yeniden hesaplar ve saklar ([GpsLearn.factors]). */
+    fun updateKmFactors(ctx: Context): GpsLearn.Factors {
+        val samples = Store.readAll(ctx, Store.JOBS)
+            .filter { it.optString("status") == "tamam" && !it.optBoolean("multiStop", false) }
+            .map {
+                GpsLearn.Sample(
+                    it.optDouble("offerPickupKm", 0.0), it.optDouble("offerTripKm", 0.0),
+                    it.optDouble("gpsPickupKm", 0.0), it.optDouble("gpsTripKm", 0.0),
+                )
+            }
+        val f = GpsLearn.factors(samples)
+        Prefs(ctx).saveKmFactors(f)
+        return f
+    }
+
+    /** Yakıt alımları ile vardiya km'sinden ölçülen tüketim (L/100 km); veri azsa null. */
+    fun realConsumption(ctx: Context): Double? {
+        val fills = Store.readAll(ctx, Store.FUEL).mapNotNull { o ->
+            o.optDouble("liters", 0.0).takeIf { it > 0 }?.let { GpsLearn.Fill(o.optLong("t"), it) }
+        }
+        if (fills.size < 3) return null
+        val shifts = Store.readAll(ctx, Store.SHIFTS)
+        return GpsLearn.consumption(fills) { a, b ->
+            shifts.filter { it.optLong("start") in a..b }.sumOf {
+                it.optDouble("empty", 0.0) + it.optDouble("pickup", 0.0) + it.optDouble("trip", 0.0) + it.optDouble("personal", 0.0)
+            }
+        }
+    }
+
+    /** Otomatik günlük hedef: son 4 haftada en az 1 saat çalışılan günlerin net ortancası, 50'ye yuvarlı (en az 5 gün). */
+    fun updateAutoTarget(ctx: Context) {
+        val start = dayStart() - 28L * 24 * 3600 * 1000
+        val days = daily(ctx, start, 28).filter { it.onlineMin >= 60 }.map { it.net }
+        if (days.size < 5) return
+        val v = Earnings.round50(GpsLearn.median(days))
+        if (v > 0) Prefs(ctx).autoDailyTarget = v.toFloat()
+    }
+
+    /** Gün × saat ısı haritası için saat başı net (TL/saat); 30 dk'dan az çalışılan saat null. [0..6][0..23], 0 = Pazartesi. */
+    fun hourGrid(ctx: Context): Array<Array<Double?>> {
+        val hours = Store.readObj(ctx, Store.HOURS)
+        val g = Array(7) { arrayOfNulls<Double>(24) }
+        hours.keys().forEach { k ->
+            val p = k.split("-"); if (p.size != 2) return@forEach
+            val d = (p[0].toIntOrNull() ?: return@forEach) - 1
+            val h = p[1].toIntOrNull() ?: return@forEach
+            if (d !in 0..6 || h !in 0..23) return@forEach
+            val b = hours.optJSONObject(k) ?: return@forEach
+            val online = b.optDouble("onlineSec", 0.0) / 3600.0
+            if (online >= 0.5) g[d][h] = b.optDouble("net", 0.0) / online
+        }
+        return g
+    }
+
+    /** Bölge sayaçları ([Store.ZONES]). */
+    fun zones(ctx: Context): List<GpsLearn.Zone> {
+        val o = Store.readObj(ctx, Store.ZONES)
+        return o.keys().asSequence().mapNotNull { k ->
+            val b = o.optJSONObject(k) ?: return@mapNotNull null
+            GpsLearn.Zone(k, b.optDouble("offers", 0.0).toInt(), b.optDouble("jobs", 0.0).toInt(), b.optDouble("net", 0.0))
+        }.toList()
     }
 }
 

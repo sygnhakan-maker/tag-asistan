@@ -151,6 +151,7 @@ class MartiAccessibilityService : AccessibilityService() {
     // --- Meşgul / Müsait ve fotoğraf istekleri
     /** true = Müsait, false = Meşgul, null = bilinmiyor (Martı bunu ekranda yazmıyor, olaylardan çıkarılır). */
     private var available: Boolean? = null
+        set(v) { field = v; Tracker.martiAvailable = v }   // "Müsait değil"ken gidilen yol boş km sayılmaz
     private var statusSetAt = 0L   // durumu en son biz değiştirdik (ekran okuması bunu hemen ezmesin)
     private var selfieStartedAt = 0L
     private var selfieNoticeLogAt = 0L
@@ -1124,6 +1125,8 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun startJob(v: Verdict?, why: String) {
         Tracker.onJobAccepted(this, v)
+        // Çoklu duraklı işin teklif km'si eksik: km oranı öğrenilirken bu iş sayılmaz
+        if (v != null && v === offerVerdict && offerMultiStop) Tracker.jobPut("multiStop", true)
         lastVerdict = null
         cancelAt = 0L
         requestGoneAt = 0L

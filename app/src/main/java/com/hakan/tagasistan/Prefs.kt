@@ -48,6 +48,27 @@ class Prefs(private val context: Context) {
     var goodNetPerKm: Float get() = f("goodNetPerKm", 22f); set(v) = putF("goodNetPerKm", v)
     var maxPickupKm: Float get() = f("maxPickupKm", 4f); set(v) = putF("maxPickupKm", v)
 
+    // --- GPS'ten öğrenilen km düzeltmesi ([GpsLearn]) ---
+    /** Açıkken teklif km'si, geçmiş işlerde GPS'in ölçtüğü gerçek km oranıyla düzeltilir. */
+    var kmCorrection: Boolean get() = b("kmCorrection", true); set(v) = putB("kmCorrection", v)
+    /** Ayardan bağımsız, son hesaplanan oranlar (Raporlar'da gösterilir). */
+    val kmFactorsLearned: GpsLearn.Factors
+        get() = GpsLearn.Factors(f("kmFactorPickup", 1f).toDouble(), f("kmFactorTrip", 1f).toDouble(), sp.getInt("kmFactorN", 0))
+    /** Teklif değerlendirmesinde kullanılan oranlar: ayar kapalıysa ya da yeterli iş yoksa 1. */
+    val kmFactors: GpsLearn.Factors
+        get() = if (kmCorrection) kmFactorsLearned else GpsLearn.Factors.NONE
+    fun saveKmFactors(fs: GpsLearn.Factors) = sp.edit()
+        .putFloat("kmFactorPickup", fs.pickup.toFloat()).putFloat("kmFactorTrip", fs.trip.toFloat())
+        .putInt("kmFactorN", fs.n).apply()
+
+    // --- Günlük hedef ---
+    /** Günlük net hedef (TL). 0: son 4 haftanın çalışılan gün ortalamasından otomatik. */
+    var dailyTarget: Float get() = f("dailyTarget", 0f); set(v) = putF("dailyTarget", v)
+    /** Otomatik hedefin son hesaplanan değeri. */
+    var autoDailyTarget: Float get() = f("autoDailyTarget", 0f); set(v) = putF("autoDailyTarget", v)
+    /** Kullanılan hedef: elle verilmişse o, yoksa otomatik; ikisi de yoksa 0 (gösterilmez). */
+    val effectiveDailyTarget: Float get() = if (dailyTarget > 0f) dailyTarget else autoDailyTarget
+
     // --- Yakıt ---
     /** Son alımdan hesaplanan litre fiyatı. */
     var fuelPrice: Float get() = f("fuelPrice", 82.5f); set(v) = putF("fuelPrice", v)

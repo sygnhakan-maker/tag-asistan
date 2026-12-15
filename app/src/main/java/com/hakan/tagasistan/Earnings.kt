@@ -97,6 +97,8 @@ object Earnings {
         val start: Long, val end: Long,
         val emptyKm: Double, val pickupKm: Double, val tripKm: Double,
         val fuel: Fuel? = null,
+        /** "Müsait değil"ken gidilen yol: boş km'ye girmez, yakıtı yine sayılır. */
+        val personalKm: Double = 0.0,
     ) {
         val gpsKm: Double get() = emptyKm + pickupKm + tripKm
     }
@@ -172,6 +174,8 @@ object Earnings {
         val counts: Map<String, Int> = emptyMap(),
         /** Depoya alınan yakıtın litresi (litresi yazılan alımlar). */
         val tankLiters: Double = 0.0,
+        /** "Müsait değil"ken gidilen yol (mola, şahsi iş): boş gezme oranına girmez. */
+        val personalKm: Double = 0.0,
     ) {
         val gpsKm: Double get() = emptyKm + pickupKm + tripKm
         val emptyShare: Double get() = if (gpsKm > 0) emptyKm / gpsKm * 100 else 0.0
@@ -249,7 +253,7 @@ object Earnings {
         // --- Vardiyalar: süre ve km; dönem sınırını aşan vardiya, döneme düşen payı kadar sayılır.
         var n = 0
         var onlineMs = 0L
-        var empty = 0.0; var pick = 0.0; var trip = 0.0
+        var empty = 0.0; var pick = 0.0; var trip = 0.0; var personal = 0.0
         var fuelKm = 0.0; var liters = 0.0; var burned = 0.0
         var fromJobs = false
         val used = HashSet<Fuel>()
@@ -268,8 +272,9 @@ object Earnings {
             n++
             onlineMs += b - a
             empty += s.emptyKm * part; pick += s.pickupKm * part; trip += s.tripKm * part
-            // Yakıt: GPS km; ölçülmediyse vardiyanın işlerinin km'si
-            var km = s.gpsKm
+            personal += s.personalKm * part
+            // Yakıt: GPS km (şahsi yol dahil, yakıt yine yanar); ölçülmediyse vardiyanın işlerinin km'si
+            var km = s.gpsKm + s.personalKm
             if (km < MIN_GPS_KM) {
                 val byJobs = i.jobs.filter { it.accepted in st..en }.sumOf { jobKm(it) }
                 if (byJobs > km) { km = byJobs; fromJobs = true }
@@ -330,7 +335,7 @@ object Earnings {
         return Totals(
             title = i.title, kind = i.kind, from = i.from, to = i.to,
             shifts = n, onlineMin = onlineMs / 60_000,
-            emptyKm = empty, pickupKm = pick, tripKm = trip,
+            emptyKm = empty, pickupKm = pick, tripKm = trip, personalKm = personal,
             jobsDone = done.size, jobsCancel = jobs.size - done.size,
             passenger = passenger, tips = tips, shortfall = shortfall,
             bonus = done.sumOf { it.bonus },
@@ -351,6 +356,8 @@ object Earnings {
 
     /** Telefonda, perdede, araç ekranında ve raporda aynı para yazımı: "₺1.183", "−₺1.400". */
     fun money(v: Double): String = (if (v.roundToInt() < 0) "−₺" else "₺") + String.format(tr, "%,d", abs(v.roundToInt()))
+    /** 50'nin katına yuvarlar (hedef gibi akılda kalacak sayılar için). */
+    fun round50(v: Double): Double = Math.round(v / 50.0) * 50.0
     fun km(v: Double): String = String.format(tr, "%.1f km", v)
     fun hm(min: Long): String = "${min / 60} sa ${min % 60} dk"
     private fun f1(v: Double) = String.format(tr, "%.1f", v)

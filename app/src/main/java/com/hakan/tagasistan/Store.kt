@@ -71,4 +71,6 @@ object Store {
     const val PKGS = "paketler.jsonl"
     const val HOURS = "saatler.json"
     const val LIVE = "canli.json"
+    /** Bölge sayaçları: kare → teklif, iş, net ([GpsLearn.cellOf]). */
+    const val ZONES = "bolgeler.json"
 }

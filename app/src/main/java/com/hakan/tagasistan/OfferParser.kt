@@ -28,6 +28,8 @@ data class Verdict(
     val tlPerHour: Double?,
     val level: Level,
     val pickupTooFar: Boolean,
+    /** Hesapta kullanılan km: GPS'ten öğrenilen oranla düzeltilmiş teklif km'si (oran yoksa teklifin kendisi). */
+    val realKm: Double = offer.totalKm,
 ) {
     enum class Level { GOOD, OK, BAD }
 
@@ -49,9 +51,13 @@ data class Verdict(
         return sb.toString()
     }
 
+    /** Km, GPS'ten öğrenilen oranla anlamlı ölçüde (100 m'den fazla) değişti mi? */
+    val kmAdjusted: Boolean get() = kotlin.math.abs(realKm - offer.totalKm) >= 0.1
+
     fun summary(): String {
         val hour = tlPerHour?.let { " · ~${roundTo10(it)} TL/saat" } ?: ""
-        return "${offer.fareTl.roundToInt()} TL · ${fmtKm(offer.totalKm)} km · " +
+        val real = if (kmAdjusted) " (gerçek ~${fmtKm(realKm)})" else ""
+        return "${offer.fareTl.roundToInt()} TL · ${fmtKm(offer.totalKm)} km$real · " +
             "${tlPerKm.roundToInt()} TL/km (net ${netPerKm.roundToInt()})$hour · net ~${netTl.roundToInt()} TL · " +
             label().uppercase(java.util.Locale("tr", "TR"))
     }
@@ -171,7 +177,8 @@ object OfferParser {
     }
 
     fun evaluate(offer: Offer, p: Prefs): Verdict {
-        val total = offer.totalKm.coerceAtLeast(0.1)
+        // Teklifteki km, geçmiş işlerde GPS'in ölçtüğüne göre düzeltilir (yeterli iş yoksa aynen kalır)
+        val total = p.kmFactors.adjust(offer.pickupKm, offer.tripKm).coerceAtLeast(0.1)
         val perKm = offer.fareTl / total
         val fuel = total * p.fuelTlPerKm
         val pkg = total * p.packageTlPerKm
@@ -183,6 +190,6 @@ object OfferParser {
             else -> Verdict.Level.BAD
         }
         val far = (offer.pickupKm ?: 0.0) > p.maxPickupKm
-        return Verdict(offer, perKm, netPerKm, fuel, pkg, offer.fareTl - fuel - pkg, perHour, level, far)
+        return Verdict(offer, perKm, netPerKm, fuel, pkg, offer.fareTl - fuel - pkg, perHour, level, far, total)
     }
 }
