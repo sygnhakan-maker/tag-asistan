@@ -233,3 +233,27 @@ object CloseAll {
         return nodes.indexOfFirst { matchesId(it.second) }
     }
 }
+
+/**
+ * 16.12 20:27 kaydı: temizlik üç kez "görüşme sürüyor" deyip hafif moda düştü, oysa görüşme yoktu.
+ * Ses modu MODE_IN_COMMUNICATION'da takılı kalabiliyor (Android Auto / sesli asistan). Temizlik için gerçek görüşme:
+ * MODE_IN_CALL ya da zil, asistanın izlediği arama, arama ekranı üstte, ya da İLETİŞİM modunda gerçekten
+ * çalan bir görüşme sesi (USAGE_VOICE_COMMUNICATION).
+ */
+object CallSense {
+    const val MODE_RINGTONE = 1
+    const val MODE_IN_CALL = 2
+    const val MODE_IN_COMMUNICATION = 3
+    const val USAGE_VOICE_COMMUNICATION = 2
+
+    fun realCall(mode: Int, usages: List<Int>, callOn: Boolean, callScreenTop: Boolean): Boolean = when {
+        mode == MODE_IN_CALL || mode == MODE_RINGTONE -> true
+        callOn || callScreenTop -> true
+        mode == MODE_IN_COMMUNICATION -> USAGE_VOICE_COMMUNICATION in usages
+        else -> false
+    }
+
+    fun describe(mode: Int): String = when (mode) {
+        0 -> "normal"; MODE_RINGTONE -> "zil"; MODE_IN_CALL -> "arama"; MODE_IN_COMMUNICATION -> "iletişim"; else -> "mod $mode"
+    }
+}

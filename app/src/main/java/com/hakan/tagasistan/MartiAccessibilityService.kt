@@ -5126,6 +5126,15 @@ class MartiAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {}
     }
 
+    /** Temizlik için gerçek görüşme ([CallSense]); takılı İLETİŞİM modu temizliği hafife düşürmez (16.12 20:27 kaydı). */
+    private fun cleanInCall(): Boolean = try {
+        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+        val usages = try { am.activePlaybackConfigurations.map { it.audioAttributes.usage } } catch (_: Exception) { emptyList() }
+        val real = CallSense.realCall(am.mode, usages, callOn, isCallScreen(topPackage()))
+        if (!real && inCall()) Recorder.log(this, "TEMİZLİK", "Ses modu '${CallSense.describe(am.mode)}' ama görüşme yok: tam temizlik serbest")
+        real
+    } catch (_: Exception) { inCall() }
+
     private fun cleanPlanNow(): CleanPlan.Plan {
         val now = System.currentTimeMillis()
         // Teklif ekranda sayılır: kart açık ya da teklif son 1 dk'da görüldü ve geçilmedi (bayat işaret temizliği kilitlemesin)
@@ -5135,7 +5144,7 @@ class MartiAccessibilityService : AccessibilityService() {
             (acceptTapAt > 0L && now - acceptTapAt < 20_000)
         return CleanPlan.plan(
             phase = phase, available = available, pendingAccept = pendingAccept != null, offerVisible = offerNow,
-            inCall = inCall(), mapsNavRecent = lastMapsNavAt > 0L && now - lastMapsNavAt < 10 * 60_000,
+            inCall = cleanInCall(), mapsNavRecent = lastMapsNavAt > 0L && now - lastMapsNavAt < 10 * 60_000,
             carConnected = Car.connected == true, hasNotifAccess = CleanNotifListener.ready(this),
         )
     }
