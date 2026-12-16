@@ -134,6 +134,8 @@ class CleanTest {
         val noAccess = plan(phase = Tracker.Phase.PICKUP, notif = false)
         assertFalse(S.CANCEL_ALL_NOTIFS in noAccess.steps)
         assertTrue(noAccess.skipped.any { it.contains("bildirim erişimi yok") })
+        // v0.9.45: erişim yokken bildirim paneli temizlenir (ana ekrandan önce)
+        assertEquals(listOf(S.HIDE_OVERLAYS, S.STOP_FLOWS_AND_SOUND, S.CLEAR_SHADE, S.HOME, S.VIBRATE_SHORT), noAccess.steps)
     }
 
     @Test fun tamTemizlikSirasi() {
@@ -155,6 +157,8 @@ class CleanTest {
             assertEquals(!car, S.MEDIA_PAUSE in p.steps)             // araç bağlıyken müzik durmaz
             assertEquals(nav && !car, S.CLOSE_MAPS_NAV in p.steps)   // navigasyon görüldüyse ve araç bağlı değilse
             assertEquals(nt, S.CANCEL_ALL_NOTIFS in p.steps)
+            assertEquals(!nt, S.CLEAR_SHADE in p.steps)              // v0.9.45: erişim yoksa panelden
+            if (!nt) assertTrue(p.steps.indexOf(S.CLEAR_SHADE) < p.steps.indexOf(S.RECENTS_CLOSE_ALL))
             assertTrue(S.CANCEL_OWN_NOTIFS in p.steps)
             assertEquals(p.steps.size, p.steps.toSet().size)
         }

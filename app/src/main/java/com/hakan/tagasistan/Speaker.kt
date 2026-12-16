@@ -65,7 +65,7 @@ class Speaker(
                 val want = (max * 0.8f).toInt()
                 if (cur in 1 until want) {   // 0 = sessize alınmış: dokunma
                     savedVolume = cur; raisedTo = want
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0)
+                    RingWatch.markOwnChange(); am.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0)
                 }
             }
         } catch (_: Exception) { savedVolume = -1 }
@@ -79,7 +79,7 @@ class Speaker(
             try {
                 // Bu arada sesi sen değiştirdiysen dokunma
                 if (savedVolume >= 0 && am.getStreamVolume(AudioManager.STREAM_MUSIC) == raisedTo) {
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC, savedVolume, 0)
+                    RingWatch.markOwnChange(); am.setStreamVolume(AudioManager.STREAM_MUSIC, savedVolume, 0)
                 }
             } catch (_: Exception) {}
             savedVolume = -1; raisedTo = -1
@@ -191,7 +191,7 @@ class Speaker(
         speaking = 0
         try {
             if (savedVolume >= 0 && am.getStreamVolume(AudioManager.STREAM_MUSIC) == raisedTo) {
-                am.setStreamVolume(AudioManager.STREAM_MUSIC, savedVolume, 0)
+                RingWatch.markOwnChange(); am.setStreamVolume(AudioManager.STREAM_MUSIC, savedVolume, 0)
             }
         } catch (_: Exception) {}
         savedVolume = -1; raisedTo = -1

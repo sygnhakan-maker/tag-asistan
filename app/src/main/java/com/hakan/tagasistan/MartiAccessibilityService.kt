@@ -208,17 +208,14 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Ekrana gelen her yeni teklifin sıra numarası (aynı teklif yeniden sunulursa yeni numara alır). */
     private var offerSeq = 0L
     private var statusSetAt = 0L   // durumu en son biz değiştirdik (ekran okuması bunu hemen ezmesin)
-    private var selfieStartedAt = 0L
-    private var selfieNoticeLogAt = 0L
+    /** v0.9.45: selfie zamanı en son ne zaman söylendi / Martı ne zaman öne getirildi. */
+    private var selfieSaidAt = 0L
+    private var selfieBringAt = 0L
     /** Sürücü Meşgul'e kendi geçti (perde düğmesi): selfie için kendiliğinden Müsait'e basılmaz. */
     private var busyByDriverAt = 0L
     /** 16.12 kaydı: "Martı'da durum Meşgul" uyarısı en son ne zaman verildi. */
     private var busyWarnAt = 0L
-    private var selfieFailedAt = 0L
-    private var selfieShootReady = false
     private var carPhotoSaidAt = 0L
-    private var carStartedAt = 0L
-    private var carFailedAt = 0L
     private var shiftWasRunning = false
 
     // --- perde
@@ -244,6 +241,13 @@ class MartiAccessibilityService : AccessibilityService() {
     private var arriveIgnoredAt = 0L
     /** Martı'yı asistan en son ne zaman öne aldı / sürücü kendi öne aldı (baloncuk, uygulama geçişi). */
     private var martiLaunchAt = 0L
+    /** v0.9.45: Martı arkadan öne getirildi (zil, talep bildirimi, baloncuk): o an okunan teklif geç bulunmuştur. */
+    private var surfacedAt = 0L
+    /** v0.9.45: zil yüzünden Martı en son ne zaman öne getirildi; çalan ses türleri kaydı. */
+    private var ringBringAt = 0L
+    private var ringSkipLogAt = 0L
+    private var audioLogAt = 0L
+    private var ringRadar: RingRadar? = null
     private var martiByUserAt = 0L
     private var martiWasTop = false
     private var backToMapsPending = false
@@ -287,6 +291,10 @@ class MartiAccessibilityService : AccessibilityService() {
         CarPanel.onOpen = { h.post { refreshCover() } }
         Car.onChange = { h.post { refreshCover() } }
         Car.watch(this)
+        ringRadar = RingRadar(this,
+            onRing = { u -> onRingSound(u) },
+            onJump = { st, p, v -> onVolumeJump(st, p, v) },
+            onChange = { u -> onAudioChange(u) }).also { it.start() }
         Recorder.log(this, "ASISTAN", "Servis başladı · ${BuildConfigInfo.version(this)}")
         resumeCleanAfterRestart()
         restoreFlow()
@@ -396,13 +404,19 @@ class MartiAccessibilityService : AccessibilityService() {
                 return@postDelayed
             }
             Recorder.log(this, "VARDİYA", "Başlatıldı: Martı açılıyor, Müsait'e geçiliyor")
+            // v0.9.45: bildirim erişimi kapalıysa söylenir (talep bildirimi ve temizlik için gerekli)
+            if (!CleanNotifListener.ready(this)) {
+                Recorder.log(this, "VARDİYA", "Bildirim erişimi kapalı: Ayarlar > Kurulum > Bildirim erişimi")
+                speaker?.say(ShadeClear.NO_ACCESS_SPEECH, always = true)
+                sayStatus("Bildirim erişimi kapalı · Ayarlar > Kurulum")
+            }
             if (!martiTop()) bringMarti()
             h.postDelayed({
                 val t = mt()
                 when {
                     phase != Tracker.Phase.NONE -> Recorder.log(this, "VARDİYA", "Aktif iş var, durum değiştirilmedi")
-                    isSelfieish(t) || MartiScreen.isCarPhotoRequest(t) || photoRunning() ->
-                        Recorder.log(this, "VARDİYA", "Selfie isteniyor, Müsait selfie'den sonra")
+                    isSelfieish(t) || MartiScreen.isCarPhotoRequest(t) ->
+                        Recorder.log(this, "VARDİYA", "Selfie / araç fotoğrafı isteniyor: durum değiştirilmedi, çekim sürücüde")
                     runner.busy -> h.postDelayed({ if (phase == Tracker.Phase.NONE && !runner.busy) startSetAvailable(true) }, 4000)
                     else -> startSetAvailable(true)
                 }
@@ -733,6 +747,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 // Martı öne gelirken ekrandaki parmak (Instagram'da kaydırma) Martı'ya değmesin
                 if (phase == Tracker.Phase.NONE && prefs.bubble && KeepAwakeService.running) bubble?.shield(2500)
                 pi.send(this, 0, null, null, null, null, opts)
+                surfacedAt = martiLaunchAt
                 Recorder.log(this, "ASISTAN",
                     if (title.contains("açık tutmalısın", true)) "Martı 'açık tut' uyarısı verdi, Martı öne getirildi"
                     else "Talep bildirimi açıldı, Martı öne getirildi")
@@ -848,6 +863,11 @@ class MartiAccessibilityService : AccessibilityService() {
             " · yolcudan ${offer.passengerTl.roundToInt()} + bonus ${offer.bonusTl.roundToInt()}")
         Recorder.tree(this, root, pkg, "teklif")
         shot(pkg, "teklif")
+        // v0.9.45: teklif anında çalan sesler ve ses düzeyleri (Martı'nın zilinin izi öğrenilsin)
+        ringRadar?.let { r ->
+            Recorder.log(this, "ZIL", "Teklif anında çalan sesler: ${RingSense.describe(r.current())} · ${r.levels()}" +
+                if (FastAccept.surfaced(surfacedAt, now)) " · Martı ${(now - surfacedAt)} ms önce arkadan öne getirildi" else "")
+        }
 
         val mode = when (v.level) {
             Verdict.Level.GOOD -> Bubble.Mode.GOOD
@@ -929,8 +949,11 @@ class MartiAccessibilityService : AccessibilityService() {
         val setting = (prefs.acceptDelaySec * 1000).toLong().coerceIn(1000L, 10_000L)
         // 16.12 kaydı: teklif %60'ta görüldü, sabit 3 sn bekleme yüzünden kabulden 0,1 sn önce kapandı. Bekleme teklifin
         // kalan süresine göre kısalır (bkz. [AcceptTiming]); yüzde okunamazsa ayar aynen. Eşikler / karar değişmez.
-        val delay = AcceptTiming.delayMs(setting, timerPct)
         val scheduledAt = System.currentTimeMillis()
+        // v0.9.45: arkadan öne getirilen Martı'da bulunan teklif geç görülmüştür (16.12 03:55, 04:19): en kısa bekleme
+        val timed = AcceptTiming.delayMs(setting, timerPct)
+        val delay = FastAccept.delayMs(timed, surfacedAt, scheduledAt)
+        if (delay < timed) Recorder.log(this, "ASISTAN", "Teklif Martı arkadan öne getirilince bulundu: bekleme ${timed / 1000.0} sn yerine ${delay / 1000.0} sn")
         val r = Runnable {
             pendingAccept = null
             pendingAcceptKey = null
@@ -1067,24 +1090,13 @@ class MartiAccessibilityService : AccessibilityService() {
             it.equals("Kodu Gir", true)
     } || MartiScreen.hasArrivedButton(t) || MartiScreen.hasStopButton(t)
 
-    private fun selfieAutoOk(): Boolean =
-        Features.MARTI_AUTOMATION && prefs.autoSelfie && KeepAwakeService.running &&
-            System.currentTimeMillis() - selfieFailedAt > 120_000
-
     private fun isSelfieish(t: List<String>) = MartiScreen.isSelfieRequest(t) || MartiScreen.isCamera(t) ||
         MartiScreen.isPhotoConfirm(t) || MartiScreen.isSelfieReady(t) || t.any { it.contains("Yeniden çek", true) }
 
     /**
-     * Martı'nın senin görmen gereken ekranları: araç fotoğrafı (arka kamera, arabanın önüne geçmen gerek),
-     * selfie (otomatik selfie kapalıysa ya da az önce olmadıysa).
+     * Martı'nın senin görmen gereken ekranları: selfie ve araç fotoğrafı (v0.9.45: otomatik çekim yok, hep sürücü).
      */
-    private fun needsUser(t: List<String>): Boolean {
-        if (photoRunning()) return false
-        if (MartiScreen.isCarPhotoRequest(t)) return !(carAutoOk() && System.currentTimeMillis() - carStartedAt > 25_000)
-        if (!isSelfieish(t)) return false
-        if (MartiScreen.isCamera(t) && !MartiScreen.isFrontCamera(t)) return !carAutoOk()
-        return !selfieAutoOk()
-    }
+    private fun needsUser(t: List<String>): Boolean = MartiScreen.isCarPhotoRequest(t) || isSelfieish(t)
 
     private val tl = Regex("""₺\s*([\d.]+)(?:,(\d{1,2}))?""")
 
@@ -1145,14 +1157,9 @@ class MartiAccessibilityService : AccessibilityService() {
             }
             return
         }
-        if (was == false) return
-        Recorder.log(this, "ASISTAN", "Durum: Meşgul (Martı kendisi aldı, $from)" + if (selfie) " · selfie doğrulaması istiyor" else "")
-        if (now - martiBusyWarnAt < 60_000) return
-        martiBusyWarnAt = now
-        val msg = "Martı selfie için seni Meşgul'e aldı. Selfie çekilmeden iş gelmez."
-        speaker?.say(msg)
-        CarNotify.post(this, CarNotify.ID_JOB, msg, important = true)
-        sayStatus("Martı seni Meşgul'e aldı · selfie gerekli")
+        if (was != false) Recorder.log(this, "ASISTAN", "Durum: Meşgul (Martı kendisi aldı, $from) · selfie doğrulaması istiyor")
+        // v0.9.45: selfie otomatik çekilmez. Martı arkadaysa öne gelir, perde kalkar, "Selfie zamanı" denir; çekim sürücüde.
+        selfieCall(from)
     }
 
     /**
@@ -1193,7 +1200,6 @@ class MartiAccessibilityService : AccessibilityService() {
 
         if (MartiScreen.isBusyNotice(texts)) onMartiBusy("ekran", MartiScreen.isSelfieRequest(texts))
         MartiScreen.photoWarning(texts)?.let { onPhotoWarning(it) }
-        if (photoRunning()) return   // selfie / araç fotoğrafı akışı ekranı kendisi yürütüyor
         // Durum Martı'nın ana ekranından okunur: Müsait'ken alttaki TAG başlığının altında dönen bir yazı vardır
         // ("Yolcu aranıyor" → "Yol arkadaşı aranıyor" → "Çevrimiçisin" → "Sana uygun yolculuk aranıyor", 10 sn'de bir),
         // Meşgul'de başlık yalnız "TAG"tır. 13.12 22:48 kaydı: yalnız ilk iki yazı tanındığı için durum
@@ -1218,45 +1224,15 @@ class MartiAccessibilityService : AccessibilityService() {
                 }
             }
         }
+        // v0.9.45: selfie / araç fotoğrafı ekranında asistan hiçbir şeye basmaz (kamera, deklanşör, onay, Müsait).
+        // Perde kalkar, Martı'da kalınır, sürücüye bir kez söylenir. Yalnız bilgi yazısı varsa (kamera düğmesi yok)
+        // Martı selfie ekranını Müsait'e basınca açar: o da sürücünün.
         if (MartiScreen.isCarPhotoRequest(texts) || (MartiScreen.isCamera(texts) && !MartiScreen.isFrontCamera(texts))) {
-            onCarPhoto(root, pkg)
+            onPhotoTime(root, pkg, car = true)
             return
         }
         if (isSelfieish(texts)) {
-            // Yalnız bilgi yazısı varsa kamera düğmesi yoktur: ana ekranda Müsait'e basılarak açılır; ana ekran değilse
-            // ya da Meşgul'e sürücü kendi geçtiyse beklenir (Müsait'e geçince Martı selfie ekranını açar)
-            val notice = MartiScreen.isSelfieNoticeOnly(texts)
-            val wait = notice && (!MartiScreen.isHome(texts) || busyByDriverAt > 0L)
-            if (wait && now - selfieNoticeLogAt > 60_000) {
-                selfieNoticeLogAt = now
-                Recorder.log(this, "SELFIE", "Martı selfie isteyecek: Müsait'e geçince çekilecek")
-            }
-            // 15.12 20:30 kaydı: selfie çekilmiş, Martı "Yolculuğa Hazırım" bekliyordu; akış baştan başladı ve kamera düğmesi
-            // aradı. Bu ekranda yalnız onaya basılır.
-            if (!wait && selfieAutoOk() && !photoRunning() && MartiScreen.isSelfieAwaitingConfirm(texts)) {
-                // Onay yalnız yüz kontrolünden geçerse kendiliğinden verilir (bkz. [PhotoCheck])
-                if (now - selfieConfirmAt > 15_000) {
-                    selfieConfirmAt = now
-                    checkPhoto(car = false) { faces ->
-                        if (PhotoCheck.verdict(false, faces) == PhotoCheck.Verdict.SEND && MartiScreen.isSelfieAwaitingConfirm(mt())) {
-                            if (clickPhotoContinue()) Recorder.log(this, "SELFIE", "Selfie onay bekliyordu: yüz bulundu, onaylandı")
-                        } else {
-                            martiNeedsUser = true
-                            speaker?.say("Selfie'de yüz göremedim. Fotoğrafı kontrol edip kendin onayla.", always = true)
-                            refreshCover()
-                        }
-                    }
-                }
-                return
-            }
-            // Martı selfie'yi geçersiz sayıp yeniden isterse ("Fotoğraf Çek" ekranı yeniden gelir) 25 sn beklenmez
-            val again = !photoRunning() && MartiScreen.isSelfieIntroShoot(texts) && now - selfieStartedAt > 8_000
-            if (!wait && selfieAutoOk() && (now - selfieStartedAt > 25_000 || again) &&
-                (MartiScreen.isSelfieRequest(texts) || (MartiScreen.isCamera(texts) && MartiScreen.isFrontCamera(texts)))
-            ) {
-                Recorder.tree(this, root, pkg, "selfie")
-                startSelfie()
-            }
+            onPhotoTime(root, pkg, car = false)
             return
         }
 
@@ -3923,54 +3899,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     // ------------------------------------------------------------------ selfie, araç fotoğrafı, Meşgul/Müsait
 
-    private fun cameraShutter(): AccessibilityNodeInfo? {
-        val r = listOfNotNull(rootOf(topPackage()), martiRoot()).firstOrNull { MartiScreen.isCamera(textsOf(it)) } ?: return null
-        return findNodeBy(r) { it.viewIdResourceName?.endsWith("center_button_container") == true }
-            ?: findNodeWhere(r) { it.equals("Fotoğraf çek", false) || it.equals("Deklanşör", true) }
-    }
-
-    private fun camTexts(): List<String> {
-        val top = textsOf(rootOf(topPackage()))
-        if (MartiScreen.isCamera(top)) return top
-        val m = mt()
-        return m.ifEmpty { top }
-    }
-
-    /** Selfie ya da araç fotoğrafı akışı sürüyor mu. */
-    private fun photoRunning() = runner.isRunning(FLOW_SELFIE) || runner.isRunning(FLOW_CAR)
-
-    private fun carAutoOk(): Boolean =
-        Features.MARTI_AUTOMATION && prefs.autoCarPhoto && KeepAwakeService.running &&
-            System.currentTimeMillis() - carFailedAt > 120_000
-
-    /** Çekimden sonra Martı'nın "Devam Et" / "Yolculuğa Hazırım" / "Yükle" düğmesi. */
-    private fun clickPhotoContinue(byDriver: Boolean = false): Boolean {
-        val r = martiRoot() ?: return false
-        val t = textsOf(r)
-        if (!MartiScreen.isPhotoContinue(t)) return false
-        // 15.12 02:56 kaydı: araç fotoğrafı ekranında asistan kendiliğinden basmaz, yalnız sürücü perdeden onaylar
-        if (!byDriver && MartiScreen.isCarPhotoRequest(t)) {
-            Recorder.log(this, "FOTOĞRAF", "Araç fotoğrafı onayına kendiliğinden basılmadı: sürücü onaylamalı")
-            return false
-        }
-        for (label in listOf("Yolculuğa Hazırım", "Devam Et", "Yükle", "Devam")) {
-            if (clickByText(r, label, exact = true)) {
-                Recorder.log(this, "FOTOĞRAF", "$label düğmesine basıldı")
-                return true
-            }
-        }
-        return false
-    }
-
-    private fun startSelfie() = startPhoto(car = false)
-
-    // ------------------------------------------------------------------ fotoğraf içeriği kontrolü
-
-    private var photoFaces: Int? = null
-    @Volatile private var photoChecked = false
-    private var photoAsked = false
     private var carAlertAt = 0L
-    private val photoExec by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
 
     /** Araç fotoğrafı isteği: gizli modda da sesli, araç ekranına önemli kart; 12 sn sonra bir kez daha söylenir. */
     private fun carPhotoAlert() {
@@ -3983,7 +3912,7 @@ class MartiAccessibilityService : AccessibilityService() {
         sayStatus("ARAÇ fotoğrafı (plaka) · selfie değil")
         h.postDelayed({
             val t = mt()
-            if (runner.isRunning(FLOW_CAR) || MartiScreen.isCarPhotoRequest(t)) speaker?.say(msg, always = true)
+            if (MartiScreen.isCarPhotoRequest(t)) speaker?.say(msg, always = true)
         }, 12_000)
     }
 
@@ -4001,396 +3930,116 @@ class MartiAccessibilityService : AccessibilityService() {
         speaker?.say(say, always = true)
         CarNotify.post(this, CarNotify.ID_JOB, "Martı uyarısı: $text", important = true)
         statusNote = "Martı uyarısı: ${text.take(80)}"
-        if (photoRunning()) cover?.setPhotoWarning(text.take(90))
         scheduleCover()
         h.postDelayed({ if (statusNote.startsWith("Martı uyarısı")) sayStatus("") }, 30_000)
     }
 
-    /**
-     * Martı'nın önizlemesindeki fotoğrafta yüz arar (cihaz üstünde, android.media.FaceDetector). Önizleme Martı'da
-     * büyük bir ImageView olarak görünür; ekran görüntüsü o alana kırpılır. Sonuç: yüz sayısı, yapılamadıysa null.
-     */
-    private fun checkPhoto(car: Boolean, onResult: (Int?) -> Unit) {
-        val kind = if (car) "araç fotoğrafı" else "selfie"
-        fun finish(n: Int?, why: String) {
-            h.post {
-                val v = PhotoCheck.verdict(car, n)
-                Recorder.log(this, "FOTO-KONTROL", "$kind · ${n?.let { "$it yüz" } ?: "kontrol yapılamadı"} ($why) → $v")
-                onResult(n)
-            }
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) { finish(null, "Android 11 altı"); return }
-        val rect = Rect()
-        martiRoot()?.let { r ->
-            var best = 0
-            fun walk(n: AccessibilityNodeInfo?, d: Int) {
-                if (n == null || d > 40) return
-                if (n.className?.toString()?.contains("Image", true) == true) {
-                    val b = Rect(); n.getBoundsInScreen(b)
-                    val a = b.width() * b.height()
-                    if (a > best) { best = a; rect.set(b) }
-                }
-                for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
-            }
-            walk(r, 0)
-        }
-        // Perde açıksa ekran görüntüsünde perde çıkar: kısa süre çekilir
-        val delay = if (cover?.isShown == true) { hideCoverFor(2500); 500L } else 0L
-        h.postDelayed({ shootForFaces(rect, ::finish) }, delay)
+    // ------------------------------------------------------------------ v0.9.45: Martı arkadayken zil
+
+    /** Zil türünden (alarm / zil) bir ses başladı. */
+    private fun onRingSound(usages: List<Int>) {
+        Recorder.log(this, "ZIL", "Zil türü ses başladı: ${RingSense.describe(usages)} · Martı ${if (martiTop()) "önde" else "arkada"}" +
+            " · ${ringRadar?.levels() ?: ""}")
+        ringBring("zil türü ses (${RingSense.describe(usages.filter { it in RingSense.RING_USAGES })})")
     }
 
-    private fun shootForFaces(rect: Rect, finish: (Int?, String) -> Unit, retried: Boolean = false) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) { finish(null, "Android 11 altı"); return }
-        try {
-            takeScreenshot(Display.DEFAULT_DISPLAY, photoExec, object : TakeScreenshotCallback {
-                override fun onSuccess(result: ScreenshotResult) {
-                    try {
-                        val hw = result.hardwareBuffer
-                        val full = Bitmap.wrapHardwareBuffer(hw, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
-                        hw.close()
-                        if (full == null) { finish(null, "görüntü yok"); return }
-                        val r = Rect(rect)
-                        val useCrop = r.width() * r.height() > full.width * full.height / 8 &&
-                            r.intersect(0, 0, full.width, full.height)
-                        val src = if (useCrop) Bitmap.createBitmap(full, r.left, r.top, r.width(), r.height()) else full
-                        val (w, hh) = PhotoCheck.detectorSize(src.width, src.height)
-                        if (w < 2) { finish(null, "alan çok küçük"); return }
-                        val small = Bitmap.createScaledBitmap(src, w, hh, true).copy(Bitmap.Config.RGB_565, false)
-                        val faces = arrayOfNulls<FaceDetector.Face>(3)
-                        val found = FaceDetector(w, hh, faces.size).findFaces(small, faces)
-                        val n = PhotoCheck.countFaces(faces.take(found).mapNotNull { it?.confidence() })
-                        finish(n, if (useCrop) "önizleme alanı ${r.width()}x${r.height()}" else "tüm ekran")
-                    } catch (e: Exception) { finish(null, "hata: ${e.message}") }
-                }
-                override fun onFailure(errorCode: Int) {
-                    // 16.12 kaydı (04:12:14): hata 3 (iki görüntü arası çok kısa; kayıt görüntüsüyle çakıştı), tekrar yoktu.
-                    // 1,2 sn sonra bir kez daha denenir; yine olmazsa sürücüye sorulur.
-                    if (ShotRetry.retry(errorCode, retried)) {
-                        h.post {
-                            Recorder.log(this@MartiAccessibilityService, "FOTO-KONTROL", "Ekran görüntüsü alınamadı ($errorCode), ${ShotRetry.DELAY_MS} ms sonra yeniden denenecek")
-                            if (cover?.isShown == true) hideCoverFor(2500)
-                            h.postDelayed({ shootForFaces(rect, finish, retried = true) }, ShotRetry.DELAY_MS)
-                        }
-                        return
-                    }
-                    finish(null, "ekran görüntüsü alınamadı ($errorCode)")
-                }
-            })
-        } catch (e: Exception) { finish(null, "hata: ${e.message}") }
+    /** Dinlenen kanalın ses düzeyi değişti. Asistanın kendi susturması / geri açması sayılmaz. */
+    private fun onVolumeJump(stream: Int, prev: Int, now: Int) {
+        if (!KeepAwakeService.running) return
+        val t = System.currentTimeMillis()
+        if (t - RingWatch.lastOwnChangeAt < RingSense.OWN_CHANGE_MS) return
+        val max = ringRadar?.max(stream) ?: -1
+        val jump = RingSense.volumeJump(stream, prev, now, max)
+        Recorder.log(this, "ZIL", "Ses düzeyi: ${RingSense.streamName(stream)} $prev → $now (en çok $max)" +
+            (if (jump) " · sıçrama" else "") + " · çalan: ${RingSense.describe(ringRadar?.current() ?: emptyList())}")
+        if (jump) ringBring("${RingSense.streamName(stream)} ses düzeyi $prev → $now sıçradı")
     }
 
-    /** Perdede açık onay: araç fotoğrafı her zaman, selfie yüz bulunamadıysa. Yanlışsa yalnız "Yeniden çek". */
-    private fun askPhotoConfirm(car: Boolean) {
-        if (photoAsked) return
-        photoAsked = true
-        val v = PhotoCheck.verdict(car, photoFaces)
-        val tag = if (car) "ARAÇ FOTO" else "SELFIE"
-        cover?.closeSelfie()
-        val retake = Cover.Btn("Yeniden çek", null, Cover.GREEN) { photoRetake(car) }
-        val mine = Cover.Btn("Kendim hallederim", null, Cover.GRAY) { photoGiveUp(car, "sen istedin") }
-        if (v == PhotoCheck.Verdict.WRONG) {
-            Recorder.log(this, tag, "Araç fotoğrafında yüz var: gönderilmedi, yeniden çekilecek")
-            speaker?.say("Bu bir selfie, araç fotoğrafı lazım. Yeniden çek, arka kamerayla plakayı göster.", always = true)
-            CarNotify.post(this, CarNotify.ID_JOB, "Bu bir selfie! Araç fotoğrafı (plaka) lazım. Yeniden çek.", important = true)
-            cover?.openSelfie("Bu bir selfie!", "Martı ARAÇ fotoğrafı istiyor (plaka dahil). Gönderilmedi.", listOf(retake, mine), car = true)
-            cover?.setPhotoWarning("Bu bir selfie! Araç fotoğrafı (plaka) lazım")
-        } else if (car) {
-            speaker?.say("Fotoğrafta plaka görünüyor mu? Görünüyorsa perdede gönder'e bas.", always = true)
-            cover?.openSelfie("Araç fotoğrafı doğru mu?", "Plaka okunuyor ve aracın tamamı görünüyorsa gönder", listOf(
-                Cover.Btn("Plakalı araç fotoğrafı, gönder", null, Cover.GREEN) { photoSendByDriver(car) }, retake))
-        } else {
-            speaker?.say("Selfie'de yüz göremedim. Doğruysa gönder'e bas.", always = true)
-            cover?.openSelfie("Selfie doğru mu?", "Yüzün net görünüyorsa gönder", listOf(
-                Cover.Btn("Selfie doğru, gönder", null, Cover.GREEN) { photoSendByDriver(car) }, retake))
-        }
-        refreshCover()
-    }
-
-    private fun photoSendByDriver(car: Boolean) {
-        val ok = clickPhotoContinue(byDriver = true)
-        Recorder.log(this, if (car) "ARAÇ FOTO" else "SELFIE", "Sürücü perdede onayladı: " + if (ok) "gönderildi" else "düğme bulunamadı")
-        cover?.closeSelfie()
-        if (!ok) { martiNeedsUser = true; peek() }
-        refreshCover()
-    }
-
-    /** Yeniden çek: Martı'daki yeniden çekme düğmesi; yoksa Martı gösterilir, sürücü çeker. */
-    private fun photoRetake(car: Boolean) {
-        val tag = if (car) "ARAÇ FOTO" else "SELFIE"
-        val r = martiRoot()
-        val label = r?.let { root -> listOf("Yeniden çek", "Tekrar çek", "Yeniden Çek", "Fotoğrafı değiştir", "Fotoğraf Çek")
-            .firstOrNull { clickByText(root, it, exact = true) } }
-        Recorder.log(this, tag, "Yeniden çek: " + (label?.let { "'$it' basıldı" } ?: "düğme yok, Martı gösteriliyor"))
-        runner.stop("$tag: yeniden çekilecek")
-        cover?.closeSelfie()
-        if (car) carFailedAt = System.currentTimeMillis() else selfieFailedAt = System.currentTimeMillis()
-        martiNeedsUser = true
-        peek()
-        if (car) speaker?.say("Arka kamerayla aracın önünden, plaka görünecek şekilde çek.", always = true)
-        refreshCover()
-    }
-
-    /** Ön/arka kamera geçişinde denenen yollar (kayıt için). */
-    private val camSwitchTried = ArrayList<String>()
-    private var camTreeSaved = 0L
-
-    private fun switchCamera(wantFront: Boolean, tag: String) {
-        val top = topPackage()
-        val root = rootOf(top) ?: return
+    /** Çalan ses türleri değişti: vardiyada kayda yazılır (en çok 3 sn'de bir). */
+    private fun onAudioChange(usages: List<Int>) {
+        if (!KeepAwakeService.running || prefs.sleeping) return
         val now = System.currentTimeMillis()
-        if (now - camTreeSaved > 60_000) { camTreeSaved = now; Recorder.tree(this, root, top ?: "kamera", "kamera") }
-        val t = textsOf(root)
-        val facing = MartiScreen.cameraFacing(t)
-        if (facing == wantFront) return
-        if (facing == null) {
-            // Yön okunamıyorsa çevrilmez (doğru yöndeyken yanlışa çevirmemek için); ağaç kayıtta
-            if ("yön okunamadı" !in camSwitchTried) camSwitchTried += "yön okunamadı"
+        if (now - audioLogAt < 3000) return
+        audioLogAt = now
+        Recorder.log(this, "ZIL", "Çalan sesler: ${RingSense.describe(usages)}")
+    }
+
+    /** Zil izi görüldü: koşullar uygunsa Martı öne getirilir (teklif perdeye / iş kartına düşer). */
+    private fun ringBring(why: String) {
+        val now = System.currentTimeMillis()
+        val top = martiTop()
+        val ok = RingSense.shouldBring(
+            shift = KeepAwakeService.running, available = available, idle = phase == Tracker.Phase.NONE && !runner.busy,
+            martiTop = top, inCall = inCall(), phoneRinging = ringing(), sleeping = prefs.sleeping, cleaning = cleaning,
+            offerVisible = offerVisible, lastBringAt = ringBringAt, now = now)
+        if (!ok) {
+            if (!top && now - ringSkipLogAt > 5000) {
+                ringSkipLogAt = now
+                Recorder.log(this, "ZIL", "Martı öne getirilmedi ($why): " + listOfNotNull(
+                    "vardiya kapalı".takeIf { !KeepAwakeService.running },
+                    "durum ${if (available == false) "Meşgul" else "bilinmiyor"}".takeIf { available != true },
+                    "iş / akış sürüyor".takeIf { phase != Tracker.Phase.NONE || runner.busy },
+                    "görüşme".takeIf { inCall() }, "telefon çalıyor".takeIf { ringing() },
+                    "uyku / temizlik".takeIf { prefs.sleeping || cleaning },
+                    "az önce getirildi".takeIf { ringBringAt > 0L && now - ringBringAt <= RingSense.COOLDOWN_MS },
+                ).joinToString(", "))
+            }
             return
         }
-        val node = findNodeBy(root) { n ->
-            val txt = (n.text?.toString() ?: "") + " " + (n.contentDescription?.toString() ?: "")
-            MartiScreen.isCameraSwitch(txt, n.viewIdResourceName, wantFront)
-        }
-        val step = camSwitchTried.size
-        when {
-            node != null && step == 0 -> {
-                val ok = clickNode(node)
-                camSwitchTried += "düğme(${node.contentDescription ?: node.text ?: node.viewIdResourceName})" + if (ok) "" else " basılamadı"
-                if (!ok) { val b = Rect(); node.getBoundsInScreen(b); tapAt(b, "kamera geçiş düğmesi") }
-            }
-            node != null && step == 1 -> {
-                val b = Rect(); node.getBoundsInScreen(b); tapAt(b, "kamera geçiş düğmesi")
-                camSwitchTried += "dokunuş"
-            }
-            else -> {
-                // Samsung kamerasında önizlemede dikey kaydırma kamerayı çevirir
-                val dm = resources.displayMetrics
-                val x = dm.widthPixels / 2f
-                val y = dm.heightPixels / 2f
-                val path = Path().apply { moveTo(x, y - 300f); lineTo(x, y + 300f) }
-                hideCoverFor(1200)
-                dispatchGesture(GestureDescription.Builder()
-                    .addStroke(GestureDescription.StrokeDescription(path, 0, 250)).build(), null, null)
-                camSwitchTried += "kaydırma"
-            }
-        }
-        Recorder.log(this, tag, "Kamera çevriliyor (${if (wantFront) "ön" else "arka"}): ${camSwitchTried.last()}")
-    }
-    private var selfieConfirmAt = 0L
-
-    /**
-     * Selfie ekranında kamerayı açan düğme: önce bilinen yazılar ("Fotoğraf Çek", "Selfie çek", "Kamerayı aç"…),
-     * sonra kimliği kamera/fotoğraf olan tıklanabilir öğe. (15.12 20:30 kaydı: ikinci istekte düğme bulunamadı.)
-     */
-    private fun selfieCameraButton(r: AccessibilityNodeInfo): AccessibilityNodeInfo? =
-        MartiScreen.CAMERA_LABELS.firstNotNullOfOrNull { l -> findNode(r, l, exact = true)?.takeIf { MartiScreen.isCameraButtonLabel(l) } }
-            ?: findNodeWhere(r) { MartiScreen.isCameraButtonLabel(it) }
-            ?: findNodeBy(r) { n -> n.isClickable && n.isEnabled && MartiScreen.isCameraButtonId(n.viewIdResourceName) }
-
-    /**
-     * Selfie ya da araç fotoğrafı, perdeden çıkmadan:
-     * Fotoğraf Çek → kamera (selfie: ön, araç: arka) → perdenin ortası şeffaflaşır →
-     * selfie'de "Üç, iki, bir" ile kendiliğinden, araçta sen "Çek"e basınca → çekim →
-     * Kullan → Devam Et / Yolculuğa Hazırım → (selfie'den sonra araç fotoğrafı istenirse o başlar) → Müsait.
-     */
-    private fun startPhoto(car: Boolean) {
-        val flowName = if (car) FLOW_CAR else FLOW_SELFIE
-        val tag = if (car) "ARAÇ FOTO" else "SELFIE"
-        if (car) carStartedAt = System.currentTimeMillis() else selfieStartedAt = System.currentTimeMillis()
-        selfieShootReady = false
-        martiNeedsUser = false
-        photoFaces = null; photoChecked = false; photoAsked = false
-        camSwitchTried.clear()
-        // 15.12 02:55 kaydı: araç fotoğrafı uyarısı gizli modda sessiz kaldı, sürücü selfie sandı. Araç fotoğrafı
-        // isteği her zaman sesli söylenir, araç ekranına da gider ve tekrarlanır.
-        if (car) carPhotoAlert() else speaker?.say("Martı selfie istiyor. Ben hallediyorum, telefona bak.")
-        val isRequest: (List<String>) -> Boolean =
-            if (car) { t -> MartiScreen.isCarPhotoRequest(t) } else { t -> MartiScreen.isSelfieRequest(t) }
-        val wantFront = !car
-        val countdown = {
-            speaker?.say("Üç. İki. Bir.", { selfieShootReady = true }, always = true)
-            var n = 3
-            val tick = object : Runnable {
-                override fun run() {
-                    if (n <= 0 || !runner.isRunning(flowName)) return
-                    cover?.setSelfieInfo("Çekiliyor: $n"); n--; h.postDelayed(this, 700)
-                }
-            }
-            h.post(tick)
-        }
-        val steps = listOf(
-            Step("Kamerayı aç",
-                ready = { val t = camTexts(); isRequest(t) || MartiScreen.isCamera(t) },
-                act = {
-                    val r = martiRoot()
-                    val t = textsOf(r)
-                    if (r != null && !MartiScreen.isCamera(t)) {
-                        val ok = clickByText(r, "Fotoğraf Çek", exact = true) ||
-                            (!car && selfieCameraButton(r)?.let { clickNode(it) } == true) ||
-                            (!car && findNodeWhere(r) { s ->
-                                s.length < 30 && !s.contains("gerekli", true) &&
-                                    (s.contains("Selfie", true) || s.contains("Doğrula", true) || s.equals("Devam", true) || s.equals("Tamam", true))
-                            }?.let { clickNode(it) } == true)
-                        // Ana ekranda yalnızca "Selfie doğrulaması gerekli" uyarısı varsa düğme yoktur:
-                        // Müsait'e basınca Martı selfie ekranını açar (13.12 19:43 kaydı).
-                        val viaStatus = !ok && !car && MartiScreen.isHome(t) && clickByText(r, "Müsait", exact = true)
-                        Recorder.log(this, tag, "Kamera açılıyor: " +
-                            (if (ok) "basıldı" else if (viaStatus) "Müsait'e basıldı (selfie ekranı için)" else "düğme yok"))
-                    }
-                },
-                done = { MartiScreen.isCamera(camTexts()) },
-                readyMs = 6000, doneMs = 5000, tries = 3),
-            // Sürücü: otomatik selfie'de kamera arka kamerayla açılıyordu, elle ön kameraya geçiyordu. Kamera ağacı kayda
-            // alınır; geçiş düğmesi geniş eşleşmeyle bulunur, olmazsa dokunuş, o da olmazsa önizlemede dikey kaydırma.
-            Step(if (car) "Arka kamera" else "Ön kamera",
-                act = { switchCamera(wantFront, tag) },
-                done = { MartiScreen.cameraFacing(camTexts()).let { it == null || it == wantFront } },
-                doneMs = 2500, tries = 3, optional = true,
-                onSkip = { Recorder.log(this, tag, "Kamera ${if (wantFront) "ön" else "arka"} yöne çevrilemedi (${camSwitchTried.joinToString(", ")})") }),
-            Step("Kamera yönü", quick = true, act = {
-                val f = MartiScreen.cameraFacing(camTexts())
-                Recorder.log(this, tag, "Kamera yönü: " + when (f) { true -> "ön"; false -> "arka"; null -> "okunamadı" } +
-                    (if (camSwitchTried.isNotEmpty()) " · denenen: ${camSwitchTried.joinToString(", ")}" else ""))
-            }),
-            Step("Hazırlan",
-                act = {
-                    if (car) {
-                        cover?.openSelfie("ARAÇ fotoğrafı · selfie değil", "Arka kamera · plaka net, aracın tamamı kadrajda olsun", listOf(
-                            Cover.Btn("Çek", null, Cover.GREEN) { countdown() },
-                            Cover.Btn("Kendim çekerim", null, Cover.GRAY) { photoGiveUp(true, "sen istedin") },
-                        ))
-                    } else {
-                        cover?.openSelfie("Selfie", "Telefona bak, yüzün ortada olsun", listOf(
-                            Cover.Btn("Şimdi çek", null, Cover.GREEN) { selfieShootReady = true },
-                            Cover.Btn("Kendim çekerim", null, Cover.GRAY) { photoGiveUp(false, "sen istedin") },
-                        ))
-                        h.postDelayed({ if (runner.isRunning(flowName)) countdown() }, 1500)
-                    }
-                    refreshCover()
-                },
-                // Araçta kameranın kendi deklanşörüne basarsan da olur: onay ekranı gelince geçer
-                done = { selfieShootReady || (car && mt().let { MartiScreen.isPhotoConfirm(it) || MartiScreen.isPhotoContinue(it) }) },
-                doneMs = if (car) 240_000 else 15_000, tries = 1),
-            Step("Çek",
-                act = {
-                    if (MartiScreen.isCamera(camTexts())) {
-                        val n = cameraShutter()
-                        if (n != null && clickNode(n)) Recorder.log(this, tag, "Deklanşöre basıldı")
-                        else Recorder.log(this, tag, "Deklanşör bulunamadı")
-                    }
-                },
-                done = { val t = camTexts(); MartiScreen.isPhotoConfirm(t) || MartiScreen.isPhotoContinue(t) || !MartiScreen.isCamera(t) },
-                doneMs = 6000, tries = 2),
-            // Kamera çekimden sonra kendi onayını sorabilir ("Tamam" / "Yeniden dene"): Tamam'a basılır
-            Step("Kamera onayı",
-                ready = { martiTop() || textsOf(rootOf(topPackage())).any { it.equals("Tamam", true) || it.equals("OK", true) } },
-                act = {
-                    if (!martiTop()) rootOf(topPackage())?.let { r ->
-                        Recorder.log(this, tag, "Kamera ekranı: " + textsOf(r).take(12).joinToString(" | "))
-                        val n = findNode(r, "Tamam", exact = true) ?: findNode(r, "OK", exact = true)
-                        if (n != null && clickNode(n)) Recorder.log(this, tag, "Kamerada Tamam'a basıldı")
-                    }
-                },
-                done = { martiTop() }, readyMs = 6000, doneMs = 3000, tries = 2, optional = true),
-            // "Kullan" önce gri gelir (resim yükleniyor), etkinleşince basılır.
-            // Pasifken düğmenin kendisi tıklanamaz görünür: üst öğelere bakılmaz, düğmenin kendi durumu sayılır.
-            Step("Kullan",
-                ready = {
-                    cover?.closeSelfie()
-                    val r = martiRoot()
-                    val t = textsOf(r)
-                    MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) ||
-                        (MartiScreen.isPhotoConfirm(t) && r?.let { findNode(it, "Kullan", exact = true) }?.isEnabled == true)
-                },
-                act = {
-                    martiRoot()?.let { r ->
-                        if (MartiScreen.isPhotoConfirm(textsOf(r)) && clickByText(r, "Kullan", exact = true))
-                            Recorder.log(this, tag, "Kullan'a basıldı")
-                    }
-                },
-                // Boş ya da ara ekran "bitti" sayılmaz (13.12 19:44 kaydı: akış hiçbir düğmeye basmadan geçti)
-                done = { val t = mt(); MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t) },
-                readyMs = 30_000, doneMs = 5000, tries = 4),
-            // 15.12 02:56 kaydı: araç fotoğrafı yerine selfie çekildi, asistan "Yolculuğa Hazırım"a kendisi bastı.
-            // Önizlemede yüz aranır ([PhotoCheck]); araç fotoğrafı asla kendiliğinden gönderilmez.
-            Step("Fotoğraf kontrolü",
-                ready = { val t = mt(); MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t) },
-                act = {
-                    if (MartiScreen.isPhotoContinue(mt())) checkPhoto(car) { f -> photoFaces = f; photoChecked = true }
-                    else photoChecked = true
-                },
-                done = { photoChecked },
-                readyMs = 10_000, doneMs = 8000, tries = 1, optional = true,
-                onSkip = { photoChecked = true; Recorder.log(this, "FOTO-KONTROL", "Kontrol zamanında bitmedi: sürücü onaylayacak") }),
-            // Selfie'den sonra "Devam Et" gelir: yalnız yüz bulunduysa kendiliğinden basılır
-            Step("Devam Et",
-                ready = { val t = mt(); MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t) },
-                act = { if (PhotoCheck.verdict(car, photoFaces) == PhotoCheck.Verdict.SEND) clickPhotoContinue() },
-                // Düğme yükleme sürerken pasif olabilir: kısa aralıklarla yeniden denenir
-                done = { val t = mt(); PhotoCheck.verdict(car, photoFaces) != PhotoCheck.Verdict.SEND || (t.isNotEmpty() && !MartiScreen.isPhotoContinue(t)) },
-                readyMs = 10_000, doneMs = 1500, tries = 8, optional = true),
-            // Araç fotoğrafı her zaman, selfie yüz bulunamadıysa: sürücü perdede açıkça onaylar ya da yeniden çeker
-            Step("Sürücü onayı",
-                ready = { true },
-                act = { if (MartiScreen.isPhotoContinue(mt())) askPhotoConfirm(car) },
-                done = { val t = mt(); !MartiScreen.isPhotoContinue(t) && (t.isNotEmpty() || !photoAsked) },
-                doneMs = 300_000, tries = 1, optional = true,
-                onSkip = { photoGiveUp(car, "onay gelmedi") }),
-            Step("Müsait",
-                ready = { val t = mt(); MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t) },
-                readyMs = 8000, optional = true,
-                act = {
-                    val t = mt()
-                    if (!car && MartiScreen.isCarPhotoRequest(t)) {
-                        Recorder.log(this, tag, "Selfie tamam, sırada araç fotoğrafı")
-                    } else {
-                        martiRoot()?.let { r -> if (clickByText(r, "Müsait", exact = true)) { available = true; statusSetAt = System.currentTimeMillis() } }
-                        Recorder.log(this, tag, if (car) "Araç fotoğrafı tamam" else "Selfie tamam")
-                        speaker?.say((if (car) "Araç fotoğrafı tamam." else "Selfie tamam.") + if (available == true) " Müsaitsin." else "")
-                    }
-                }),
-        )
-        runner.start(Flow(flowName, 5, steps,
-            onFail = { st -> photoGiveUp(car, st) },
-            onDone = {
-                cover?.closeSelfie()
-                scheduleCover()
-                // Selfie'nin hemen ardından araç fotoğrafı istendiyse onu başlat
-                if (!car) h.postDelayed({
-                    val r = martiRoot()
-                    if (r != null && MartiScreen.isCarPhotoRequest(textsOf(r))) onCarPhoto(r, r.packageName?.toString() ?: "")
-                }, 700)
-            }), force = true)
+        ringBringAt = now
+        surfacedAt = now
+        Recorder.log(this, "ZIL", "Martı arkadayken $why: Martı öne getirildi (teklif olabilir)")
+        if (prefs.bubble) bubble?.shield(2500)
+        bringMarti()
+        // Yanlış alarm mı öğrenilsin: 4 sn içinde teklif görülmediyse kayda yazılır (Martı önde kalır, başka bir şey yapılmaz)
+        h.postDelayed({
+            if (ringBringAt == now && !offerVisible && lastOfferAt < now)
+                Recorder.log(this, "ZIL", "Zilden sonra 4 sn içinde teklif görülmedi ($why) · çalan: ${RingSense.describe(ringRadar?.current() ?: emptyList())}")
+        }, 4000)
     }
 
-    private fun photoGiveUp(car: Boolean, why: String) {
-        runner.stop("${if (car) "araç fotoğrafı" else "selfie"}: $why")
-        cover?.closeSelfie()
-        if (car) carFailedAt = System.currentTimeMillis() else selfieFailedAt = System.currentTimeMillis()
-        Recorder.log(this, if (car) "ARAÇ FOTO" else "SELFIE", "Otomatik çekim bırakıldı: $why")
-        speaker?.say(if (car) "Araç fotoğrafını kendin çek. Martı'yı gösteriyorum." else "Selfie'yi kendin çek. Martı'yı gösteriyorum.")
+    /**
+     * v0.9.45: otomatik selfie ve araç fotoğrafı kaldırıldı (16.12: sürücü istemedi; yanlış çekim ban riski, 12:20 kaydında
+     * kamera yönü iki kez okunamadı). Martı fotoğraf isteyince asistan hiçbir şeye basmaz: Martı öne gelir, perde kalkar,
+     * sürücüye sesle söylenir. Çekmek, onaylamak ve Müsait'e geçmek sürücünün.
+     */
+    private fun onPhotoTime(root: AccessibilityNodeInfo?, pkg: String, car: Boolean) {
         martiNeedsUser = true
+        val now = System.currentTimeMillis()
+        if (car) {
+            if (now - carPhotoSaidAt > 5 * 60_000) {
+                carPhotoSaidAt = now
+                prefs.lastCarPhotoAt = now
+                root?.let { Recorder.tree(this, it, pkg, "arac_fotografi") }
+                Recorder.log(this, "FOTOĞRAF", "Martı araç fotoğrafı istiyor: perde kaldırıldı, çekim sürücüde")
+                carPhotoAlert()
+            }
+        } else if (PhotoTime.shouldSay(selfieSaidAt, now)) {
+            selfieSaidAt = now
+            root?.let { Recorder.tree(this, it, pkg, "selfie") }
+            Recorder.log(this, "SELFIE", "Martı selfie istiyor: perde kaldırıldı, çekim sürücüde (otomatik selfie yok)")
+            speaker?.say(PhotoTime.SELFIE_SPEECH, always = true)
+            CarNotify.post(this, CarNotify.ID_JOB, PhotoTime.SELFIE_CARD, important = true)
+            sayStatus(PhotoTime.SELFIE_NOTE)
+        }
         refreshCover()
     }
 
-    /** Araç fotoğrafı: otomatik açıksa perdeden çekilir; kapalıysa perde kalkar, sen çekersin. */
-    private fun onCarPhoto(root: AccessibilityNodeInfo, pkg: String) {
-        if (photoRunning()) return
+    /** Martı selfie için Meşgul'e aldı (bildirim / ekran): Martı arkadaysa öne getirilir, sürücüye söylenir. */
+    private fun selfieCall(from: String) {
+        if (prefs.sleeping || cleaning || !KeepAwakeService.running) return
         val now = System.currentTimeMillis()
-        if (carAutoOk() && now - carStartedAt > 25_000) {
-            prefs.lastCarPhotoAt = now
-            Recorder.tree(this, root, pkg, "arac_fotografi")
-            Recorder.log(this, "ARAÇ FOTO", "Martı araç fotoğrafı istiyor, otomatik başlıyor")
-            startPhoto(car = true)
-            return
+        if (!martiTop() && !inCall() && now - selfieBringAt > 20_000) {
+            selfieBringAt = now
+            Recorder.log(this, "SELFIE", "Selfie isteniyor ($from): Martı öne getirildi")
+            bringMarti()
         }
         martiNeedsUser = true
-        if (now - carPhotoSaidAt > 5 * 60_000) {
-            carPhotoSaidAt = now
-            prefs.lastCarPhotoAt = now
-            Recorder.tree(this, root, pkg, "arac_fotografi")
-            Recorder.log(this, "FOTOĞRAF", "Martı araç fotoğrafı istiyor, perde kaldırıldı")
-            carPhotoAlert()
+        if (PhotoTime.shouldSay(selfieSaidAt, now)) {
+            selfieSaidAt = now
+            speaker?.say(PhotoTime.SELFIE_SPEECH, always = true)
+            CarNotify.post(this, CarNotify.ID_JOB, PhotoTime.SELFIE_CARD, important = true)
+            sayStatus(PhotoTime.SELFIE_NOTE)
         }
         refreshCover()
     }
@@ -4400,10 +4049,6 @@ class MartiAccessibilityService : AccessibilityService() {
         // v0.9.43 hızlı temizlik: temizlik sürerken / uykuda (gecikmeyle kurulmuş) durum değişikliği yapılmaz
         if (cleaning || prefs.sleeping) {
             cleanLog("Durum değişikliği yapılmadı (${if (target) "Müsait" else "Meşgul"}): temizlik / uyku sürüyor")
-            return
-        }
-        if (photoRunning()) {
-            Recorder.log(this, "ASISTAN", "Durum değişikliği bekletildi: ${runner.current} sürüyor (bitince Müsait olunur)")
             return
         }
         if (!target) availableRetryUntil = 0L
@@ -4763,7 +4408,6 @@ class MartiAccessibilityService : AccessibilityService() {
         if (Features.MARTI_AUTOMATION && KeepAwakeService.running) tidyWatch(now)
         val top = topPackage()
         val shift = KeepAwakeService.running
-        val selfieOn = photoRunning()
         // v0.9.12: perde tek kurala bağlı. Asistanın kullandığı her ekranın üstünde durur: Martı, Haritalar, telefon /
         // arama ekranı, WhatsApp (asistan yazarken), selfie kamerası. Böylece uygulamalar altta değişirken perde kıpırdamaz.
         // Kalktığı durumlar: sen kaldırdıysan (perdeye dokunup alttakini göster / Harita düğmesi; baloncukla geri gelir),
@@ -4771,17 +4415,16 @@ class MartiAccessibilityService : AccessibilityService() {
         if (userMapsAt > 0 && prefs.matchesPackage(top) && now - userMapsAt > 3000) userMapsAt = 0L
         val topOk = prefs.matchesPackage(top) ||
             (top == MAPS && userMapsAt == 0L) ||
-            (isCallScreen(top) && !ringing()) ||
-            (selfieOn && top != null && top.contains("camera", true))
+            (isCallScreen(top) && !ringing())
         // v0.9.33: iş yokken gelen teklifte perde açılmaz, teklif yan kartta (KABUL ET / REDDET); perde iş kabul edilince
         // açılır. İş yokken perdeyi baloncuk getirir. Kart kapalıysa (baloncuk ayarı) eskisi gibi perde açılır.
         val offerOnCard = prefs.bubble && phase == Tracker.Phase.NONE && offerVisible && skippedKey != lastOfferKey
-        val idleBlocked = prefs.bubble && phase == Tracker.Phase.NONE && !selfieOn && (offerOnCard || !coverIdleOk)
+        val idleBlocked = prefs.bubble && phase == Tracker.Phase.NONE && (offerOnCard || !coverIdleOk)
         // v0.9.43 hızlı temizlik: temizlik sürerken, uykuda ve hafif temizlikten sonra perde / baloncuk gizli kalır
         val hiddenByClean = cleaning || lightHidden || prefs.sleeping
         val want = Features.MARTI_AUTOMATION && prefs.cover && shift && !hiddenByClean &&
             now >= peekUntil && now >= coverSuppressUntil && !martiNeedsUser && topOk && !idleBlocked
-        if (!selfieOn && c.selfieOpen) c.closeSelfie()
+        if (c.selfieOpen) c.closeSelfie()
         if (want) {
             c.show()
             val callUp = isCallScreen(top) && inCall()
@@ -4996,8 +4639,6 @@ class MartiAccessibilityService : AccessibilityService() {
             running == FLOW_CALL -> "Yolcu aranıyor…"
             running == FLOW_CANCEL -> "İptal ekranı açılıyor…"
             running == FLOW_STATUS -> "Durum değiştiriliyor…"
-            running == FLOW_CAR -> "Araç fotoğrafı…"
-            running == FLOW_SELFIE -> "Selfie…"
             else -> ""
         }
         val pickupShort = MartiScreen.shortAddress(Nav.pickupAddr)
@@ -5325,6 +4966,7 @@ class MartiAccessibilityService : AccessibilityService() {
             bringMarti()
             // Martı'yı sürücü istedi: Haritalar 20 sn geri çekilmez (bkz. [keepMapsFront])
             martiByUserAt = System.currentTimeMillis()
+            surfacedAt = martiByUserAt
         }
         h.postDelayed({ refreshCover() }, 400)
     }
@@ -5372,7 +5014,6 @@ class MartiAccessibilityService : AccessibilityService() {
             phase = phase, available = available, pendingAccept = pendingAccept != null, offerVisible = offerNow,
             inCall = inCall(), mapsNavRecent = lastMapsNavAt > 0L && now - lastMapsNavAt < 10 * 60_000,
             carConnected = Car.connected == true, hasNotifAccess = CleanNotifListener.ready(this),
-            photoRunning = photoRunning(),
         )
     }
 
@@ -5423,23 +5064,114 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun runLightClean(plan: CleanPlan.Plan) {
         lightHidden = true
         lightHiddenAt = System.currentTimeMillis()
-        for (s in plan.steps) when (s) {
+        runLightStep(plan, 0)
+    }
+
+    /** Hafif temizliğin adımları sırayla; bildirim paneli adımı beklenir ([clearShade]). */
+    private fun runLightStep(plan: CleanPlan.Plan, i: Int) {
+        val s = plan.steps.getOrNull(i) ?: run {
+            if (!CleanNotifListener.ready(this)) cleanLog("Bildirim erişimi yok: bildirimler panelden temizlendi (Ayarlar > Kurulum'dan erişim verilirse doğrudan silinir)")
+            cleanLog("Hafif temizlik bitti (${plan.why}): Martı, Haritalar ve vardiya açık bırakıldı. Perde ve baloncuk; " +
+                "Co-Pilot açılınca, Martı'ya / Haritalar'a dönünce ya da yeni olayda (mesaj, iptal, kod, teklif) geri gelir")
+            noNotifAccessWarn()
+            return
+        }
+        val next = { runLightStep(plan, i + 1) }
+        when (s) {
             CleanPlan.Step.HIDE_OVERLAYS -> hideOverlaysForClean()
             CleanPlan.Step.STOP_FLOWS_AND_SOUND -> {
                 // Hafif modda akışlar SÜRER (iş yarıda kalmasın); yalnız süren ve gecikmeyle kurulmuş sesler kesilir
-                // Bir akış konuşmanın bitmesini bekliyor olabilir (selfie geri sayımı): o zaman konuşma kesilmez
-                if (runner.busy || photoRunning()) cleanLog("Konuşma kesilmedi: akış sürüyor (konuşma bitişini bekleyebilir)")
+                if (runner.busy) cleanLog("Konuşma kesilmedi: akış sürüyor (konuşma bitişini bekleyebilir)")
                 else { speaker?.stop(3000L); cleanLog("Sesler kesildi (akışlar sürüyor)") }
                 Tones.stopAll()
             }
             CleanPlan.Step.CANCEL_ALL_NOTIFS -> cancelNotifsForClean()
+            CleanPlan.Step.CLEAR_SHADE -> { clearShade(null, next); return }
             CleanPlan.Step.HOME -> { performGlobalAction(GLOBAL_ACTION_HOME); cleanLog("Ana ekrana dönüldü") }
             CleanPlan.Step.VIBRATE_SHORT -> vibrate(60)
             else -> {}
         }
-        if (!CleanNotifListener.ready(this)) cleanLog("Bildirim silme atlandı: bildirim erişimi yok (Ayarlar > Kurulum)")
-        cleanLog("Hafif temizlik bitti (${plan.why}): Martı, Haritalar ve vardiya açık bırakıldı. Perde ve baloncuk; " +
-            "Co-Pilot açılınca, Martı'ya / Haritalar'a dönünce ya da yeni olayda (mesaj, iptal, kod, teklif) geri gelir")
+        next()
+    }
+
+    /**
+     * v0.9.45: bildirim erişimi yokken bildirim paneli açılır, "Tümünü temizle"ye basılır ([ShadeClear]). [g]: tam
+     * temizliğin kuşağı (null: hafif temizlik). Bulunamazsa panel kapatılır, geçilir. Süren bildirimler silinemez.
+     */
+    private fun clearShade(g: Int?, next: () -> Unit) {
+        val t0 = System.currentTimeMillis()
+        ourClickAt = t0
+        if (!performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)) {
+            cleanLog("Bildirim paneli açılamadı, geçildi")
+            cleanNotes += "bildirim paneli açılamadı"
+            next(); return
+        }
+        cleanLog("Bildirim paneli açıldı (bildirim erişimi yok)")
+        var clickedAt = 0L
+        var finished = false
+        fun finish() {
+            if (finished) return
+            finished = true
+            next()
+        }
+        fun closePanel() {
+            if (Build.VERSION.SDK_INT >= 31) performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        }
+        fun poll() {
+            if (finished) return
+            if (g != null && (g != cleanGen || !cleaning)) return
+            val now = System.currentTimeMillis()
+            if (clickedAt > 0L) {
+                if (now - clickedAt >= 500) { closePanel(); finish() } else h.postDelayed({ poll() }, 150)
+                return
+            }
+            val hit = findShadeClear()
+            if (hit != null) {
+                val ok = clickNode(hit.first)
+                cleanLog("Bildirim paneli: '${hit.second}' bulundu, ${if (ok) "basıldı (süren bildirimler kalır)" else "basılamadı"}")
+                if (ok) { clickedAt = now; h.postDelayed({ poll() }, 150); return }
+            }
+            if (now - t0 > ShadeClear.WAIT_MS + 300) {
+                cleanLog("Bildirim paneli: ${ShadeClear.TEXTS.joinToString(" / ") { "'$it'" }} bulunamadı (silinebilir bildirim olmayabilir) · panel kapatıldı")
+                closePanel()
+                finish(); return
+            }
+            h.postDelayed({ poll() }, 150)
+        }
+        h.postDelayed({ poll() }, 400)
+    }
+
+    /** Bildirim panelindeki "Tümünü temizle" düğmesi (yalnız sistem arayüzü pencerelerinde aranır). */
+    private fun findShadeClear(): Pair<AccessibilityNodeInfo, String>? {
+        val roots = try { windows.mapNotNull { it.root }.filter { it.packageName?.toString() == "com.android.systemui" } } catch (_: Exception) { emptyList() }
+        val nodes = ArrayList<AccessibilityNodeInfo>()
+        val keys = ArrayList<Pair<String?, String?>>()
+        fun walk(n: AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > 30 || nodes.size > 800) return
+            val id = n.viewIdResourceName
+            val t = n.text?.toString()
+            val c = n.contentDescription?.toString()
+            if (!t.isNullOrBlank() || id != null) { nodes += n; keys += (t to id) }
+            if (!c.isNullOrBlank() && c != t) { nodes += n; keys += (c to null) }
+            for (k in 0 until n.childCount) walk(n.getChild(k), d + 1)
+        }
+        roots.forEach { walk(it, 0) }
+        val i = ShadeClear.pick(keys)
+        if (i < 0) return null
+        return nodes[i] to (keys[i].first ?: keys[i].second ?: "?")
+    }
+
+    /** Bildirim erişimi kapalı: temizlikten sonra ekranda kısa yazı (uykuda konuşulmaz), kayda bir satır. */
+    private var notifWarnAt = 0L
+    private fun noNotifAccessWarn() {
+        if (CleanNotifListener.ready(this)) return
+        val now = System.currentTimeMillis()
+        if (now - notifWarnAt < 10 * 60_000) return
+        notifWarnAt = now
+        cleanLog("Uyarı: bildirim erişimi kapalı · Co-Pilot > Ayarlar > Kurulum > Bildirim erişimi")
+        try {
+            android.widget.Toast.makeText(this, "Bildirim erişimi kapalı: Co-Pilot > Ayarlar > Kurulum'dan aç", android.widget.Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {}
     }
 
     /** Tam temizlikten önce 1,5 sn vazgeçme şeridi (zorunlu: yanlış tetik vardiyayı kapatır, Martı'yı Meşgul yapar). */
@@ -5507,6 +5239,7 @@ class MartiAccessibilityService : AccessibilityService() {
                     next()
                 }
                 CleanPlan.Step.CANCEL_ALL_NOTIFS -> { cancelNotifsForClean(); next() }
+                CleanPlan.Step.CLEAR_SHADE -> clearShade(g, next)
                 CleanPlan.Step.RECENTS_CLOSE_ALL -> cleanCloseAll(g, next)
                 CleanPlan.Step.HOME -> {
                     performGlobalAction(GLOBAL_ACTION_HOME)
@@ -5744,6 +5477,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val sec = (System.currentTimeMillis() - cleanT0) / 100 / 10.0
         cleanLog("Temizlik bitti: $sec sn" + (if (cleanNotes.isEmpty()) " · bütün adımlar tamam" else " · olmayanlar: ${cleanNotes.joinToString("; ")}") +
             " · asistan uykuda (vardiya başlatılınca döner)")
+        noNotifAccessWarn()
         h.post { refreshCover() }
     }
 
@@ -5805,6 +5539,8 @@ class MartiAccessibilityService : AccessibilityService() {
         voice?.cancel()
         speaker?.shutdown()
         RingWatch.release(this)
+        ringRadar?.stop()
+        ringRadar = null
         super.onDestroy()
     }
 
@@ -5831,8 +5567,6 @@ class MartiAccessibilityService : AccessibilityService() {
         const val FLOW_MSG = "mesaj"
         const val FLOW_CHAT = "sohbet oku"
         const val FLOW_CANCEL = "iptal"
-        const val FLOW_SELFIE = "selfie"
-        const val FLOW_CAR = "araç fotoğrafı"
         const val FLOW_STATUS = "durum"
         const val FLOW_CLEAN_MAPS = "haritalar temizliği"
         /** Martı açılamadı (gizli Martı: Güvenli Klasör ayrı profildir; devre dışı uygulama da açılmaz). */

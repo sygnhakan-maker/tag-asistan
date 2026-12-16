@@ -1076,8 +1076,9 @@ class MainActivity : Activity() {
         col.addView(num(prefs.arriveMeters).also { e -> onText(e) { t -> flt(t)?.let { prefs.arriveMeters = it.coerceIn(50f, 500f) } } })
         col.addView(section("Kod ve fotoğraflar"))
         col.addView(sw("Kodu sesle al (mikrofon)", prefs.voiceCode) { prefs.voiceCode = it })
-        col.addView(sw("Selfie'yi perdeden çıkmadan çek (kamera penceresi + otomatik çekim)", prefs.autoSelfie) { prefs.autoSelfie = it })
-        col.addView(sw("Araç fotoğrafını perdeden çek (arka kamera, Çek'e basınca çekilir, onaylar otomatik)", prefs.autoCarPhoto) { prefs.autoCarPhoto = it })
+        // v0.9.45: otomatik selfie ve araç fotoğrafı kaldırıldı (ayar da yok)
+        col.addView(tv("Selfie ve araç fotoğrafını sen çekersin: Martı isteyince Martı öne gelir, perde kalkar ve sesle " +
+            "söylenir. Asistan kameraya, onaya ve Müsait'e basmaz.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
     }
 
     private fun pageCalls(col: LinearLayout) {
@@ -1176,7 +1177,7 @@ class MainActivity : Activity() {
     private fun pageCover(col: LinearLayout) {
         if (Features.MARTI_AUTOMATION) {
             col.addView(section("Perde"))
-            col.addView(tv("Vardiya açıkken Martı'nın ve arama ekranının üstünü kilit ekranı gibi görünen bir ekranla örter. Kabul, yol tarifi, arama, kod ve bitir perdeden yapılır. Yukarı kaydırınca Martı görünür, yana kaydırınca Haritalar açılır; baloncuğa dokununca perde geri gelir. Selfie ekranında perde kendiliğinden kalkar.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+            col.addView(tv("Vardiya açıkken Martı'nın ve arama ekranının üstünü kilit ekranı gibi görünen bir ekranla örter. Kabul, yol tarifi, arama, kod ve bitir perdeden yapılır. Yukarı kaydırınca Martı görünür, yana kaydırınca Haritalar açılır; baloncuğa dokununca perde geri gelir. Selfie ve araç fotoğrafı ekranında perde kalkar, çekim senin.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
             col.addView(sw("Perde modu", prefs.cover) {
                 prefs.cover = it; MartiAccessibilityService.instance?.applyPrefs()
             })

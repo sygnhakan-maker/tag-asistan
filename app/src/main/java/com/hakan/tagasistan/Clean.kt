@@ -91,6 +91,8 @@ object CleanPlan {
         CLOSE_MAPS_NAV("Haritalar navigasyonu"),
         CANCEL_OWN_NOTIFS("kendi bildirimleri"),
         CANCEL_ALL_NOTIFS("silinebilir bildirimler"),
+        /** v0.9.45: bildirim erişimi yokken bildirim paneli açılıp "Tümünü temizle"ye basılır ([ShadeClear]). */
+        CLEAR_SHADE("bildirim paneli: Tümünü temizle"),
         RECENTS_CLOSE_ALL("son uygulamalar: Tümünü kapat"),
         HOME("ana ekran"),
         /** Vardiya "Mola" ile durur. EN SON: FGS, "Tümünü kapat" sırasında Co-Pilot sürecini korur. */
@@ -119,7 +121,7 @@ object CleanPlan {
         // Teklif ekranda ya da otomatik kabul sayıyor: hiçbir şey yapılmaz (kabul de iptal edilmez)
         if (pendingAccept || offerVisible) return Plan(Mode.NONE, emptyList(), "teklif / otomatik kabul sürüyor")
         val skipped = ArrayList<String>()
-        if (!hasNotifAccess) skipped += "bildirim silme (bildirim erişimi yok)"
+        if (!hasNotifAccess) skipped += "erişimle bildirim silme (bildirim erişimi yok · bildirim panelinden temizlenecek)"
         if (phase != Tracker.Phase.NONE || inCall || photoRunning) {
             // HAFİF mod: Martı, Haritalar ve vardiya açık kalır
             val why = when {
@@ -130,7 +132,7 @@ object CleanPlan {
             val steps = ArrayList<Step>()
             steps += Step.HIDE_OVERLAYS
             steps += Step.STOP_FLOWS_AND_SOUND   // hafif modda yalnız sesler kesilir, akışlar sürer
-            if (hasNotifAccess) steps += Step.CANCEL_ALL_NOTIFS
+            steps += if (hasNotifAccess) Step.CANCEL_ALL_NOTIFS else Step.CLEAR_SHADE
             steps += Step.HOME
             steps += Step.VIBRATE_SHORT
             return Plan(Mode.LIGHT, steps, why, skipped)
@@ -148,7 +150,7 @@ object CleanPlan {
             else -> skipped += "Haritalar navigasyonu (son 10 dk'da görülmedi)"
         }
         steps += Step.CANCEL_OWN_NOTIFS
-        if (hasNotifAccess) steps += Step.CANCEL_ALL_NOTIFS
+        steps += if (hasNotifAccess) Step.CANCEL_ALL_NOTIFS else Step.CLEAR_SHADE
         steps += Step.RECENTS_CLOSE_ALL
         steps += Step.HOME
         steps += Step.STOP_SHIFT

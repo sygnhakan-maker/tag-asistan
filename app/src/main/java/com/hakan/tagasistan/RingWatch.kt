@@ -24,6 +24,12 @@ object RingWatch {
     private val muted = mutableSetOf<Int>()
     private var mutedAt = 0L
     private const val MAX_MUTE_MS = 10 * 60_000L
+    /** v0.9.45: asistanın kendi ses düzeyi değişikliği (susturma / geri açma) anı; [RingSense] bunu sıçrama saymaz. */
+    @Volatile var lastOwnChangeAt = 0L
+        private set
+
+    /** Asistanın başka bir yerden (ör. [Speaker] konuşurken medya sesini açıp geri alması) yaptığı ses değişikliğini işaretle. */
+    fun markOwnChange() { lastOwnChangeAt = System.currentTimeMillis() }
 
     /** Ses türü → susturulacak kanal. Müzik/navigasyon burada yok: onlara dokunulmaz. */
     private fun streamFor(usage: Int): Int? = when (usage) {
@@ -68,6 +74,7 @@ object RingWatch {
     private fun mute(ctx: Context, am: AudioManager, streams: Set<Int>) {
         streams.filter { it !in muted }.forEach { st ->
             try {
+                lastOwnChangeAt = System.currentTimeMillis()
                 am.adjustStreamVolume(st, AudioManager.ADJUST_MUTE, 0)
                 muted += st
             } catch (e: Exception) {
@@ -98,6 +105,7 @@ object RingWatch {
         h.removeCallbacks(watch)
         if (muted.isEmpty()) return
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        lastOwnChangeAt = System.currentTimeMillis()
         muted.forEach { st -> try { am.adjustStreamVolume(st, AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {} }
         muted.clear()
         Recorder.log(ctx, "ZIL", "Ses kanalları geri açıldı")

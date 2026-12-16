@@ -272,10 +272,6 @@ class Prefs(private val context: Context) {
     var arriveMeters: Float get() = f("arriveMeters", 150f); set(v) = putF("arriveMeters", v)
     /** Kodu sesle al (mikrofon). */
     var voiceCode: Boolean get() = b("voiceCode", true); set(v) = putB("voiceCode", v)
-    /** Selfie doğrulamasını perdeden çık(ma)dan yap: kamera penceresi + otomatik çekim. */
-    var autoSelfie: Boolean get() = auto("autoSelfie", true); set(v) = putB("autoSelfie", v)
-    /** Araç fotoğrafını da perdeden çek: arka kamera açılır, sen "Çek"e basınca çekilir, Kullan/Yolculuğa Hazırım kendiliğinden. */
-    var autoCarPhoto: Boolean get() = auto("autoCarPhoto", true); set(v) = putB("autoCarPhoto", v)
     /** Martı'nın araç fotoğrafı istediği son zaman (2 günde bir hatırlatma için). */
     var lastCarPhotoAt: Long
         get() = sp.getLong("lastCarPhotoAt", 0L)
