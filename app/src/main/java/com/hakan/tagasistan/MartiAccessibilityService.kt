@@ -144,6 +144,15 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Asistanın mesaj kutusuna en son yazdığı yazı (kutuda görülünce sürücünün yazısı sayılmaz). */
     private var typedByAssistant = ""
     private var lastPassengerMsgAt = 0L
+    /**
+     * 16.12 kaydı (04:00:57, 04:31:13): rozet artışı yalnız adaydır (yazısız öğe de rozeti artırıyor). Sohbet okunup yeni
+     * yolcu satırı bulunursa yolcu yazmış sayılır; aday bekledikçe otomatik arama yapılmaz (bkz. [BadgeCandidate]).
+     */
+    private var badgeCandidateAt = 0L
+    /** Sohbette en son yeni bir (asistanın olmayan) satır görüldüğü an. */
+    private var chatRowSeenAt = 0L
+    /** Bu rozet adayı için yeniden okuma kuruldu (bir kez). */
+    private var badgeRereadFor = 0L
     // 15.12 kaydı: servis iş ortasında yeniden başlayınca akış durumu kayboluyordu (bkz. [Tracker.FlowSave])
     /** Bu iş servis yeniden başlayınca geri yüklendi (Haritalar'da süren navigasyon bu işin sayılabilir). */
     private var restoredJob = false
@@ -186,7 +195,18 @@ class MartiAccessibilityService : AccessibilityService() {
     /** true = Müsait, false = Meşgul, null = bilinmiyor (Martı bunu ekranda yazmıyor, olaylardan çıkarılır). */
     private var autoTargetTried = false
     private var available: Boolean? = null
-        set(v) { field = v; Tracker.martiAvailable = v }   // "Müsait değil"ken gidilen yol boş km sayılmaz
+        set(v) {
+            val was = field
+            field = v; Tracker.martiAvailable = v   // "Müsait değil"ken gidilen yol boş km sayılmaz
+            // 16.12 kaydı (04:56): ardışık kabul edilmeyen teklif sayacı Meşgul'de ve Müsait'e geçişte sıfırlanır
+            if (v == false || (v == true && was != true)) missStreak = MissStreak.RESET
+            // Meşgul cezası notu Müsait olunca kalkar
+            if (v == true && statusNote == MartiPenalty.NOTE) sayStatus("")
+        }
+    /** 16.12 kaydı: son kabulden / Müsait'e geçişten beri kabul edilmeyen teklifler (bkz. [MissStreak]). */
+    private var missStreak = MissStreak.RESET
+    /** Ekrana gelen her yeni teklifin sıra numarası (aynı teklif yeniden sunulursa yeni numara alır). */
+    private var offerSeq = 0L
     private var statusSetAt = 0L   // durumu en son biz değiştirdik (ekran okuması bunu hemen ezmesin)
     private var selfieStartedAt = 0L
     private var selfieNoticeLogAt = 0L
@@ -780,12 +800,16 @@ class MartiAccessibilityService : AccessibilityService() {
         val key = keyOf(offer)
         val now = System.currentTimeMillis()
         if (lightHidden) endLight("yeni teklif")
+        val wasVisible = offerVisible
         offerVisible = true
         martiNeedsUser = false
         // Aynı teklif 5 sn'den uzun kaybolup geri geldiyse yeni teklif say (yeniden sunulmuş).
         val reoffered = offerGoneAt > 0L && now - offerGoneAt > 5000
         offerGoneAt = 0L
         if (key == lastOfferKey && now - lastOfferAt < 90_000 && !reoffered) return
+        // Önceki teklif ekrandan kalkmadan yenisi geldi: önceki kabul edilmediyse sayılır
+        if (wasVisible) noteOfferMissed(now)
+        offerSeq++
         lastOfferKey = key
         lastOfferAt = now
         skippedKey = null
@@ -859,7 +883,7 @@ class MartiAccessibilityService : AccessibilityService() {
         CarNotify.post(this, CarNotify.ID_JOB, (if (queuedNow) "Sıradaki teklif · " else "Teklif · ") +
             (if (multiStop) "ÇOKLU DURAK, mesafe belirsiz · " else "") + v.summary() +
             if (auto) " · kabul ediliyor" else "", important = v.level != Verdict.Level.BAD)
-        if (auto) scheduleAccept(mode, key)
+        if (auto) scheduleAccept(mode, key, AcceptTiming.timerPct(texts))
         // Teklif perdeye beklemeden düşsün; ne kadar sürdüğü kayda yazılır
         refreshCover()
         Recorder.log(this, "PERDE", if (cover?.isShown == true) "Teklif perdede · okunduktan ${System.currentTimeMillis() - now} ms sonra"
@@ -875,10 +899,37 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private val backToMapsTimeout = Runnable { backToMaps() }
 
-    private fun scheduleAccept(mode: Bubble.Mode, key: String) {
+    /**
+     * 16.12 kaydı (04:45×2, 04:47, 04:56×2 → 04:56:50 Meşgul cezası): teklif kabul edilmeden bitti (REDDET, süresi
+     * doldu, yenisi geldi). İş yokken sayılır; [MissStreak.WARN_AT]. kabul edilmeyen teklifte bir kez sesli + araç kartı
+     * uyarısı. Martı'da hiçbir şeye basılmaz, durum değiştirilmez.
+     */
+    private fun noteOfferMissed(now: Long) {
+        if (offerSeq == 0L || offerQueued || phase != Tracker.Phase.NONE) return
+        // Kabul düğmesine bu teklif için basıldıysa (iş başlıyor olabilir) sayılmaz; iş başlayınca sayaç sıfırlanır
+        if (acceptTapKey == lastOfferKey && now - acceptTapAt < 15_000) return
+        val (next, warn) = missStreak.onMissed(offerSeq)
+        if (next == missStreak) return
+        missStreak = next
+        if (!warn) return
+        // Sürücü teklifi Martı'da kendisi kabul etmiş ya da teklif bir anlığına kaybolmuş olabilir: 4 sn sonra hâlâ iş yok,
+        // teklif ekranda değil ve sayaç sıfırlanmadıysa uyarılır
+        h.postDelayed({
+            if (missStreak !== next || phase != Tracker.Phase.NONE || offerVisible) return@postDelayed
+            Recorder.log(this, "ASISTAN", "Uyarı: ${next.missed} teklif üst üste kabul edilmedi · Martı Meşgul'e çekebilir")
+            if (prefs.sleeping || cleaning || !Tracker.shiftActive) return@postDelayed
+            speaker?.say(MissStreak.SPEECH)
+            CarNotify.post(this, CarNotify.ID_JOB, MissStreak.SPEECH, important = true)
+        }, 4000)
+    }
+
+    private fun scheduleAccept(mode: Bubble.Mode, key: String, timerPct: Int? = null) {
         cancelAccept()
         bubble?.setMode(mode)
-        val delay = (prefs.acceptDelaySec * 1000).toLong().coerceIn(1000L, 10_000L)
+        val setting = (prefs.acceptDelaySec * 1000).toLong().coerceIn(1000L, 10_000L)
+        // 16.12 kaydı: teklif %60'ta görüldü, sabit 3 sn bekleme yüzünden kabulden 0,1 sn önce kapandı. Bekleme teklifin
+        // kalan süresine göre kısalır (bkz. [AcceptTiming]); yüzde okunamazsa ayar aynen. Eşikler / karar değişmez.
+        val delay = AcceptTiming.delayMs(setting, timerPct)
         val scheduledAt = System.currentTimeMillis()
         val r = Runnable {
             pendingAccept = null
@@ -891,7 +942,12 @@ class MartiAccessibilityService : AccessibilityService() {
         acceptSetAt = scheduledAt
         acceptAt = scheduledAt + delay
         h.postDelayed(r, delay)
-        Recorder.log(this, "ASISTAN", "Otomatik kabul ${delay / 1000.0} sn sonra")
+        Recorder.log(this, "ASISTAN", "Otomatik kabul ${delay / 1000.0} sn sonra" + when {
+            timerPct == null -> ""
+            delay == setting -> " · teklif süresi %$timerPct (kalan ~${AcceptTiming.remainingMs(timerPct) / 100 / 10.0} sn)"
+            else -> " · teklif süresi %$timerPct, kalan ~${AcceptTiming.remainingMs(timerPct) / 100 / 10.0} sn: bekleme " +
+                "${setting / 1000.0} sn yerine ${delay / 1000.0} sn"
+        })
         scheduleCover()
         // Perdedeki geri sayım çubuğu kısalsın: kabul bekledikçe yarım saniyede bir yenilenir
         val tick = object : Runnable {
@@ -1072,10 +1128,26 @@ class MartiAccessibilityService : AccessibilityService() {
         val was = available
         available = false
         scheduleCover()
-        if (was == false) return
         val now = System.currentTimeMillis()
+        if (!selfie) {
+            // 16.12 kaydı (04:56:50): "talepleri kabul etmemen sebebiyle durumun meşgule çekildi" — selfie değil diye
+            // asistan sessiz kaldı, sürücü 11 dk Meşgul kaldı. Ses + sesli uyarı + araç kartı + perde notu. Otomatik
+            // Müsait'e alınmaz. Durum önce ekrandan Meşgul okunmuş olsa da (was == false) bu uyarı bir kez verilir.
+            if (was != false) Recorder.log(this, "ASISTAN", "Durum: Meşgul (Martı kendisi aldı, $from)")
+            if (MartiPenalty.warn(busyByDriverAt, Tracker.shiftActive, prefs.sleeping, cleaning, martiBusyWarnAt, now)) {
+                martiBusyWarnAt = now
+                busyWarnAt = now   // genel "Martı'da durum Meşgul" uyarısı aynı olay için yinelenmesin
+                Recorder.log(this, "ASISTAN", "Uyarı: Martı Meşgul'e çekti (teklifler kabul edilmedi) · otomatik Müsait'e alınmadı")
+                Tones.play(this)
+                speaker?.say(MartiPenalty.SPEECH)
+                CarNotify.post(this, CarNotify.ID_JOB, MartiPenalty.CARD, important = true)
+                sayStatus(MartiPenalty.NOTE)
+            }
+            return
+        }
+        if (was == false) return
         Recorder.log(this, "ASISTAN", "Durum: Meşgul (Martı kendisi aldı, $from)" + if (selfie) " · selfie doğrulaması istiyor" else "")
-        if (!selfie || now - martiBusyWarnAt < 60_000) return
+        if (now - martiBusyWarnAt < 60_000) return
         martiBusyWarnAt = now
         val msg = "Martı selfie için seni Meşgul'e aldı. Selfie çekilmeden iş gelmez."
         speaker?.say(msg)
@@ -1098,17 +1170,20 @@ class MartiAccessibilityService : AccessibilityService() {
             Recorder.log(this, "SOHBET", "Martı'da okunmamış mesaj rozeti arttı ($prev → $n): Adresteyim sonrası Martı'nın kendi satırı sayıldı")
             return
         }
-        lastPassengerMsgAt = now
+        // 16.12 kaydı (04:00:57, 04:31:13): yazısız öğe (yalnız saat görünen satır) rozeti artırdı, "yolcu yazdı" sayılıp
+        // yaklaşma sonrası bekleme ve arama atlandı. Artış artık adaydır: sohbet okunup yeni yolcu satırı bulunursa
+        // [lastPassengerMsgAt] yazılır. Aday bekledikçe otomatik arama yapılmaz, cevap beklemesi süre dolsa da aramaz.
+        badgeCandidateAt = now
         val waiting = job.waitFrom > 0L
-        job.waitFrom = 0L
-        Recorder.log(this, "SOHBET", "Martı'da okunmamış mesaj rozeti arttı ($prev → $n): yolcu yazdı sayıldı" +
-            if (waiting) ", cevap bekleme durdu (aranmayacak)" else "")
-        requestChatRead()
+        Recorder.log(this, "SOHBET", "Martı'da okunmamış mesaj rozeti arttı ($prev → $n): yolcu yazmış olabilir, sohbet okunacak" +
+            if (waiting) " (okunana kadar aranmayacak)" else "")
+        // Okuma 8 sn içinde yapıldıysa [requestChatRead] yeni okuma kurmaz; aday çözülmeden kalmasın
+        if (now - lastChatReadAt < 8000) { chatHintAt = now; enqueue(JobQueue.Kind.CHAT_READ, "rozet") } else requestChatRead()
     }
 
     private fun checkTrip(root: AccessibilityNodeInfo, texts: List<String>, pkg: String) {
         val now = System.currentTimeMillis()
-        if (offerVisible) offerGoneAt = now
+        if (offerVisible) { offerGoneAt = now; noteOfferMissed(now) }
         offerVisible = false
         martiNeedsUser = needsUser(texts)
         if (phase == Tracker.Phase.PICKUP) {
@@ -1395,6 +1470,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun startJob(v: Verdict?, why: String) {
         if (lightHidden) endLight("yeni iş")
+        missStreak = MissStreak.RESET   // 16.12 kaydı: kabulde ardışık kabul edilmeyen teklif sayacı sıfırlanır
         Tracker.onJobAccepted(this, v)
         coverIdleOk = true
         bubble?.collapse()
@@ -2052,7 +2128,7 @@ class MartiAccessibilityService : AccessibilityService() {
             // Kayıtlar: 13.12 15:58, 20:54, 22:08, 22:25 ve 14.12 02:22'de yolcu yazdığı halde arandı;
             // 14.12 01:52'de kod girildikten sonra arandı.
             JobQueue.Kind.CALL -> t.byDriver || (phase == Tracker.Phase.PICKUP && !noAutoCall && !routeOwner.manual &&
-                codeSubmittedAt < t.createdAt && lastPassengerMsgAt < t.createdAt)
+                codeSubmittedAt < t.createdAt && BadgeCandidate.callBlockAt(lastPassengerMsgAt, badgeCandidateAt) < t.createdAt)
         }
     }
 
@@ -2127,6 +2203,8 @@ class MartiAccessibilityService : AccessibilityService() {
         if (phase == Tracker.Phase.PICKUP) {
             if (job.waitFrom > 0L) {
                 if (lastPassengerMsgAt > job.waitFrom || codeSubmittedAt > job.waitFrom) job.waitFrom = 0L
+                // 16.12 kaydı: rozet adayı sohbet okunana kadar bekletir (yolcu yazmış olabilir: aranmaz, bekleme de düşmez)
+                else if (badgeCandidateAt > 0L) Unit
                 else if (now - job.waitFrom >= replyWaitMs()) {
                     val why = job.waitWhy
                     job.waitFrom = 0L
@@ -2859,7 +2937,8 @@ class MartiAccessibilityService : AccessibilityService() {
         // 15.12 22:02 / 22:06 kaydı: akış Martı'yı açınca yolcunun mesajı okundu, 1 sn sonra yine "Yolcuyu ara"ya basıldı.
         // Basmadan hemen önce yeniden bakılır: akış başladıktan sonra yolcu yazdıysa arama yapılmaz.
         val beforePress: () -> Boolean = {
-            if (!skip && AutoCall.skipAfterPassengerMsg(t.byDriver, lastPassengerMsgAt, t.createdAt)) {
+            // 16.12 kaydı: okunmamış rozet adayı da sayılır (yolcu yazmış olabilir: emin değilken aranmaz)
+            if (!skip && AutoCall.skipAfterPassengerMsg(t.byDriver, BadgeCandidate.callBlockAt(lastPassengerMsgAt, badgeCandidateAt), t.createdAt)) {
                 skip = true
                 callAttempts = (callAttempts - 1).coerceAtLeast(0)
                 passengerCallActive = false
@@ -2923,15 +3002,48 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun chatReadFlow(): Flow {
-        lastChatReadAt = System.currentTimeMillis()
+        val readStart = System.currentTimeMillis()
+        lastChatReadAt = readStart
         var openedAt = 0L
         return Flow(FLOW_CHAT, 2, sheetSteps(optional = true, chatOk = true) + listOf(
             Step("Sohbet aç", act = { chatOpenTry = 0; openChat() }, done = { MartiScreen.isChat(mt()) }, doneMs = 2500, tries = 3, optional = true),
             // Mesajlar sohbet ekranı görününce okunur (gerekirse ekran görüntüsünden); okumaya süre tanı
             Step("Mesajı oku", act = { openedAt = System.currentTimeMillis() },
                 done = { System.currentTimeMillis() - openedAt > 4500 }, doneMs = 6000, tries = 1, optional = true),
+            Step("Rozet adayı", act = { resolveBadgeCandidate(readStart) }, optional = true, quick = true),
             closeChatStep("mesaj okundu"),
         ) + tidySteps("mesaj okundu"))
+    }
+
+    /** 16.12 kaydı: sohbet okundu, rozet adayı yeni bir yolcu satırıyla doğrulandı mı? (bkz. [BadgeCandidate.resolve]) */
+    private fun resolveBadgeCandidate(readStart: Long) {
+        val cand = badgeCandidateAt
+        val rowAt = maxOf(lastPassengerMsgAt, chatRowSeenAt)
+        val res = BadgeCandidate.resolve(cand, readStart, chatSeenAt, rowAt)
+        when (res) {
+            BadgeCandidate.Result.NONE -> Unit
+            BadgeCandidate.Result.FOUND -> {
+                // 16.12 kaydı (inceleme): bildirimle gelmiş yazının tekrarı (NOTIFIED satır) da adayı doğrular ama
+                // lastPassengerMsgAt yazılmıyordu; aday silinince bekleme dolup yazan yolcu aranıyordu. Rozet anı yazılır,
+                // pompa bekleyen cevap beklemesini bununla düşürür.
+                lastPassengerMsgAt = BadgeCandidate.passengerMsgAtAfter(res, lastPassengerMsgAt, cand)
+                badgeCandidateAt = 0L
+            }
+            BadgeCandidate.Result.LATER, BadgeCandidate.Result.UNREAD -> {
+                if (res == BadgeCandidate.Result.UNREAD)
+                    Recorder.log(this, "SOHBET", "Rozet adayı: sohbet açılamadı, doğrulanamadı (doğrulanana kadar aranmayacak)")
+                // Aday çözülmeden kalmasın: bu aday için bir kez daha okunur (yine olmazsa aday kalır, arama yapılmaz)
+                if (badgeRereadFor != cand) {
+                    badgeRereadFor = cand
+                    h.postDelayed({ if (badgeCandidateAt == cand) enqueue(JobQueue.Kind.CHAT_READ, "rozet") }, 3000)
+                }
+            }
+            BadgeCandidate.Result.NOT_FOUND -> {
+                badgeCandidateAt = 0L
+                Recorder.log(this, "SOHBET", "Rozet arttı ama yeni yolcu satırı bulunamadı" +
+                    if (job.waitFrom > 0L) " · cevap beklemesi sürüyor" else "")
+            }
+        }
     }
 
     /** Son kısa sürede sıraya konan cevaplar (tekrar gönderilmesin diye, bkz. [Reply.isRepeat]). */
@@ -3302,7 +3414,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun clearConversation() {
         chatLog.clear(); seenMsgs.clear(); chatState.clear()
         chatLeftAt = 0L; driverChatOn = false; chatSeenAt = 0L; typedByAssistant = ""
-        lastPassengerMsgAt = 0L; chatHintAt = 0L; kabulSentAt = 0L
+        lastPassengerMsgAt = 0L; chatHintAt = 0L; kabulSentAt = 0L; badgeCandidateAt = 0L; chatRowSeenAt = 0L
         aiBuf.clear(); h.removeCallbacks(aiFlush); recentReplies.clear()
         arrivedAt = 0L; callAttempts = 0; passengerCallActive = false
         passengerPhones.clear()
@@ -3451,6 +3563,8 @@ class MartiAccessibilityService : AccessibilityService() {
         for (m in Chat.messages(t)) {
             if (!seenMsgs.add(m.key)) continue
             val kind = ChatGuard.judge(m, chatState, now, minute, chatting, martiTouchAt, chatHintAt)
+            // 16.12 kaydı: rozet adayı için — sohbette asistanın olmayan yeni bir satır görüldü (bildirimden gelen dahil)
+            if (kind != ChatGuard.Kind.ASSISTANT) chatRowSeenAt = now
             if (kind == ChatGuard.Kind.ASSISTANT || kind == ChatGuard.Kind.NOTIFIED) continue
             fresh = true
             when (kind) {
@@ -3925,7 +4039,7 @@ class MartiAccessibilityService : AccessibilityService() {
         h.postDelayed({ shootForFaces(rect, ::finish) }, delay)
     }
 
-    private fun shootForFaces(rect: Rect, finish: (Int?, String) -> Unit) {
+    private fun shootForFaces(rect: Rect, finish: (Int?, String) -> Unit, retried: Boolean = false) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) { finish(null, "Android 11 altı"); return }
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, photoExec, object : TakeScreenshotCallback {
@@ -3948,7 +4062,19 @@ class MartiAccessibilityService : AccessibilityService() {
                         finish(n, if (useCrop) "önizleme alanı ${r.width()}x${r.height()}" else "tüm ekran")
                     } catch (e: Exception) { finish(null, "hata: ${e.message}") }
                 }
-                override fun onFailure(errorCode: Int) { finish(null, "ekran görüntüsü alınamadı ($errorCode)") }
+                override fun onFailure(errorCode: Int) {
+                    // 16.12 kaydı (04:12:14): hata 3 (iki görüntü arası çok kısa; kayıt görüntüsüyle çakıştı), tekrar yoktu.
+                    // 1,2 sn sonra bir kez daha denenir; yine olmazsa sürücüye sorulur.
+                    if (ShotRetry.retry(errorCode, retried)) {
+                        h.post {
+                            Recorder.log(this@MartiAccessibilityService, "FOTO-KONTROL", "Ekran görüntüsü alınamadı ($errorCode), ${ShotRetry.DELAY_MS} ms sonra yeniden denenecek")
+                            if (cover?.isShown == true) hideCoverFor(2500)
+                            h.postDelayed({ shootForFaces(rect, finish, retried = true) }, ShotRetry.DELAY_MS)
+                        }
+                        return
+                    }
+                    finish(null, "ekran görüntüsü alınamadı ($errorCode)")
+                }
             })
         } catch (e: Exception) { finish(null, "hata: ${e.message}") }
     }
@@ -4731,7 +4857,8 @@ class MartiAccessibilityService : AccessibilityService() {
             Verdict.Level.OK -> Ui.WARNING
             Verdict.Level.BAD -> Ui.DANGER
         }
-        val total = (prefs.acceptDelaySec * 1000).toDouble().coerceIn(1000.0, 10_000.0)
+        // 16.12 kaydı: bekleme teklifin kalan süresine göre kısalabilir; geri sayım gerçek beklemeye göre
+        val total = (acceptAt - acceptSetAt).coerceAtLeast(1L).toDouble()
         val left = (acceptAt - now).toDouble().coerceAtLeast(0.0)
         val pick = v.offer.pickupKm
         val far = pick != null && prefs.maxPickupKm > 0f && pick > prefs.maxPickupKm
@@ -4752,7 +4879,7 @@ class MartiAccessibilityService : AccessibilityService() {
             pickupWarn = far,
             note = note,
             noteWarn = pendingAccept == null && note.isNotBlank(),
-            countdown = if (pendingAccept != null) (left / total).toFloat() else null,
+            countdown = if (pendingAccept != null) (left / total).toFloat().coerceIn(0f, 1f) else null,
         )
     }
 
@@ -4828,8 +4955,9 @@ class MartiAccessibilityService : AccessibilityService() {
                     netPerKm = v.netPerKm, minNetPerKm = prefs.minNetPerKm.toDouble(), goodNetPerKm = prefs.goodNetPerKm.toDouble(),
                     pickupKm = v.offer.pickupKm, tripKm = v.offer.tripKm, pickupFar = v.pickupTooFar,
                     countdown = if (pendingAccept != null) {
-                        val total = (prefs.acceptDelaySec * 1000).toDouble().coerceIn(1000.0, 10_000.0) / 1000.0
-                        (left / total).toFloat()
+                        // 16.12 kaydı: bekleme teklifin kalan süresine göre kısalabilir; çubuk gerçek beklemeye göre
+                        val total = (acceptAt - acceptSetAt).coerceAtLeast(1L) / 1000.0
+                        (left / total).toFloat().coerceIn(0f, 1f)
                     } else null,
                     kmAdjusted = v.kmAdjusted, multiStop = offerMultiStop,
                 ),
@@ -5061,6 +5189,7 @@ class MartiAccessibilityService : AccessibilityService() {
         }
         Recorder.log(this, "ASISTAN", "REDDET")
         speaker?.say("Reddedildi.")
+        noteOfferMissed(System.currentTimeMillis())
         if (backToMapsPending) backToMaps()
         refreshCover()
     }

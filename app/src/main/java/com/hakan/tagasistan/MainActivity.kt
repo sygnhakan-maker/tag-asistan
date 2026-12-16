@@ -1043,7 +1043,7 @@ class MainActivity : Activity() {
         val summary = tv("", 13f, false, dim).apply { setPadding(0, dp(6), 0, dp(4)) }
         fun upd() { summary.text = if (prefs.autoAccept) "Şu an kabul edilenler: " + AutoAccept.describe(prefs.autoRules) else "Otomatik kabul kapalı: her teklifte kararı sen verirsin." }
         col.addView(swConfirm("Otomatik kabul (vardiya açıkken, aşağıdaki kuralların HEPSİNE uyan işler)", prefs.autoAccept,
-            "Otomatik kabul, Martı'nın kabul butonuna senin yerine basar. Martı bunu fark ederse hesabın askıya alınabilir. Kabulden önce ${prefs.acceptDelaySec.roundToInt()} sn beklenir; iş kartında REDDET'e basarsan iptal olur. Teklif değişirse basmaz. Açılsın mı?"
+            "Otomatik kabul, Martı'nın kabul butonuna senin yerine basar. Martı bunu fark ederse hesabın askıya alınabilir. Kabulden önce ${prefs.acceptDelaySec.roundToInt()} sn beklenir (teklifin süresi azsa daha kısa, en az 1 sn); iş kartında REDDET'e basarsan iptal olur. Teklif değişirse basmaz. Açılsın mı?"
         ) { prefs.autoAccept = it; upd() })
         col.addView(summary)
         col.addView(section("Hangi işler"))
