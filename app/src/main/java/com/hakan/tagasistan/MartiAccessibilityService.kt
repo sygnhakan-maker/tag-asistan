@@ -294,6 +294,9 @@ class MartiAccessibilityService : AccessibilityService() {
         cover = Cover(this, onPeek = { peek() }, onSwipe = { goMaps() },
             onOpenApp = { Recorder.log(this, "PERDE", "Düğme: Co-Pilot"); openApp() })
         cover?.onTripleTap = { onTripleTap("perde saati") }
+        // 16.12 sürücü isteği: perdedeki acil düğmesi baloncuğa üç dokunuşla aynı yolu çağırır (aynı şerit, aynı plan)
+        cover?.onQuickClean = { cleanLog("Acil düğmesi (perde)"); onTripleTap("acil düğmesi (perde)") }
+        cover?.quickCleanOn = { prefs.quickClean }
         cover?.onPress = { label, action -> coverPress(label, action) }
         voice = VoiceCode(this) { s -> cover?.setCodeStatus(s) }
         callGuard = CallGuard(this, prefs, { passengerPhones.toSet() }, { phase == Tracker.Phase.PICKUP },
@@ -5142,12 +5145,15 @@ class MartiAccessibilityService : AccessibilityService() {
         if (!prefs.quickClean) return
         if (cleaning || cleanStrip?.shown == true) return
         val plan = cleanPlanNow()
-        cleanLog("Üç dokunuş ($from) · mod: ${modeLabel(plan.mode)} · ${plan.why}" +
+        cleanLog("${if (from.startsWith("acil")) "Hızlı temizlik" else "Üç dokunuş"} ($from) · mod: ${modeLabel(plan.mode)} · ${plan.why}" +
             if (plan.skipped.isNotEmpty() && plan.mode != CleanPlan.Mode.NONE) " · atlanacak: ${plan.skipped.joinToString("; ")}" else "")
         when (plan.mode) {
             // Teklif / otomatik kabul: hiçbir şey yapılmaz, kabul iptal edilmez
             CleanPlan.Mode.NONE -> return
-            CleanPlan.Mode.LIGHT -> runLightClean(plan)
+            // 16.12 kaydı: perdedeki acil düğmesine tek (belki yanlış) dokunuş iş sürerken hafif temizliği şeritsiz
+            // çalıştırıyordu (navigasyondan çıkılıyordu). Acil düğmesinde hafif mod da vazgeçme şeridinden geçer.
+            CleanPlan.Mode.LIGHT -> if (CleanPlan.needsStrip(plan.mode, fromButton = from.startsWith("acil"))) armFullClean("Hafif temizlik")
+                else runLightClean(plan)
             CleanPlan.Mode.FULL -> armFullClean()
         }
     }
@@ -5215,8 +5221,11 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * v0.9.45: bildirim erişimi yokken bildirim paneli açılır, "Tümünü temizle"ye basılır ([ShadeClear]). [g]: tam
-     * temizliğin kuşağı (null: hafif temizlik). Bulunamazsa panel kapatılır, geçilir. Süren bildirimler silinemez.
+     * v0.9.45: bildirim paneli açılır, "Tümünü temizle"ye basılır ([ShadeClear]). [g]: tam temizliğin kuşağı (null: hafif
+     * temizlik). Bulunamazsa panel kapatılır, geçilir. Süren bildirimler silinemez.
+     * 16.12 kaydı ("bildirimler temizlenmiyor"): tam temizlikte erişim olsa da çalışır (önce cancelAll). Basıştan
+     * [CleanPlan.SHADE_VERIFY_MS] sonra panel yeniden okunur; "Tümünü temizle" hâlâ görünüyorsa (silinebilir bildirim kaldı)
+     * bir kez daha basılır. performAction olmazsa düğmenin yerine dokunulur. Panel kapanmazsa Geri.
      */
     private fun clearShade(g: Int?, next: () -> Unit) {
         val t0 = System.currentTimeMillis()
@@ -5226,39 +5235,96 @@ class MartiAccessibilityService : AccessibilityService() {
             cleanNotes += "bildirim paneli açılamadı"
             next(); return
         }
-        cleanLog("Bildirim paneli açıldı (bildirim erişimi yok)")
+        cleanLog("Bildirim paneli açıldı (${if (CleanNotifListener.ready(this)) "bildirim erişimi var: silinebilirler önce silindi" else "bildirim erişimi yok"})")
         var clickedAt = 0L
+        var presses = 0
         var finished = false
         fun finish() {
             if (finished) return
             finished = true
             next()
         }
-        fun closePanel() {
-            if (Build.VERSION.SDK_INT >= 31) performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
-        }
         fun poll() {
             if (finished) return
             if (g != null && (g != cleanGen || !cleaning)) return
             val now = System.currentTimeMillis()
             if (clickedAt > 0L) {
-                if (now - clickedAt >= 500) { closePanel(); finish() } else h.postDelayed({ poll() }, 150)
+                if (now - clickedAt < CleanPlan.SHADE_VERIFY_MS) { h.postDelayed({ poll() }, 150); return }
+                // Yeniden oku: düğme hâlâ varsa silinebilir bildirim kalmıştır
+                val again = findShadeClear()
+                if (again != null && presses < 2) {
+                    val how = pressForClean(again.first)
+                    presses++
+                    cleanLog("Bildirim paneli: silinebilir bildirim kaldı ('${again.second}' hâlâ görünüyor), bir kez daha ${if (how != null) "basıldı ($how)" else "basılamadı"}")
+                    if (how != null) { clickedAt = now; h.postDelayed({ poll() }, 150); return }
+                } else if (again != null) {
+                    cleanLog("Bildirim paneli: iki basıştan sonra '${again.second}' hâlâ görünüyor (silinebilir bildirim kaldı)")
+                    cleanNotes += "bildirim paneli tam temizlenmedi"
+                } else cleanLog("Bildirim paneli: silinebilir bildirim kalmadı (doğrulandı)")
+                closeShadeForClean(); finish()
                 return
             }
             val hit = findShadeClear()
             if (hit != null) {
-                val ok = clickNode(hit.first)
-                cleanLog("Bildirim paneli: '${hit.second}' bulundu, ${if (ok) "basıldı (süren bildirimler kalır)" else "basılamadı"}")
-                if (ok) { clickedAt = now; h.postDelayed({ poll() }, 150); return }
+                val how = pressForClean(hit.first)
+                cleanLog("Bildirim paneli: '${hit.second}' bulundu, ${if (how != null) "basıldı ($how; süren bildirimler kalır)" else "basılamadı"}")
+                if (how != null) { presses++; clickedAt = now; h.postDelayed({ poll() }, 150); return }
             }
             if (now - t0 > ShadeClear.WAIT_MS + 300) {
                 cleanLog("Bildirim paneli: ${ShadeClear.TEXTS.joinToString(" / ") { "'$it'" }} bulunamadı (silinebilir bildirim olmayabilir) · panel kapatıldı")
-                closePanel()
+                closeShadeForClean()
                 finish(); return
             }
             h.postDelayed({ poll() }, 150)
         }
         h.postDelayed({ poll() }, 400)
+    }
+
+    /** Bildirim panelini kapatır: önce "paneli kapat" (Android 12+), olmazsa Geri. */
+    private fun closeShadeForClean() {
+        val ok = Build.VERSION.SDK_INT >= 31 && performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        if (!ok) performGlobalAction(GLOBAL_ACTION_BACK)
+    }
+
+    /**
+     * Temizlik adımlarının basışı: önce performAction (ACTION_CLICK), olmazsa düğmenin ekrandaki yerine dokunuş
+     * (dispatchGesture). Pasif (devre dışı) düğmeye basılmaz. Nasıl basıldığını döner; basılamadıysa null.
+     */
+    private fun pressForClean(n: AccessibilityNodeInfo): String? {
+        if (!nodeEnabled(n)) return null
+        if (clickNode(n)) return "performAction"
+        val r = Rect()
+        try { n.getBoundsInScreen(r) } catch (_: Exception) { return null }
+        if (r.isEmpty || r.width() <= 0 || r.height() <= 0) return null
+        val path = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
+        val gd = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build()
+        ourClickAt = System.currentTimeMillis()
+        return if (try { dispatchGesture(gd, null, null) } catch (_: Exception) { false }) "dokunuş" else null
+    }
+
+    /** Düğüm ya da basılabilir atası etkin mi (pasif "Durmaya zorla" = uygulama zaten durmuş). */
+    private fun nodeEnabled(n: AccessibilityNodeInfo): Boolean {
+        var cur: AccessibilityNodeInfo? = n
+        var d = 0
+        while (cur != null && !cur.isClickable && d < 6) { cur = cur.parent; d++ }
+        return (cur ?: n).isEnabled && n.isEnabled
+    }
+
+    /** Verilen paketlerin pencerelerindeki düğümler (metin, açıklama, kimlik, sınıf) ve düğümün kendisi. */
+    private fun cleanNodes(pkgOk: (CharSequence?) -> Boolean, max: Int = 800): List<Pair<AccessibilityNodeInfo, RecentsRead.Node>> {
+        val roots = try { windows.mapNotNull { it.root }.filter { pkgOk(it.packageName) } } catch (_: Exception) { emptyList() }
+        val out = ArrayList<Pair<AccessibilityNodeInfo, RecentsRead.Node>>()
+        fun walk(n: AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > 30 || out.size > max) return
+            val t = n.text?.toString()
+            val c = n.contentDescription?.toString()
+            val id = n.viewIdResourceName
+            val cls = n.className?.toString()
+            if (!t.isNullOrBlank() || !c.isNullOrBlank() || id != null || cls?.endsWith("TaskView") == true) out += n to RecentsRead.Node(t, c, id, cls)
+            for (k in 0 until n.childCount) walk(n.getChild(k), d + 1)
+        }
+        roots.forEach { walk(it, 0) }
+        return out
     }
 
     /** Bildirim panelindeki "Tümünü temizle" düğmesi (yalnız sistem arayüzü pencerelerinde aranır). */
@@ -5295,7 +5361,7 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     /** Tam temizlikten önce 1,5 sn vazgeçme şeridi (zorunlu: yanlış tetik vardiyayı kapatır, Martı'yı Meşgul yapar). */
-    private fun armFullClean() {
+    private fun armFullClean(what: String = "Tam temizlik") {
         val g = ++cleanGen
         val strip = cleanStrip ?: CleanStrip(this).also { cleanStrip = it }
         vibrate(40)
@@ -5310,7 +5376,7 @@ class MartiAccessibilityService : AccessibilityService() {
             // Vazgeçme şansı verilemedi: tam temizlik yapılmaz
             cleanGen++
             vibrate(300)
-            cleanLog("Tam temizlik yapılmadı: vazgeçme şeridi gösterilemedi")
+            cleanLog("$what yapılmadı: vazgeçme şeridi gösterilemedi")
             return
         }
         cleanLog("Vazgeçme şeridi gösterildi (${CleanPlan.COUNTDOWN_MS / 1000.0} sn)")
@@ -5332,6 +5398,7 @@ class MartiAccessibilityService : AccessibilityService() {
         cleanT0 = System.currentTimeMillis()
         cleaning = true
         cleanNotes.clear()
+        cleanVerdict = null
         // UYKU bayrağı en başta ve kalıcı yazılır: temizlik sırasında süreç ölse de asistan Martı'yı geri getirmez
         prefs.sleeping = true
         prefs.cleanRunningAt = cleanT0
@@ -5360,7 +5427,9 @@ class MartiAccessibilityService : AccessibilityService() {
                 }
                 CleanPlan.Step.CANCEL_ALL_NOTIFS -> { cancelNotifsForClean(); next() }
                 CleanPlan.Step.CLEAR_SHADE -> clearShade(g, next)
+                CleanPlan.Step.FORCE_STOP -> cleanForceStop(g, next)
                 CleanPlan.Step.RECENTS_CLOSE_ALL -> cleanCloseAll(g, next)
+                CleanPlan.Step.FINAL_CHECK -> cleanFinalCheck(g, next)
                 CleanPlan.Step.HOME -> {
                     performGlobalAction(GLOBAL_ACTION_HOME)
                     cleanLog("Ana ekrana dönüldü")
@@ -5531,38 +5600,264 @@ class MartiAccessibilityService : AccessibilityService() {
         return nodes[i] to how
     }
 
-    /** Son uygulamalar → "Tümünü kapat". 1,5 sn'de bulunamazsa geçilir (ardından HOME gelir). */
+    /**
+     * Son uygulamalar → "Tümünü kapat", doğrulamalı. 16.12 12:25 kaydı: düğme 0,7 sn'de bulundu / basıldı, 0,46 sn sonra
+     * HOME yapıldı, basışın işe yarayıp yaramadığına bakılmadı; sürücü "arka planda kalıyor" dedi. Artık: ekran oturana
+     * kadar beklenir ([Settle]), basılır (performAction, olmazsa dokunuş), [CleanPlan.CLOSE_ALL_VERIFY_MS] sonra ekrana
+     * yeniden bakılır; kart kaldıysa en çok [CleanPlan.CLOSE_ALL_RETRIES] kez daha basılır. Kalanlar adıyla yazılır.
+     */
     private fun cleanCloseAll(g: Int, next: () -> Unit) {
+        recentsRun(g, 1 + CleanPlan.CLOSE_ALL_RETRIES, "Son uygulamalar") { r ->
+            if (r != null && !r.clean) cleanNotes += "son uygulamalarda ${RecentsRead.describe(r)}"
+            next()
+        }
+    }
+
+    /**
+     * Son uygulamaları açar, ekranın oturmasını bekler, kart kaldıkça "Tümünü kapat"a en çok [maxPresses] kez basar.
+     * [onDone]: son okunuş (açılamadıysa null). Tam temizlik kesilirse çağrılmaz.
+     */
+    private fun recentsRun(g: Int, maxPresses: Int, tag: String, onDone: (RecentsRead.Result?) -> Unit) {
         val t0 = System.currentTimeMillis()
         ourClickAt = t0
         if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) {
-            cleanLog("Son uygulamalar açılamadı, geçildi")
-            cleanNotes += "son uygulamalar açılamadı"
-            next()
+            cleanLog("$tag: son uygulamalar açılamadı, geçildi")
+            if (tag == "Son uygulamalar") cleanNotes += "son uygulamalar açılamadı"
+            onDone(null)
             return
         }
-        cleanLog("Son uygulamalar açıldı")
-        var clickedAt = 0L
+        cleanLog("Son uygulamalar açıldı" + if (tag != "Son uygulamalar") " ($tag)" else "")
+        val settle = Settle(t0)
+        var settledAt = 0L
+        var presses = 0
+        var pressAt = 0L
+        var res: RecentsRead.Result? = null
         h.postDelayed({
-            cleanPoll(g, 150, next) {
+            cleanPoll(g, 150, { onDone(res) }) {
                 val now = System.currentTimeMillis()
-                if (clickedAt > 0L) return@cleanPoll now - clickedAt >= 500   // kapanma animasyonu
+                val nodes = cleanNodes({ isRecentsPackage(it) })
+                if (settledAt == 0L) {
+                    // Oturma imzası: son uygulamalar penceresindeki düğümler (pencere yoksa boş: oturmuş sayılmaz)
+                    val sig = if (nodes.isEmpty()) "" else "${nodes.size}|" + nodes.joinToString("|") {
+                        (it.second.text ?: "") + "/" + (it.second.desc ?: "") + "/" + (it.second.id ?: "")
+                    }.hashCode()
+                    if (!settle.feed(sig, now)) return@cleanPoll false
+                    settledAt = now
+                    cleanLog("$tag: ${settle.reason}")
+                }
+                if (pressAt > 0L && now - pressAt < CleanPlan.CLOSE_ALL_VERIFY_MS) return@cleanPoll false
+                val r = RecentsRead.read(nodes.map { it.second })
+                res = r
+                if (r.clean) {
+                    when {
+                        pressAt > 0L -> {
+                            cleanLog("$tag: 'Tümünü kapat' doğrulandı: ${if (r.empty) "'son kullanılan uygulama yok'" else "kart kalmadı"} " +
+                                "(${now - t0} ms, $presses basış)")
+                            return@cleanPoll true
+                        }
+                        r.empty -> { cleanLog("$tag: liste boş (son kullanılan uygulama yok)"); return@cleanPoll true }
+                        // Ne düğme ne kart: liste geç dolabilir, biraz daha beklenir
+                        now - settledAt > CleanPlan.CLOSE_ALL_MS -> {
+                            val pkgs = try { windows.mapNotNull { it.root?.packageName?.toString() }.distinct().joinToString(", ") } catch (_: Exception) { "?" }
+                            cleanLog("$tag: ${CloseAll.TEXTS.joinToString(" / ") { "'$it'" }} düğmesi bulunamadı " +
+                                "(${CleanPlan.CLOSE_ALL_MS / 1000.0} sn; liste boş olabilir) · pencereler: $pkgs · geçildi")
+                            return@cleanPoll true
+                        }
+                        else -> return@cleanPoll false
+                    }
+                }
+                if (presses >= maxPresses) {
+                    cleanLog("$tag: ${RecentsRead.describe(r)} · $presses basıştan sonra")
+                    return@cleanPoll true
+                }
                 val hit = findCloseAll()
                 if (hit != null) {
-                    val ok = clickNode(hit.first)
-                    cleanLog("Son uygulamalar: 'Tümünü kapat' bulundu (${hit.second}), ${if (ok) "basıldı" else "basılamadı"}")
-                    if (ok) { clickedAt = now; return@cleanPoll false }
+                    val how = pressForClean(hit.first)
+                    presses++
+                    pressAt = now
+                    cleanLog("$tag: 'Tümünü kapat' bulundu (${hit.second}), ${if (how != null) "basıldı ($how)" else "basılamadı"}" +
+                        (if (presses > 1) " · ${presses}. deneme, önceki basıştan sonra ${RecentsRead.describe(r)}" else "") + " (${now - t0} ms)")
+                    return@cleanPoll false
                 }
-                if (now - t0 > CleanPlan.CLOSE_ALL_MS + 300) {
-                    val pkgs = try { windows.mapNotNull { it.root?.packageName?.toString() }.distinct().joinToString(", ") } catch (_: Exception) { "?" }
-                    cleanLog("Son uygulamalar: ${CloseAll.TEXTS.joinToString(" / ") { "'$it'" }} düğmesi bulunamadı " +
-                        "(${CleanPlan.CLOSE_ALL_MS / 1000.0} sn; liste boş olabilir) · pencereler: $pkgs · geçildi")
-                    cleanNotes += "'Tümünü kapat' bulunamadı"
+                if (now - settledAt > CleanPlan.CLOSE_ALL_MS) {
+                    cleanLog("$tag: ${RecentsRead.describe(r)} · 'Tümünü kapat' bulunamadı")
                     return@cleanPoll true
                 }
                 false
             }
-        }, 300)
+        }, 200)
+    }
+
+    /**
+     * 16.12 kaydı: iş yokken Martı, Haritalar ve YouTube Music Ayarlar > Uygulama bilgisi > "Durmaya zorla" ile durur
+     * ([ForceStop]). Yalnız yüklü olanlar; düğme kapalıysa (zaten durmuş) atlanır. Uygulama başına en çok
+     * [ForceStop.PER_APP_MS]; [ForceStop.BUDGET_MS] aşıldıysa kalanlar atlanır. Ayarlar ekranı sonra "Tümünü kapat" ile
+     * kapanır. Tam temizlik sürerken ekran olayları işlenmez: perde, uyku ve kayıt Ayarlar'ı engellemez.
+     * Martı'nın durumu (Müsait / Meşgul) değiştirilmez; yalnız süreci durur.
+     */
+    private fun cleanForceStop(g: Int, next: () -> Unit) {
+        // 16.12 kaydı: Martı Meşgul doğrulanmadan / bilinmezken, Android Auto bağlıyken Haritalar ve YouTube Music de
+        // durmaya zorlanıyordu; plan şerit bitiminde bir kez kuruluyordu. Şimdi bu adımın başında durum yeniden okunur.
+        val (targets, skippedFs) = ForceStop.select(
+            prefs.martiPackage, martiBusy = available == false, carConnected = Car.connected == true,
+            stillIdle = cleanPlanNow().mode == CleanPlan.Mode.FULL,
+        )
+        skippedFs.forEach { cleanLog("Durmaya zorla atlandı: $it") }
+        val results = ArrayList<String>()
+        fun step(i: Int) {
+            if (g != cleanGen || !cleaning) return
+            val t = targets.getOrNull(i) ?: run {
+                cleanLog("Durmaya zorla bitti: ${results.joinToString(" · ")}")
+                next(); return
+            }
+            val (pkg, name) = t
+            fun done(r: ForceStop.Result, ms: Long) {
+                results += "$name ${r.label}"
+                cleanLog("Durmaya zorla: $name — ${r.label}" + if (ms >= 0) " ($ms ms)" else "")
+                if (r == ForceStop.Result.NO_BUTTON || r == ForceStop.Result.NO_CONFIRM || r == ForceStop.Result.NOT_OPENED) {
+                    cleanNotes += "$name durdurulamadı"
+                }
+                step(i + 1)
+            }
+            if (System.currentTimeMillis() - cleanT0 > ForceStop.BUDGET_MS) { done(ForceStop.Result.NO_TIME, -1); return }
+            val label = try {
+                packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+            } catch (_: Exception) { done(ForceStop.Result.NOT_INSTALLED, -1); return }
+            try {
+                startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                cleanLog("Durmaya zorla: $name — uygulama bilgisi açılamadı: ${e.message}")
+                done(ForceStop.Result.NOT_OPENED, -1); return
+            }
+            val t0 = System.currentTimeMillis()
+            var stage = 0          // 0: ana düğme, 1: onay, 2: doğrulama
+            var pressAt = 0L
+            var disabledSince = 0L
+            var result: ForceStop.Result? = null
+            cleanPoll(g, 150, { done(result ?: ForceStop.Result.NO_BUTTON, System.currentTimeMillis() - t0) }) {
+                val now = System.currentTimeMillis()
+                val nodes = cleanNodes({ it?.toString()?.contains("settings", true) == true }, max = 500)
+                val keys = nodes.map { (it.second.text ?: it.second.desc) to it.second.id }
+                val main = ForceStop.pickButton(keys)
+                when (stage) {
+                    0 -> {
+                        // Önceki uygulamanın sayfası hâlâ görünüyor olabilir: sayfada bu uygulamanın adı görünmeli
+                        val ready = now - t0 >= 300 && (nodes.any { it.second.text?.trim() == label } || now - t0 > 1200)
+                        if (ready && main >= 0) {
+                            if (!nodeEnabled(nodes[main].first)) {
+                                if (disabledSince == 0L) disabledSince = now
+                                if (now - disabledSince >= 450) { result = ForceStop.Result.ALREADY; return@cleanPoll true }
+                            } else {
+                                disabledSince = 0L
+                                val how = pressForClean(nodes[main].first)
+                                if (how != null) {
+                                    stage = 1; pressAt = now
+                                    cleanLog("Durmaya zorla: $name — '${keys[main].first}' basıldı ($how)")
+                                }
+                            }
+                        }
+                    }
+                    1 -> if (now - pressAt >= 250) {
+                        val c = ForceStop.pickConfirm(keys, main)
+                        if (c >= 0 && nodeEnabled(nodes[c].first)) {
+                            val how = pressForClean(nodes[c].first)
+                            if (how != null) {
+                                stage = 2; pressAt = now
+                                cleanLog("Durmaya zorla: $name — onay '${keys[c].first ?: keys[c].second}' basıldı ($how)")
+                            }
+                        } else if (main >= 0 && !nodeEnabled(nodes[main].first) && now - pressAt > 900) {
+                            // Onay penceresi çıkmadan düğme kapandı (bazı sürümler onay sormaz)
+                            result = ForceStop.Result.STOPPED; return@cleanPoll true
+                        }
+                    }
+                    else -> if (now - pressAt >= 300) {
+                        if (main >= 0 && !nodeEnabled(nodes[main].first)) { result = ForceStop.Result.STOPPED; return@cleanPoll true }
+                        if (now - pressAt > 1000) { result = ForceStop.Result.STOPPED_UNVERIFIED; return@cleanPoll true }
+                    }
+                }
+                if (now - t0 > ForceStop.PER_APP_MS) {
+                    result = when (stage) {
+                        0 -> if (nodes.isEmpty()) ForceStop.Result.NOT_OPENED else ForceStop.Result.NO_BUTTON
+                        1 -> ForceStop.Result.NO_CONFIRM
+                        else -> ForceStop.Result.STOPPED_UNVERIFIED
+                    }
+                    return@cleanPoll true
+                }
+                false
+            }
+        }
+        step(0)
+    }
+
+    /** Son kontrolün sonucu ("Temizlik bitti" satırına eklenir); son kontrol yapılmadıysa null. */
+    private var cleanVerdict: String? = null
+
+    /**
+     * 16.12 kaydı: HOME'dan önce son kontrol. Bildirim paneli açılıp kalan bildirimlerin uygulama adları, son uygulamalarda
+     * kalan kartlar kayda yazılır; kalan varsa o adım bir kez daha (hedefli) yapılır. Süre azsa atlanır.
+     */
+    private fun cleanFinalCheck(g: Int, next: () -> Unit) {
+        val el = System.currentTimeMillis() - cleanT0
+        if (el > CleanPlan.FINAL_SKIP_AFTER_MS) {
+            cleanLog("Son kontrol atlandı: süre az (${el / 100 / 10.0} sn geçti)")
+            cleanVerdict = "son kontrol yapılamadı (süre)"
+            next(); return
+        }
+        shadeCheck(g) { names, clearable ->
+            recentsRun(g, 1, "Son kontrol") { r ->
+                val v = CleanVerdict.line(names, clearable, r)
+                cleanVerdict = v
+                val cards = r?.let { if (it.clean) "0 kart" else "${maxOf(it.cards, it.names.size)} kart" + if (it.names.isNotEmpty()) " (${it.names.joinToString(", ")})" else "" } ?: "okunamadı"
+                cleanLog("Son kontrol: bildirim paneli: ${if (names.isEmpty()) "bildirim yok" else names.joinToString(", ")}" +
+                    (if (clearable) " (silinebilir var)" else "") + " · son uygulamalar: $cards · $v")
+                next()
+            }
+        }
+    }
+
+    /** Son kontrolün bildirim paneli kısmı: okur, silinebilir kaldıysa bir kez basar, yeniden okur, paneli kapatır. */
+    private fun shadeCheck(g: Int, done: (List<String>, Boolean) -> Unit) {
+        val t0 = System.currentTimeMillis()
+        ourClickAt = t0
+        if (!performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)) {
+            cleanLog("Son kontrol: bildirim paneli açılamadı")
+            done(emptyList(), false); return
+        }
+        val me = try { applicationInfo.loadLabel(packageManager).toString() } catch (_: Exception) { "" }
+        fun names(): List<String> = ShadeRead.appNames(
+            cleanNodes({ it?.toString() == "com.android.systemui" }).map { (it.second.text) to it.second.id },
+            setOf(me, "TAG Asistan", "Co-Pilot").filter { it.isNotBlank() }.toSet())
+        var pressAt = 0L
+        fun finish(n: List<String>, clearable: Boolean) {
+            closeShadeForClean()
+            h.postDelayed({ if (g == cleanGen && cleaning) done(n, clearable) }, 250)
+        }
+        cleanPoll(g, 150, {}) {
+            val now = System.currentTimeMillis()
+            if (now - t0 < 500) return@cleanPoll false
+            if (pressAt > 0L) {
+                if (now - pressAt < CleanPlan.SHADE_VERIFY_MS) return@cleanPoll false
+                val left = findShadeClear()
+                if (left != null) cleanLog("Son kontrol: '${left.second}' hâlâ görünüyor (silinebilir bildirim kaldı)")
+                finish(names(), left != null)
+                return@cleanPoll true
+            }
+            val hit = findShadeClear()
+            if (hit != null) {
+                // Hedefli tekrar: silinebilir bildirim kalmış
+                val before = names()
+                val how = pressForClean(hit.first)
+                cleanLog("Son kontrol: silinebilir bildirim kalmış (${if (before.isEmpty()) "adı okunamadı" else before.joinToString(", ")}) · " +
+                    "'${hit.second}' ${if (how != null) "yeniden basıldı ($how)" else "basılamadı"}")
+                if (how != null) { pressAt = now; return@cleanPoll false }
+                finish(before, true)
+                return@cleanPoll true
+            }
+            // Düğme yok: panel dolsun diye kısa bekleme, sonra oku
+            if (now - t0 >= 800) { finish(names(), false); return@cleanPoll true }
+            false
+        }
     }
 
     /** Vardiya "Mola" ile durur (gün açık kalır). Temizliğin EN SON adımı. */
@@ -5595,7 +5890,9 @@ class MartiAccessibilityService : AccessibilityService() {
         prefs.cleanRunningAt = 0L
         vibrate(60)
         val sec = (System.currentTimeMillis() - cleanT0) / 100 / 10.0
+        // 16.12 kaydı: son kontrolün sonucu ("tamamen temiz" / "kalan: …") da yazılır
         cleanLog("Temizlik bitti: $sec sn" + (if (cleanNotes.isEmpty()) " · bütün adımlar tamam" else " · olmayanlar: ${cleanNotes.joinToString("; ")}") +
+            " · ${cleanVerdict ?: "son kontrol yapılmadı"}" +
             " · asistan uykuda (vardiya başlatılınca döner)")
         noNotifAccessWarn()
         h.post { refreshCover() }

@@ -18,7 +18,7 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
         WHEEL, CHART, FUEL, SLIDERS, PHONE, NAV, KEYPAD, PIN, CHECK, CLOSE, SPEAKER, PLAY, STOP,
         CASH, DOWNLOAD, SHARE, TRASH, IMAGE, SHIELD, BELL, CLOCK, ROUTE, DOT,
         SUN, MOON, CLOUD, PARTLY, RAIN, SNOW, FOG, STORM, BACKSPACE, UP, LOCK, CUP,
-        SPARK, FILE, INFO, CHEVRON, BACK, ALERT, MORE, CAR, FACE,
+        SPARK, FILE, INFO, CHEVRON, BACK, ALERT, MORE, CAR, FACE, POWER,
     }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -246,6 +246,11 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
             }
             Kind.CHEVRON -> poly(c, false, 9.5f, 6f, 15.5f, 12f, 9.5f, 18f)
             Kind.BACK -> poly(c, false, 14.5f, 6f, 8.5f, 12f, 14.5f, 18f)
+            // Güç / kapat: üstü açık daire ve dikey çizgi (perdedeki acil temizlik düğmesi)
+            Kind.POWER -> {
+                c.drawArc(RectF(5f, 5.5f, 19f, 19.5f), 300f, 300f, false, stroke)
+                line(c, 12f, 3.5f, 12f, 11.5f)
+            }
             // Araç (yandan): gövde, cam ve iki teker. Araç fotoğrafı panelinde büyük çizilir
             Kind.CAR -> {
                 val p = Path()

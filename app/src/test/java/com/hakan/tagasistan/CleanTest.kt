@@ -129,7 +129,8 @@ class CleanTest {
             assertEquals(CleanPlan.Mode.LIGHT, p.mode)
             assertEquals(listOf(S.HIDE_OVERLAYS, S.STOP_FLOWS_AND_SOUND, S.CANCEL_ALL_NOTIFS, S.HOME, S.VIBRATE_SHORT), p.steps)
             // Martı, Haritalar, medya ve vardiyaya dokunulmaz; şerit yok
-            for (no in listOf(S.SET_BUSY, S.CLOSE_MAPS_NAV, S.MEDIA_PAUSE, S.RECENTS_CLOSE_ALL, S.STOP_SHIFT, S.COUNTDOWN)) assertFalse(no in p.steps)
+            for (no in listOf(S.SET_BUSY, S.CLOSE_MAPS_NAV, S.MEDIA_PAUSE, S.RECENTS_CLOSE_ALL, S.STOP_SHIFT, S.COUNTDOWN,
+                    S.FORCE_STOP, S.FINAL_CHECK)) assertFalse(no in p.steps)   // 16.12: hafif mod değişmedi
         }
         val noAccess = plan(phase = Tracker.Phase.PICKUP, notif = false)
         assertFalse(S.CANCEL_ALL_NOTIFS in noAccess.steps)
@@ -141,8 +142,14 @@ class CleanTest {
     @Test fun tamTemizlikSirasi() {
         val p = plan(available = true, nav = true, car = false, notif = true)
         assertEquals(CleanPlan.Mode.FULL, p.mode)
+        // 16.12 kaydı: Durmaya zorla → (erişimle silme) → bildirim paneli → son uygulamalar → son kontrol → HOME → Mola
         assertEquals(listOf(S.COUNTDOWN, S.STOP_FLOWS_AND_SOUND, S.HIDE_OVERLAYS, S.SET_BUSY, S.MEDIA_PAUSE, S.CLOSE_MAPS_NAV,
-            S.CANCEL_OWN_NOTIFS, S.CANCEL_ALL_NOTIFS, S.RECENTS_CLOSE_ALL, S.HOME, S.STOP_SHIFT), p.steps)
+            S.CANCEL_OWN_NOTIFS, S.FORCE_STOP, S.CANCEL_ALL_NOTIFS, S.CLEAR_SHADE, S.RECENTS_CLOSE_ALL, S.FINAL_CHECK,
+            S.HOME, S.STOP_SHIFT), p.steps)
+        // Erişim yoksa yalnız erişimle silme düşer, panel yine çalışır
+        assertEquals(listOf(S.COUNTDOWN, S.STOP_FLOWS_AND_SOUND, S.HIDE_OVERLAYS, S.SET_BUSY, S.MEDIA_PAUSE, S.CLOSE_MAPS_NAV,
+            S.CANCEL_OWN_NOTIFS, S.FORCE_STOP, S.CLEAR_SHADE, S.RECENTS_CLOSE_ALL, S.FINAL_CHECK, S.HOME, S.STOP_SHIFT),
+            plan(available = true, nav = true, car = false, notif = false).steps)
     }
 
     @Test fun tamTemizlikDegismezler() {
@@ -157,8 +164,18 @@ class CleanTest {
             assertEquals(!car, S.MEDIA_PAUSE in p.steps)             // araç bağlıyken müzik durmaz
             assertEquals(nav && !car, S.CLOSE_MAPS_NAV in p.steps)   // navigasyon görüldüyse ve araç bağlı değilse
             assertEquals(nt, S.CANCEL_ALL_NOTIFS in p.steps)
-            assertEquals(!nt, S.CLEAR_SHADE in p.steps)              // v0.9.45: erişim yoksa panelden
-            if (!nt) assertTrue(p.steps.indexOf(S.CLEAR_SHADE) < p.steps.indexOf(S.RECENTS_CLOSE_ALL))
+            // 16.12 kaydı: panel erişim olsa da olmasa da temizlenir; erişim varsa önce cancelAll
+            assertTrue(S.CLEAR_SHADE in p.steps)
+            if (nt) assertTrue(p.steps.indexOf(S.CANCEL_ALL_NOTIFS) < p.steps.indexOf(S.CLEAR_SHADE))
+            // Durmaya zorla: panelden ve son uygulamalardan ÖNCE (kalıcı bildirimler gider, Ayarlar Tümünü kapat ile kapanır)
+            assertTrue(S.FORCE_STOP in p.steps)
+            assertTrue(p.steps.indexOf(S.CANCEL_OWN_NOTIFS) < p.steps.indexOf(S.FORCE_STOP))
+            assertTrue(p.steps.indexOf(S.FORCE_STOP) < p.steps.indexOf(S.CLEAR_SHADE))
+            assertTrue(p.steps.indexOf(S.CLEAR_SHADE) < p.steps.indexOf(S.RECENTS_CLOSE_ALL))
+            // Son kontrol: son uygulamalardan sonra, HOME'dan hemen önce
+            assertEquals(p.steps.size - 3, p.steps.indexOf(S.FINAL_CHECK))
+            assertTrue(p.steps.indexOf(S.RECENTS_CLOSE_ALL) < p.steps.indexOf(S.FINAL_CHECK))
+            if (av == true) assertTrue(p.steps.indexOf(S.SET_BUSY) < p.steps.indexOf(S.FORCE_STOP))   // önce Meşgul
             assertTrue(S.CANCEL_OWN_NOTIFS in p.steps)
             assertEquals(p.steps.size, p.steps.toSet().size)
         }
@@ -175,12 +192,16 @@ class CleanTest {
     }
 
     @Test fun sureSinirlari() {
-        assertEquals(10_000L, CleanPlan.TOTAL_MS)
+        assertEquals(18_000L, CleanPlan.TOTAL_MS)
         assertEquals(1_500L, CleanPlan.COUNTDOWN_MS)
         assertEquals(5_000L, CleanPlan.BUSY_MS)
         assertEquals(1_500L, CleanPlan.CLOSE_ALL_MS)
         // Meşgul + Haritalar + Tümünü kapat en uzun halleriyle bile toplam sınırın altında
         assertTrue(CleanPlan.BUSY_MS + CleanPlan.MAPS_MS + CleanPlan.CLOSE_ALL_MS < CleanPlan.TOTAL_MS)
+        // 16.12: Durmaya zorla bütçesi bitince Tümünü kapat (3 basış + doğrulama) ve son kontrole süre kalır
+        val recentsWorst = Settle.MAX_MS + CleanPlan.CLOSE_ALL_MS + (1 + CleanPlan.CLOSE_ALL_RETRIES) * CleanPlan.CLOSE_ALL_VERIFY_MS
+        assertTrue(ForceStop.BUDGET_MS + ForceStop.PER_APP_MS + recentsWorst < CleanPlan.TOTAL_MS)
+        assertTrue(CleanPlan.FINAL_SKIP_AFTER_MS + 3_000L <= CleanPlan.TOTAL_MS)
     }
 
     // ------------------------------------------------------------------ uyku

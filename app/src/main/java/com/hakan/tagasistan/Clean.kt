@@ -93,21 +93,47 @@ object CleanPlan {
         CANCEL_ALL_NOTIFS("silinebilir bildirimler"),
         /** v0.9.45: bildirim erişimi yokken bildirim paneli açılıp "Tümünü temizle"ye basılır ([ShadeClear]). */
         CLEAR_SHADE("bildirim paneli: Tümünü temizle"),
+        /** 16.12 kaydı: iş yokken Martı, Haritalar, YouTube Music Ayarlar'dan "Durmaya zorla" ([ForceStop]). Yalnız tam mod. */
+        FORCE_STOP("durmaya zorla"),
         RECENTS_CLOSE_ALL("son uygulamalar: Tümünü kapat"),
+        /** 16.12 kaydı: HOME'dan önce bildirim paneli ve son uygulamalar yeniden okunur, kalan varsa bir kez tekrar ([CleanVerdict]). */
+        FINAL_CHECK("son kontrol"),
         HOME("ana ekran"),
         /** Vardiya "Mola" ile durur. EN SON: FGS, "Tümünü kapat" sırasında Co-Pilot sürecini korur. */
         STOP_SHIFT("vardiya: Mola"),
         VIBRATE_SHORT("kısa titreşim"),
     }
 
+    /**
+     * 16.12 kaydı: vazgeçme şeridi gerekir mi. Tam modda her zaman; hafif modda acil düğmesinden geldiyse (tek dokunuş,
+     * Geri'nin yanında: yanlışlıkla basılabilir). Bilerek yapılan üç dokunuşta hafif mod eskisi gibi hemen çalışır.
+     */
+    fun needsStrip(mode: Mode, fromButton: Boolean): Boolean = when (mode) {
+        Mode.NONE -> false
+        Mode.LIGHT -> fromButton
+        Mode.FULL -> true
+    }
+
     data class Plan(val mode: Mode, val steps: List<Step>, val why: String, val skipped: List<String> = emptyList())
 
-    /** Tam temizliğin toplam üst sınırı; aşılırsa HOME yapılıp bitirilir. */
-    const val TOTAL_MS = 10_000L
+    /**
+     * Tam temizliğin toplam üst sınırı; aşılırsa HOME yapılıp bitirilir.
+     * 16.12 kaydı: Durmaya zorla, doğrulanan Tümünü kapat ve son kontrol eklendi; olağan süre ~10 sn, bu yalnız emniyet
+     * sınırıdır (eski 10 sn sınırı Meşgul + Haritalar uzayınca Tümünü kapat'ı keserdi). Durmaya zorla kendi bütçesine
+     * uyar ([ForceStop.BUDGET_MS]), son kontrol süre azsa atlanır ([FINAL_SKIP_AFTER_MS]).
+     */
+    const val TOTAL_MS = 18_000L
     const val COUNTDOWN_MS = 1_500L
     const val BUSY_MS = 5_000L
     const val CLOSE_ALL_MS = 1_500L
     const val MAPS_MS = 2_500L
+    /** "Tümünü kapat"a bastıktan sonra ekrana yeniden bakmadan önce beklenen süre ve en çok ek deneme. */
+    const val CLOSE_ALL_VERIFY_MS = 800L
+    const val CLOSE_ALL_RETRIES = 2
+    /** Bildirim panelinde "Tümünü temizle"den sonra yeniden okuma. */
+    const val SHADE_VERIFY_MS = 600L
+    /** Tam temizliğin başından bu kadar geçtiyse son kontrol atlanır (üst sınıra takılmasın). */
+    const val FINAL_SKIP_AFTER_MS = 14_000L
 
     /**
      * [available]: true = Müsait, false = Meşgul, null = bilinmiyor (bilinmiyorken Martı'ya dokunulmaz).
@@ -150,8 +176,17 @@ object CleanPlan {
             else -> skipped += "Haritalar navigasyonu (son 10 dk'da görülmedi)"
         }
         steps += Step.CANCEL_OWN_NOTIFS
-        steps += if (hasNotifAccess) Step.CANCEL_ALL_NOTIFS else Step.CLEAR_SHADE
+        // 16.12 kaydı: "arka planda kalıyor, bildirimler temizlenmiyor". Durmaya zorla önce (kalıcı bildirimleri de gider,
+        // Ayarlar sonra Tümünü kapat ile kapanır); bildirim paneli erişim olsa da temizlenir (erişim varsa önce cancelAll);
+        // son uygulamalar doğrulanır; HOME'dan önce son kontrol.
+        steps += Step.FORCE_STOP
+        // 16.12 kaydı: durmaya zorla hedefleri adımın başında yeniden seçilir ([ForceStop.select])
+        if (carConnected) skipped += "durmaya zorla: Haritalar ve YouTube Music (araç bağlı)"
+        if (available != false) skipped += "durmaya zorla: Martı (yalnız Meşgul doğrulanırsa durur)"
+        if (hasNotifAccess) steps += Step.CANCEL_ALL_NOTIFS
+        steps += Step.CLEAR_SHADE
         steps += Step.RECENTS_CLOSE_ALL
+        steps += Step.FINAL_CHECK
         steps += Step.HOME
         steps += Step.STOP_SHIFT
         return Plan(Mode.FULL, steps, "iş yok", skipped)

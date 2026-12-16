@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.view.View
 import android.widget.LinearLayout
 import org.robolectric.RuntimeEnvironment
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.After
 import org.junit.Before
@@ -90,6 +91,7 @@ class ScreenTest {
 
     private fun cover(): Cover {
         val c = Cover(ctx, {}, {})
+        c.onQuickClean = {}   // acil (hızlı temizlik) düğmesi görünür
         c.totals = totals(1840.0, 9, 380)
         c.target = 2500.0
         c.weekDays = listOf(2210.0, 1980.0, -150.0, 2650.0, 1840.0, null, null)
@@ -269,10 +271,43 @@ class ScreenTest {
             assertTrue("$n taşıyor: $top..${top + v.height} / $hPx", top >= 0 && top + v.height <= hPx)
         }
         assertTrue("Geri düğmesi 64 dp'den küçük", c.martiForTest.height >= (64 * d).toInt() - 1)
+        assertQuick(c, wPx, hPx)
         val cards = c.cardsForTest.height / d
         assertTrue("ana kart alanı ezildi: $cards dp", cards >= minCardsDp)
         assertOrder(c, state.chat.isNotEmpty())
         assertCard(c, state, cardWhole)
+    }
+
+    /**
+     * 16.12: perdedeki acil (hızlı temizlik) düğmesi Geri'nin hemen solunda, Geri ile aynı boyda, ekranın içinde; Geri ile
+     * ve tarih / hava sütunuyla çakışmaz.
+     */
+    private fun assertQuick(c: Cover, wPx: Int, hPx: Int) {
+        val root = c.rootForTest
+        val d = ctx.resources.displayMetrics.density
+        val q = c.quickForTest
+        val g = c.martiForTest
+        // Sürücünün telefonu (384 dp) ve daha genişinde görünür; daha dar ekranda / büyük yazıda başlığı alt alta
+        // itecekse ilk o düşer (başlık taşmaz)
+        if (q.visibility != View.VISIBLE) {
+            assertTrue("acil düğmesi ${wPx / d} dp genişlikte gizlendi", wPx / d < 384f)
+            assertTrue("acil düğmesi gizli ama başlık yine alt alta", !c.headFormForTest.stacked)
+            return
+        }
+        assertTrue("acil düğmesi görünmüyor", q.width > 0 && q.height > 0)
+        assertEquals("acil düğmesi Geri ile aynı boyda değil", g.height, q.height)
+        assertTrue("acil düğmesi çok dar: ${q.width / d} dp", q.width >= (48 * d).toInt() - 1)
+        val qx = topXIn(q, root); val gx = topXIn(g, root)
+        val qy = topIn(q, root)
+        assertTrue("acil düğmesi ekran dışında: x $qx..${qx + q.width} / $wPx", qx >= 0 && qx + q.width <= wPx)
+        assertTrue("acil düğmesi ekran dışında: y $qy..${qy + q.height} / $hPx", qy >= 0 && qy + q.height <= hPx)
+        assertTrue("acil düğmesi Geri'nin solunda değil ya da çakışıyor: $qx+${q.width} > $gx", qx + q.width + (8 * d).toInt() <= gx)
+        val info = c.dateForTest.parent as View
+        if (info.parent === q.parent) {
+            val ix = topXIn(info, root)
+            assertTrue("tarih / hava sütunu acil düğmesiyle çakışıyor: ${ix + info.width} > $qx", ix + info.width <= qx)
+        }
+        assertEquals("Hızlı temizlik", q.contentDescription)
     }
 
     /**

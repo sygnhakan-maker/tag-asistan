@@ -26,6 +26,8 @@
     <queries>
         <package android:name="com.martitech.driverapp" />
         <package android:name="com.google.android.apps.maps" />
+        <!-- Hızlı temizlik: Durmaya zorla (yüklü mü) -->
+        <package android:name="com.google.android.apps.youtube.music" />
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
         <!-- Android Auto bağlı mı (Car.kt) -->

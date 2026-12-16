@@ -138,6 +138,8 @@ class Cover(
         private const val STRIP_PAD_DP = 12
         /** Dikeyde bilgi sütununun en az boyu (dp): başlık + biraz kart; altına inerse eylem yuvası 64 dp'ye iner. */
         private const val MAIN_MIN_DP = 300
+        /** Acil (hızlı temizlik) düğmesinin genişliği (dp); boyu Geri ile aynı ([Ui.TOUCH]). */
+        private const val QUICK_W_DP = 48
 
         // Duvar kâğıdı yoksa tam siyah (gece, AMOLED): uygulamanın zemini ile aynı
         private val BG_SOLID = Ui.BG
@@ -357,6 +359,42 @@ class Cover(
     }
 
     /**
+     * 16.12 sürücü isteği: "perdeye de acil butonu olsun, aynı işlevi yapsın". Geri'nin SOLUNDA küçük, yazısız, nötr renkli
+     * güç simgesi; Geri ile aynı boy (64 dp). Tek dokunuş baloncuğa üç dokunuşla aynı yolu çağırır (aynı vazgeçme şeridi,
+     * aynı CleanPlan). Hızlı temizlik ayarı kapalıyken görünmez ([quickCleanOn]).
+     */
+    var onQuickClean: (() -> Unit)? = null
+    var quickCleanOn: () -> Boolean = { true }
+    private val quickBtn = android.widget.FrameLayout(ctx).apply {
+        background = Ui.pressable(ctx, Ui.withAlpha(Ui.SURFACE2, 235), Ui.R_ACTION, Ui.withAlpha(DIM, 90), strokeDp = 1f)
+        addView(ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.POWER, DIM, 2.2f)) },
+            android.widget.FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+        contentDescription = "Hızlı temizlik"
+        visibility = View.GONE
+        isClickable = true
+        setOnClickListener { v -> guarded { quickClean(v) } }
+    }
+
+    private fun quickClean(v: View) {
+        try {
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY,
+                HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
+        } catch (_: Throwable) {}
+        onQuickClean?.invoke()
+    }
+
+    /** Acil düğmesi isteniyor mu (ayar açık); sığıp sığmadığına başlık ölçümü karar verir ([chooseHeadForm]). */
+    private var quickWanted = false
+    private fun syncQuickBtn() {
+        val want = onQuickClean != null && quickCleanOn()
+        if (want == quickWanted) return
+        quickWanted = want
+        if (!want) quickBtn.visibility = View.GONE
+        headFormSig = ""
+        headRow.requestLayout()
+    }
+
+    /**
      * Başlık tek satır: saat solda, hemen sağında iki satır (tarih / hava), Geri düğmesi (64 dp) en sağda; Geri'nin
      * yanında boş alan kalmaz. Yer darken Bugün şeridi bu sütunun üçüncü satırına iner ("₺… bugün net"). Altında tek
      * satır yağmur özeti. Hava yoksa tarih tek başına, satırın ortasında durur. Dar ekranda / büyük yazıda tarih ve hava kısalır; o da sığmazsa saatin
@@ -374,6 +412,9 @@ class Cover(
         addView(clockTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(CLOCK_H[0])))
         attachClockTaps()
         addView(headInfo, headInfoInline())
+        addView(quickBtn, LinearLayout.LayoutParams(dp(QUICK_W_DP), dp(Ui.TOUCH.toInt())).apply {
+            marginStart = dp(Ui.TOUCH_GAP.toInt())
+        })
         addView(martiBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(Ui.TOUCH.toInt())).apply {
             marginStart = dp(Ui.TOUCH_GAP.toInt())
         })
@@ -413,20 +454,33 @@ class Cover(
         if (widthPx <= 0) return
         martiBtn.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-        val fixed = maxOf(martiBtn.measuredWidth, dp(76)) + dp(GAP_DP) + dp(Ui.TOUCH_GAP.toInt())
-        var room = (widthPx - clockWidth(wantClock) - fixed) / density - 2f
         val hasW = weatherTv.visibility == View.VISIBLE
         val icon = 15f + 5f
         fun wd(s: String) = dateTv.paint.measureText(s) / density
         fun ww(s: String) = if (hasW) weatherTv.paint.measureText(s) / density + icon else 0f
-        var form = CoverPlan.headForm(room, wd(dateFull), wd(dateShort), ww(weatherFull), ww(weatherShort))
-        headClockCap = CoverPlan.CLOCK_FULL
-        if (form.stacked && wantClock < CoverPlan.CLOCK_TIGHT) {
-            // Alt alta düzene dönmeden önce: saat sıkı boya inerse tek satır kurtulur mu?
-            val room2 = (widthPx - clockWidth(CoverPlan.CLOCK_TIGHT) - fixed) / density - 2f
-            val f2 = CoverPlan.headForm(room2, wd(dateFull), wd(dateShort), ww(weatherFull), ww(weatherShort))
-            if (!f2.stacked) { form = f2; room = room2; headClockCap = CoverPlan.CLOCK_TIGHT }
+        // (biçim, bilgi sütununa kalan dp, saat sınırı); [withQuick]: acil düğmesi de satırda
+        fun choose(withQuick: Boolean): Triple<CoverPlan.HeadForm, Float, Int> {
+            val fixed = maxOf(martiBtn.measuredWidth, dp(76)) + dp(GAP_DP) + dp(Ui.TOUCH_GAP.toInt()) +
+                (if (withQuick) dp(QUICK_W_DP) + dp(Ui.TOUCH_GAP.toInt()) else 0)
+            val room = (widthPx - clockWidth(wantClock) - fixed) / density - 2f
+            val form = CoverPlan.headForm(room, wd(dateFull), wd(dateShort), ww(weatherFull), ww(weatherShort))
+            if (form.stacked && wantClock < CoverPlan.CLOCK_TIGHT) {
+                // Alt alta düzene dönmeden önce: saat sıkı boya inerse tek satır kurtulur mu?
+                val room2 = (widthPx - clockWidth(CoverPlan.CLOCK_TIGHT) - fixed) / density - 2f
+                val f2 = CoverPlan.headForm(room2, wd(dateFull), wd(dateShort), ww(weatherFull), ww(weatherShort))
+                if (!f2.stacked) return Triple(f2, room2, CoverPlan.CLOCK_TIGHT)
+            }
+            return Triple(form, room, CoverPlan.CLOCK_FULL)
         }
+        var c = choose(quickWanted)
+        // 16.12: acil düğmesi başlığı alt alta düzene itiyorsa (dar ekran / büyük yazı) ilk o düşer; başlık taşmaz
+        val quickShown = quickWanted && !(c.first.stacked && !choose(false).first.stacked)
+        if (quickWanted && !quickShown) c = choose(false)
+        val qv = if (quickShown) View.VISIBLE else View.GONE
+        if (quickBtn.visibility != qv) quickBtn.visibility = qv
+        val form = c.first
+        val room = c.second
+        headClockCap = c.third
         applyClockLevel(maxOf(fit.clock, headClockCap))
         applyHeadForm(form)
         // "Bugün net" satırı: sütuna sığan en uzun biçim (alt alta düzende bütün genişlik onun)
@@ -434,10 +488,11 @@ class Cover(
         val th = todayHeadForms.firstOrNull { android.text.Layout.getDesiredWidth(it, todayHeadTv.paint) <= lineRoom }
             ?: todayHeadForms.lastOrNull() ?: ""
         if (todayHeadTv.text.toString() != th.toString()) todayHeadTv.text = th
-        val sig = "$headForm|$hasW|$headClockCap"
+        val sig = "$headForm|$hasW|$headClockCap|$quickWanted|$quickShown"
         if (sig != headFormSig) {
             headFormSig = sig
             Recorder.log(ctx, "PERDE", "Başlık biçimi: " + (if (headForm.stacked) "alt alta (tek satıra sığmadı)" else "tek satır") +
+                (if (quickWanted && !quickShown) " · acil düğmesi sığmadı, gizlendi" else "") +
                 (if (headForm.dateShort) " · kısa tarih" else "") + (if (headForm.weatherShort) " · hava yalnız derece" else "") +
                 (if (headClockCap > wantClock) " · saat küçük" else "") +
                 " (bilgi sütununa ${room.toInt()} dp)")
@@ -1139,6 +1194,7 @@ class Cover(
     internal val todayForTest: View get() = todayStrip
     internal val chatForTest: View get() = chatBox
     internal val martiForTest: View get() = martiBtn
+    internal val quickForTest: View get() = quickBtn
     internal val todayHeadForTest: View get() = todayHeadTv
     internal val cardsForTest: View get() = scroll
     internal val headerForTest: View get() = header
@@ -1376,7 +1432,7 @@ class Cover(
         if (View.MeasureSpec.getMode(hs) == View.MeasureSpec.UNSPECIFIED) { col.measureNow(ws, hs); return }
         val key = listOf(View.MeasureSpec.getSize(ws), View.MeasureSpec.getSize(hs), lastSig, codeOpen, wantClock,
             chatCount, wantWeek, wantGross, wantPano, wantStrip, sideTodayOff, dateFull, weatherTv.visibility, weatherFull,
-            rainTv.text, todayHeadForms.firstOrNull() ?: "", ctx.resources.configuration.fontScale).joinToString("|")
+            rainTv.text, todayHeadForms.firstOrNull() ?: "", ctx.resources.configuration.fontScale, quickWanted).joinToString("|")
         if (key == fitKey) { col.measureNow(ws, hs); return }
         fitKey = key
         resetFlex()
@@ -1698,6 +1754,7 @@ class Cover(
 
 
     fun render(s: State) {
+        syncQuickBtn()
         updateClock()
         if (selfieOpen) return
         cardActions = s.cardButtons
