@@ -98,4 +98,58 @@ class CoverPlanTest {
         assertEquals(CoverPlan.CLOCK_TIGHT, CoverPlan.shrink(CoverPlan.Fit(false, 4, 1, false), false, 0, false)!!.clock)
         assertEquals(null, CoverPlan.shrink(CoverPlan.Fit(false, 1, 2, false), false, 1, false))
     }
+
+    @Test fun baslikBicimi() {
+        // Yer var: uzun tarih ve uzun hava, tek satır
+        assertEquals(CoverPlan.HeadForm(false, false, false), CoverPlan.headForm(140f, 127f, 70f, 118f, 40f))
+        // Yalnız hava sığmıyor: hava dereceye iner, tarih uzun kalır
+        assertEquals(CoverPlan.HeadForm(false, false, true), CoverPlan.headForm(130f, 127f, 70f, 150f, 40f))
+        // Yalnız tarih sığmıyor: kısa tarih
+        assertEquals(CoverPlan.HeadForm(false, true, false), CoverPlan.headForm(120f, 127f, 70f, 118f, 40f))
+        // Kısası da sığmıyor: eski alt alta düzen, uzun biçimler
+        assertEquals(CoverPlan.HeadForm(true, false, false), CoverPlan.headForm(60f, 165f, 91f, 150f, 40f))
+        // Hava yok (0): yalnız tarihe bakılır
+        assertEquals(CoverPlan.HeadForm(false, false, false), CoverPlan.headForm(130f, 127f, 70f, 0f, 0f))
+        assertEquals(CoverPlan.HeadForm(true, false, false), CoverPlan.headForm(50f, 127f, 70f, 0f, 0f))
+    }
+
+    @Test fun kartSatirDusmeSirasi() {
+        val r = CoverPlan.Row.values()
+        // Teklif: not → adresler (satır satır) → yol çubuğu → ücret satırı; geri sayım ve karar listede yok
+        assertEquals(listOf(CoverPlan.Row.NOTE, CoverPlan.Row.ADDRESS, CoverPlan.Row.ADDRESS, CoverPlan.Row.LEGS, CoverPlan.Row.FARE, CoverPlan.Row.SCALE, CoverPlan.Row.PAD, CoverPlan.Row.HERO),
+            CoverPlan.dropOrder(offer = true, addressLines = 2))
+        // İş: not → adresler → en son etiket satırı
+        assertEquals(listOf(CoverPlan.Row.NOTE, CoverPlan.Row.ADDRESS, CoverPlan.Row.CAPTION, CoverPlan.Row.HEAD, CoverPlan.Row.PAD), CoverPlan.dropOrder(false, 1))
+        assertEquals(listOf(CoverPlan.Row.NOTE, CoverPlan.Row.CAPTION, CoverPlan.Row.HEAD, CoverPlan.Row.PAD), CoverPlan.dropOrder(false, 0))
+        assertFalse(CoverPlan.dropOrder(true, 0).contains(CoverPlan.Row.HEAD))
+        assertFalse(CoverPlan.dropOrder(false, 3).contains(CoverPlan.Row.SCALE))
+        assertFalse(CoverPlan.dropOrder(false, 3).contains(CoverPlan.Row.HERO))
+        assertEquals(9, r.size)
+    }
+
+    @Test fun boslukPaylasimi() {
+        val room = CoverPlan.WEEK_BARS_MAX_DP - CoverPlan.WEEK_BARS_DP
+        // Az boşluk: hepsi çubuklara
+        assertEquals(CoverPlan.Spread(30f, 0f, 0f), CoverPlan.spread(30f, room, 3, 4))
+        // Çubuk üst sınırı 110 dp; artan satır aralarına (her biri en çok 24), kalanı iç kenarlara
+        val s = CoverPlan.spread(200f, room, 3, 4)
+        assertEquals(room, s.bars, 0.01f); assertEquals(CoverPlan.FLEX_GAP_MAX_DP, s.gap, 0.01f)
+        assertEquals(200f, s.bars + s.gap * 3 + s.pad * 4, 0.01f)
+        // Çubuk yok (iş kartı): satır araları eşit açılır, toplam hep boşluk kadar
+        val k = CoverPlan.spread(60f, 0f, 4, 2)
+        assertEquals(0f, k.bars, 0.01f); assertEquals(15f, k.gap, 0.01f); assertEquals(0f, k.pad, 0.01f)
+        // Aralık yoksa hepsi iç kenara; eksi boşluk sıfır sayılır
+        assertEquals(CoverPlan.Spread(0f, 0f, 20f), CoverPlan.spread(40f, 0f, 0, 2))
+        assertEquals(CoverPlan.Spread(0f, 0f, 0f), CoverPlan.spread(-5f, room, 3, 4))
+    }
+
+    @Test fun yazismaKimSutunuVeSatir() {
+        assertEquals(48f, CoverPlan.chatWhoWidth(22f), 0.01f)      // "Sen": en az 48 dp
+        assertEquals(61f, CoverPlan.chatWhoWidth(61f), 0.01f)      // büyük yazıda "Yolcu" kesilmez
+        assertEquals(96f, CoverPlan.chatWhoWidth(140f), 0.01f)
+        // Yalnız en yeni satır ve yolcununsa iki satır
+        assertEquals(2, CoverPlan.chatMaxLines(3, 4, mine = false))
+        assertEquals(1, CoverPlan.chatMaxLines(3, 4, mine = true))
+        assertEquals(1, CoverPlan.chatMaxLines(1, 4, mine = false))
+    }
 }

@@ -117,27 +117,108 @@ class ScreenTest {
         ),
     )
 
+    private val idleState = Cover.State(caption = "Durum", big = "Müsait · teklif bekleniyor", idle = true, shortcuts = buttons)
+
     @Test fun perdeTeklifKarli() {
-        val c = cover()
-        c.render(offerState(Verdict.Level.GOOD, 402.0, 25.4, 0.6f))
-        ShadowLooper.idleMainLooper()
-        assertPainted(draw(c.rootForTest, "perde_teklif_karli", 786, 1704))
+        assertInside(cover(), 786, 1704, "perde_teklif_karli", 200, offerState(Verdict.Level.GOOD, 402.0, 25.4, 0.6f))
     }
 
     @Test fun perdeTeklifZarar() {
-        val c = cover()
-        c.render(offerState(Verdict.Level.BAD, 88.0, 9.1, null).let {
+        assertInside(cover(), 786, 1704, "perde_teklif_zarar", 200, offerState(Verdict.Level.BAD, 88.0, 9.1, null).let {
             it.copy(glance = it.glance!!.copy(pickupKm = 6.8, pickupFar = true))
         })
-        ShadowLooper.idleMainLooper()
-        assertPainted(draw(c.rootForTest, "perde_teklif_zarar", 786, 1704))
     }
 
     @Test fun perdeBekleme() {
         val c = cover()
-        c.render(Cover.State(caption = "Durum", big = "Müsait · teklif bekleniyor", idle = true, shortcuts = buttons))
-        ShadowLooper.idleMainLooper()
-        assertPainted(draw(c.rootForTest, "perde_bekleme", 786, 1704))
+        assertInside(c, 786, 1704, "perde_bekleme", 60, idleState)
+        // Hava yokken tarih tek satır, saatin yanında ve düşeyde ortada
+        val date = c.dateForTest; val clock = c.clockForTest
+        val mid = topIn(date, c.rootForTest) + date.height / 2
+        val cmid = topIn(clock, c.rootForTest) + clock.height / 2
+        assertTrue("tarih saatin ortasında değil: $mid / $cmid", Math.abs(mid - cmid) <= 6)
+        assertIdle(c)
+    }
+
+    /** Bekleme: durum tek satır ve en az 20 sp; haftalık çubuklar 56–110 dp; Geri'nin yanı boş değil. */
+    private fun assertIdle(c: Cover) {
+        val d = ctx.resources.displayMetrics.density
+        val sd = ctx.resources.displayMetrics.scaledDensity
+        val status = c.cardTextsForTest[8]
+        assertTrue("durum yazısı görünmüyor", shown(status, c.rootForTest) && status.height > 0)
+        assertTrue("durum yazısı tek satır değil", status.lineCount == 1)
+        assertTrue("durum yazısı 20 sp'den küçük: ${status.textSize / sd}", status.textSize / sd >= 19.9f)
+        // Net tutar tek yerde: ana kartta tutar yok
+        assertTrue("beklemede ana kartta tutar var", !shown(c.cardTextsForTest[7], c.rootForTest))
+        val bars = c.weekBarsForTest
+        if (shown(bars, c.rootForTest)) assertTrue("haftalık çubuk boyu ${bars.height / d} dp", bars.height / d in 55f..111f)
+        if (!c.headFormForTest.stacked) {
+            // Tarih saatin hemen sağında başlar (arada 12 dp), Geri'ye kadar olan yer bilgi sütununundur
+            val gap = (topXIn(c.dateForTest, c.rootForTest) - (topXIn(c.clockForTest, c.rootForTest) + c.clockForTest.width)) / d
+            assertTrue("saat ile tarih arası $gap dp", gap in 10f..14f)
+        }
+    }
+
+    private fun topXIn(v: View, root: View): Int {
+        var x = 0; var c: View? = v
+        while (c != null && c !== root) { x += c.left; c = c.parent as? View }
+        return x
+    }
+
+    // ---- sürücünün telefonu: 384x832 dp, üstte durum çubuğu, altta 14 dp hareket çubuğu
+
+    private fun phone(weather: Boolean = true): Cover {
+        if (weather) rainyWeather()
+        val c = cover()
+        applyInsets(c, 37, 14)
+        return c
+    }
+
+    @Test @Config(qualifiers = "w384dp-h832dp-xhdpi")
+    fun perdeTelefonBekleme() {
+        val c = phone()
+        assertInside(c, 768, 1664, "perde_telefon_bekleme", 60, idleState, weather = true)
+        assertIdle(c)
+        assertTrue("beklerken saat küçüldü", c.clockLevelForTest == CoverPlan.CLOCK_FULL)
+        assertTrue("başlık tek satır değil", !c.headFormForTest.stacked)
+    }
+
+    @Test @Config(qualifiers = "w384dp-h832dp-xhdpi")
+    fun perdeTelefonTeklif() {
+        val c = phone()
+        assertInside(c, 768, 1664, "perde_telefon_teklif", 200, offerState(Verdict.Level.GOOD, 402.0, 25.4, 0.6f), weather = true)
+        assertTrue("teklifte satır düştü", c.droppedRowsForTest == 0)
+    }
+
+    @Test @Config(qualifiers = "w384dp-h832dp-xhdpi")
+    fun perdeTelefonTeklifHavasiz() {
+        val c = phone(weather = false)
+        assertInside(c, 768, 1664, "perde_telefon_teklif_havasiz", 200, offerState(Verdict.Level.OK, 260.0, 19.0, 0.3f))
+        assertTrue("teklifte satır düştü", c.droppedRowsForTest == 0)
+    }
+
+    @Test @Config(qualifiers = "w384dp-h832dp-xhdpi")
+    fun perdeTelefonYolcuya() {
+        val c = phone()
+        assertInside(c, 768, 1664, "perde_telefon_yolcuya", 150, weather = true)
+    }
+
+    /** Yolcunun son mesajı uzunsa iki satıra çıkar; kart yine kesilmez (gerekirse alttan satır düşer). */
+    @Test @Config(qualifiers = "w384dp-h832dp-xhdpi")
+    fun perdeTelefonUzunMesaj() {
+        val c = phone()
+        val st = pickupState.copy(chat = listOf("Sen: Merhaba, 6 dakika içinde oradayım", "Yolcu: Tamam",
+            "Yolcu: Migros'un önündeyim, mavi montlu, yanımda iki büyük valiz var acele etmeyin"))
+        assertInside(c, 768, 1664, "perde_telefon_uzun_mesaj", 150, st, weather = true)
+    }
+
+    /** Durum değişip geri gelince (yeni mesaj, yeni teklif) sıra ve satırlar yerinde: düşen satır geri gelir. */
+    @Test @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun perdeSatirDusupGeriGelir() {
+        val c = realCover(1.3f, 24, 48, weather = true)
+        assertInside(c, 720, 1280, "perde_satir_dustu", 60, offerState(Verdict.Level.GOOD, 402.0, 25.4, 0.6f), weather = true)
+        assertTrue("dar ekranda satır düşmedi", c.droppedRowsForTest > 0)
+        RuntimeEnvironment.setFontScale(1f)
     }
 
     private val pickupState = Cover.State(
@@ -152,6 +233,13 @@ class ScreenTest {
         ),
     )
 
+    /** Görünüm ve köke kadar bütün ataları görünür mü (kök pencereye bağlı olmadığı için View.isShown kullanılamaz). */
+    private fun shown(v: View, root: View): Boolean {
+        var c: View? = v
+        while (c != null) { if (c.visibility != View.VISIBLE) return false; if (c === root) return true; c = c.parent as? View }
+        return false
+    }
+
     /** Görünümün kök içindeki üst kenarı (piksel). */
     private fun topIn(v: View, root: View): Int {
         var y = 0; var c: View? = v
@@ -164,7 +252,7 @@ class ScreenTest {
      * ana kartın (para / karar) alanı da ezilmemiş.
      */
     private fun assertInside(c: Cover, wPx: Int, hPx: Int, name: String, minCardsDp: Int,
-                             state: Cover.State = pickupState, weather: Boolean = false) {
+                             state: Cover.State = pickupState, weather: Boolean = false, cardWhole: Boolean = true) {
         c.render(state)
         ShadowLooper.idleMainLooper()
         val bmp = draw(c.rootForTest, name, wPx, hPx)
@@ -183,6 +271,70 @@ class ScreenTest {
         assertTrue("Geri düğmesi 64 dp'den küçük", c.martiForTest.height >= (64 * d).toInt() - 1)
         val cards = c.cardsForTest.height / d
         assertTrue("ana kart alanı ezildi: $cards dp", cards >= minCardsDp)
+        assertOrder(c, state.chat.isNotEmpty())
+        assertCard(c, state, cardWhole)
+    }
+
+    /**
+     * Dikey sıra: kart → Bugün → yazışma → eylem yuvası (yazışma düğmelerin hemen üstünde). Yatayda Bugün yan
+     * sütunda olduğu için yalnız "yazışma kartın altında" denetlenir.
+     */
+    private fun assertOrder(c: Cover, chat: Boolean) {
+        val root = c.rootForTest
+        val d = ctx.resources.displayMetrics.density
+        val cardsBottom = topIn(c.cardsForTest, root) + c.cardsForTest.height
+        val dockTop = topIn(c.dockForTest, root)
+        val today = c.todayForTest
+        val inMain = today.visibility == View.VISIBLE && today.parent === c.cardsForTest.parent
+        var floor = cardsBottom
+        if (inMain) {
+            val top = topIn(today, root)
+            assertTrue("Bugün kartın üstünde: $top < $cardsBottom", top >= cardsBottom)
+            // Bloklar arası tam 12 dp
+            assertTrue("kart–Bugün arası 12 dp değil: ${(top - cardsBottom) / d}", Math.abs((top - cardsBottom) / d - 12f) <= 1f)
+            floor = top + today.height
+            assertTrue("Bugün yuvanın altında", floor <= dockTop)
+        }
+        if (chat) {
+            val top = topIn(c.chatForTest, root)
+            assertTrue("sıra bozuk: Bugün altı $floor > yazışma üstü $top", floor <= top)
+            if (c.chatForTest.parent === c.dockForTest.parent?.parent || inMain)
+                assertTrue("sıra bozuk: yazışma altı ${top + c.chatForTest.height} > yuva üstü $dockTop", top + c.chatForTest.height <= dockTop)
+        }
+    }
+
+    /**
+     * Ana kart düz çizgiyle kesilmiyor: kart görünümün içinde bitiyor, görünen yazıları "…" ile kısalmamış
+     * (adres satırları hariç: onlar bilerek satır satır düşer). Geri sayım varsa çubuğu kartın üstünde ve görünür.
+     */
+    private fun assertCard(c: Cover, state: Cover.State, whole: Boolean) {
+        val root = c.rootForTest
+        val d = ctx.resources.displayMetrics.density
+        val card = c.mainCardForTest
+        val view = c.cardsForTest
+        val viewTop = topIn(view, root)
+        assertTrue("ana kart görünmüyor", card.visibility == View.VISIBLE && card.height > 0)
+        if (whole) {
+            assertTrue("ana kart kesiliyor: kart ${card.height / d} dp, alan ${view.height / d} dp", card.height <= view.height + 1)
+            // Kart alanı boş kalmıyor: kart Bugün şeridine kadar uzanıyor (sahipsiz boşluk yok)
+            if (state.extra.isBlank() && !state.idle)
+                assertTrue("kartın altında boşluk: ${(view.height - card.height) / d} dp", view.height - card.height <= (6 * d).toInt())
+        }
+        c.cardTextsForTest.filter { shown(it, root) && it.height > 0 }.forEach { t ->
+            val top = topIn(t, root)
+            if (whole) assertTrue("kart yazısı görünümün dışında: ${t.text}", top >= viewTop && top + t.height <= viewTop + view.height + 1)
+            val l = t.layout
+            // Etiket satırı yalnız "kart bütün" denetlenen ekranlarda (320 dp + 1,3 yazıda etiket dar kalıyor)
+            if (l != null && (whole || t !== c.cardTextsForTest[12])) for (i in 0 until l.lineCount)
+                assertTrue("kart yazısı kesildi: ${t.text}", l.getEllipsisCount(i) == 0)
+        }
+        if (state.glance?.countdown != null) {
+            val bar = c.countBarForTest
+            val top = topIn(bar, root)
+            assertTrue("geri sayım görünmüyor", shown(bar, root) && bar.height > 0 && bar.width > 0)
+            assertTrue("geri sayım görünümün dışında: $top", top >= viewTop && top + bar.height <= viewTop + view.height)
+            assertTrue("geri sayım kartın üstünde değil: ${(top - topIn(card, root)) / d} dp", top - topIn(card, root) <= (64 * d).toInt())
+        } else assertTrue("geri sayım yokken çubuk görünüyor", !shown(c.countBarForTest, root))
     }
 
     /**
@@ -217,7 +369,23 @@ class ScreenTest {
 
     @Test @Config(qualifiers = "w320dp-h568dp-xhdpi")
     fun perdeKucukTelefon() {
-        assertInside(cover(), 640, 1136, "perde_kucuk_telefon", 100)
+        val c = cover()
+        assertInside(c, 640, 1136, "perde_kucuk_telefon", 100)
+        // 320 dp genişlikte başlık alt alta düzene düşmez: saat küçülür, tarih kısalır, tek satır kalır
+        assertTrue("başlık alt alta", !c.headFormForTest.stacked)
+        assertTrue("tarih kısalmadı", c.headFormForTest.dateShort)
+    }
+
+    /** Yatay çevirip geri gelince sıra bozulmaz: Bugün yine yazışmanın üstünde, yazışma düğmelerin hemen üstünde. */
+    @Test fun perdeDonupGeriGelinceSiraAyni() {
+        val c = cover()
+        assertInside(c, 786, 1704, "perde_donmeden_once", 150)
+        draw(c.rootForTest, "perde_dondu_yatay", 1704, 786)
+        draw(c.rootForTest, "perde_dondu_yatay", 1704, 786)
+        assertTrue("yatayda Bugün yan sütuna geçmedi", c.todayForTest.parent !== c.chatForTest.parent)
+        draw(c.rootForTest, "perde_dondu_geri", 786, 1704)
+        assertInside(c, 786, 1704, "perde_dondu_geri", 150)
+        assertTrue("Bugün bilgi sütununa dönmedi", c.todayForTest.parent === c.chatForTest.parent)
     }
 
     @Test @Config(qualifiers = "w360dp-h640dp-xhdpi")
@@ -247,7 +415,7 @@ class ScreenTest {
 
     @Test fun perdeGercekBeklemeHava() {
         val c = realCover(1f, 36, 48, weather = true)
-        assertInside(c, 786, 1704, "perde_gercek_bekleme_hava", 120,
+        assertInside(c, 786, 1704, "perde_gercek_bekleme_hava", 60,
             Cover.State(caption = "Durum", big = "Müsait · teklif bekleniyor", idle = true, shortcuts = buttons), weather = true)
         // Uzun ekranda beklerken saat tam boyda kalır
         assertTrue("beklerken saat küçüldü", c.clockLevelForTest == CoverPlan.CLOCK_FULL)
@@ -255,7 +423,7 @@ class ScreenTest {
 
     @Test fun perdeGercekBeklemeBuyukYazi() {
         val c = realCover(1.3f, 48, 48, weather = true)
-        assertInside(c, 786, 1704, "perde_gercek_bekleme_yazi13", 120,
+        assertInside(c, 786, 1704, "perde_gercek_bekleme_yazi13", 60,
             Cover.State(caption = "Durum", big = "Müsait · teklif bekleniyor", idle = true, shortcuts = buttons), weather = true)
     }
 
@@ -281,7 +449,9 @@ class ScreenTest {
     @Test @Config(qualifiers = "w320dp-h568dp-xhdpi")
     fun perdeGercekKucukTelefon() {
         val c = realCover(1.3f, 24, 48, weather = false)
+        // En uç durum (320x568, yazı 1,3, gezinme çubuğu 48 dp): kart ad + tutara iner ama yine kesilmez
         assertInside(c, 640, 1136, "perde_gercek_kucuk_yazi13", 40)
+        assertTrue("dar ekranda satır düşmedi", c.droppedRowsForTest > 0)
     }
 
     @Test @Config(qualifiers = "w852dp-h393dp-xhdpi")

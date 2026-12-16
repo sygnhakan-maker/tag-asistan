@@ -71,7 +71,12 @@ object MapsScreen {
 
 object RouteCheck {
     /** Sonuç: [ok] değilse [why] sürücüye ve kayda yazılır. */
-    data class Result(val ok: Boolean, val why: String = "")
+    /**
+     * [compared]: rota gerçekten bir şeyle (mesafe ya da sokak) karşılaştırıldı. 16.12 kaydı (03:21): Martı'nın mesafesi
+     * okunamadığında karşılaştırma yapılmadan "doğrulandı" yazılıyordu; artık kayda "karşılaştırılamadı" yazılır
+     * (akış davranışı aynı: [ok] yine true).
+     */
+    data class Result(val ok: Boolean, val why: String = "", val compared: Boolean = true)
 
     private fun fmt(v: Double) = String.format(java.util.Locale("tr", "TR"), "%.1f", v)
 
@@ -127,13 +132,21 @@ object RouteCheck {
     fun check(martiKm: Double?, mapsKm: Double?, hedef: String, prevHedef: String, fresh: Boolean, martiAddr: String = ""): Result {
         if (hedef.isNotBlank() && prevHedef.isNotBlank() && norm(hedef) == norm(prevHedef))
             return Result(false, "Haritalar önceki adresi gösteriyor ($hedef)")
-        if (martiKm == null || mapsKm == null) return Result(true)
+        if (martiKm == null || mapsKm == null) return Result(true, compared = false)
         if (sameStreet(martiAddr, hedef)) return Result(true)
         val s = slack(martiKm)
         if (mapsKm > martiKm + s) return Result(false, "Haritalar ${fmt(mapsKm)} km gösteriyor, Martı ${fmt(martiKm)} km diyor")
         if (fresh && mapsKm < martiKm - s) return Result(false, "Haritalar ${fmt(mapsKm)} km gösteriyor, Martı ${fmt(martiKm)} km diyor")
         return Result(true)
     }
+
+    /**
+     * 16.12 kaydı (03:21, "Uzak Eşleşme Bonusu"lu iş): Martı panelinde alış mesafesi okunamadı ("Martı: ? km"), rota
+     * hiçbir şeyle karşılaştırılmadı. Alış bacağında panelin mesafesi ([legKm]) yoksa kabul edilen teklifin alış mesafesi
+     * ([offerPickupKm]) yedek olarak kullanılır. Varış bacağında teklifin alış mesafesi anlamsızdır: kullanılmaz.
+     */
+    fun martiKm(legKm: Double?, offerPickupKm: Double?, drop: Boolean): Double? =
+        legKm ?: offerPickupKm?.takeIf { !drop && it > 0.0 }
 }
 
 /**

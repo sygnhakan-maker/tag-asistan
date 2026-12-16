@@ -22,6 +22,8 @@ class Speaker(
     private val rate: () -> Float = { 1.4f },
     /** true = gizli mod: konuşma yerine bildirim sesi çalınır (yolcu duymasın). */
     private val quiet: () -> Boolean = { false },
+    /** true = uyku (temizlik modu): hiçbir şey söylenmez, ses çalınmaz ([always] olsa da). */
+    private val muted: () -> Boolean = { false },
 ) : TextToSpeech.OnInitListener {
     private val appCtx = context.applicationContext
     private val tts = TextToSpeech(context.applicationContext, this)
@@ -134,6 +136,14 @@ class Speaker(
         text: String, onDone: (() -> Unit)? = null, always: Boolean = false, chime: Boolean = false,
         tone: Tones.Kind = Tones.Kind.NOTIFY,
     ) {
+        // v0.9.43 hızlı temizlik: uykuda ya da temizliğin hemen ardından (bekleyen gecikmeli konuşmalar) susulur.
+        // Tek nokta burası: servisteki bütün say çağrıları buradan geçer.
+        val asleep = !Sleep.allowed(Sleep.Act.SPEAK, muted())
+        if (asleep || System.currentTimeMillis() < silentUntil) {
+            Recorder.log(appCtx, "TEMİZLİK", (if (asleep) "Uykuda söylenmedi: " else "Temizlik sonrası söylenmedi: ") + text)
+            onDone?.let { main.post(it) }
+            return
+        }
         if (!always && quiet()) {
             lastQuiet = text
             if (chime) {
@@ -164,6 +174,28 @@ class Speaker(
         }
         // Güvenlik: motor bitişi bildirmezse de ses eski haline dönsün
         main.postDelayed({ endLoud(n) }, 30_000)
+    }
+
+    private var silentUntil = 0L
+
+    /**
+     * Hızlı temizlik: süren konuşmayı keser, yükseltilen sesi ve ses odağını hemen geri verir. Bekleyen bitiş geri
+     * çağrıları ÇALIŞMAZ (kesilen konuşmanın ardından yeni iş başlamasın). [silentMs] boyunca yeni konuşma da
+     * söylenmez (gecikmeyle kurulmuş konuşmalar).
+     */
+    fun stop(silentMs: Long = 0L) {
+        if (silentMs > 0L) silentUntil = System.currentTimeMillis() + silentMs
+        pending = null
+        synchronized(callbacks) { callbacks.clear() }
+        try { tts.stop() } catch (_: Exception) {}
+        speaking = 0
+        try {
+            if (savedVolume >= 0 && am.getStreamVolume(AudioManager.STREAM_MUSIC) == raisedTo) {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, savedVolume, 0)
+            }
+        } catch (_: Exception) {}
+        savedVolume = -1; raisedTo = -1
+        try { am.abandonAudioFocusRequest(focusReq) } catch (_: Exception) {}
     }
 
     fun shutdown() {

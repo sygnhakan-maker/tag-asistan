@@ -38,6 +38,24 @@ class Prefs(private val context: Context) {
         get() = sp.getString("martiLine", Chat.MARTI_LINE) ?: Chat.MARTI_LINE
         set(v) = sp.edit().putString("martiLine", v).apply()
 
+    // --- Hızlı temizlik (v0.9.43)
+    /** Baloncuğa / perdedeki saate üç dokunuşla hızlı temizlik. Sürücünün isteğiyle varsayılan AÇIK. */
+    var quickClean: Boolean
+        get() = sp.getBoolean("quickClean", true)
+        set(v) = sp.edit().putBoolean("quickClean", v).apply()
+    /**
+     * Uyku (temizlik modu): tam temizliğin başında yazılır, her vardiya başlangıcında silinir. Kalıcıdır: servis ya da
+     * süreç yeniden başlasa da asistan Martı'yı öne almaz, konuşmaz, araç kartı göndermez. commit(): süreç hemen
+     * ölse de yazılmış olsun.
+     */
+    var sleeping: Boolean
+        get() = sp.getBoolean("sleeping", false)
+        set(v) { sp.edit().putBoolean("sleeping", v).commit() }
+    /** Süren tam temizliğin başladığı an (0 = temizlik sürmüyor). Servis yeniden başlarsa yarım kalan temizlik buradan anlaşılır. */
+    var cleanRunningAt: Long
+        get() = sp.getLong("cleanRunningAt", 0L)
+        set(v) { sp.edit().putLong("cleanRunningAt", v).commit() }
+
     private fun f(k: String, d: Float) = sp.getFloat(k, d)
     private fun b(k: String, d: Boolean) = sp.getBoolean(k, d)
     private fun putF(k: String, v: Float) = sp.edit().putFloat(k, v).apply()

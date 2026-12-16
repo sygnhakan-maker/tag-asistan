@@ -154,6 +154,8 @@ class MainActivity : Activity() {
         h.post(ticker)
         // Ayardan geri dönüldüyse bekleyen güncellemeyi kur
         if (Updater.pendingApk != null) installPendingUpdate()
+        // v0.9.43 hızlı temizlik: hafif temizlikten sonra Co-Pilot'a dönülünce perde / baloncuk geri gelir
+        MartiAccessibilityService.instance?.onAppOpened()
     }
     override fun onPause() { h.removeCallbacks(ticker); super.onPause() }
     override fun onDestroy() { speaker?.shutdown(); super.onDestroy() }
@@ -167,6 +169,7 @@ class MainActivity : Activity() {
             t.background = if (on) Ui.shape(this, Ui.SURFACE3, Ui.R_FULL) else Ui.pressable(this, Color.TRANSPARENT, Ui.R_FULL)
             t.isSelected = on
         }
+        sleepNote = null
         shiftBtn = null; dayEndBtn = null; dayCap = null; liveNet = null; liveLine = null; dayNet = null; dayLine = null; lastOfferTv = null; pkgShort = null
         val col = column()
         when (i) {
@@ -182,7 +185,36 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ 1) Vardiya
 
+    /** Temizlik modu (uyku) notu: ana sayfanın en üstünde, yalnız uykudayken görünür. */
+    private var sleepNote: View? = null
+
+    /**
+     * v0.9.43 (gizli Martı): Martı'yı doğrudan açar. Erişilebilirlik servisine bağlı DEĞİL (servis kapalıyken, vardiya
+     * kapalıyken ve temizlik modunda da çalışır): Martı ana ekrandan gizlenmişse tek açma yolu burasıdır.
+     */
+    private fun openMarti() {
+        val i = try { packageManager.getLaunchIntentForPackage(prefs.martiPackage) } catch (_: Exception) { null }
+        if (i == null) {
+            Recorder.log(this, "ASISTAN", "Martı açılamadı (Co-Pilot düğmesi): ${prefs.martiPackage} bulunamadı")
+            toast(MartiAccessibilityService.MARTI_MISSING)
+            speaker?.say(MartiAccessibilityService.MARTI_MISSING)
+            return
+        }
+        try {
+            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            Recorder.log(this, "ASISTAN", "Martı açıldı (Co-Pilot düğmesi)")
+        } catch (e: Exception) {
+            Recorder.log(this, "ASISTAN", "Martı açılamadı (Co-Pilot düğmesi): ${e.message}")
+            toast(MartiAccessibilityService.MARTI_MISSING)
+            speaker?.say(MartiAccessibilityService.MARTI_MISSING)
+        }
+    }
+
     private fun buildShiftTab(col: LinearLayout) {
+        sleepNote = Kit.notice(this, "Temizlik modu · Vardiyayı başlatınca döner").apply {
+            visibility = if (prefs.sleeping) View.VISIBLE else View.GONE
+        }
+        col.addView(sleepNote)
         // Vardiya kartı: tek büyük rakam (vardiya kârı), altında üç küçük gösterge, en altta sayfanın tek ana düğmesi
         shiftChip = Kit.chip(this, "Kapalı", Ui.MUTED, dot = true)
         val c1 = Kit.card(this, "Bu vardiya", shiftChip); col.addView(c1)
@@ -222,6 +254,9 @@ class MainActivity : Activity() {
             } else toggleShift()
         }
         c1.addView(shiftBtn, Kit.lp().apply { topMargin = Kit.dp(this@MainActivity, 18f) })
+        // v0.9.43 (gizli Martı): Martı ana ekrandan gizliyken buradan açılır
+        c1.addView(Kit.button(this, "Martı'yı aç", Kit.Btn.SECONDARY) { openMarti() },
+            Kit.lp().apply { topMargin = Kit.dp(this@MainActivity, 8f) })
 
         // Vardiya kapalıyken (molada) günü bitirmek için
         dayEndBtn = Kit.button(this, "Günü bitir", Kit.Btn.SECONDARY) {
@@ -271,6 +306,7 @@ class MainActivity : Activity() {
         statusTv.setTextColor(fg)
         statusTv.setCompoundDrawablesRelative(Ui.icon(this, Ico.Kind.DOT, if (on) green else red, 10f), null, null, null)
 
+        sleepNote?.visibility = if (prefs.sleeping) View.VISIBLE else View.GONE
         val active = KeepAwakeService.running
         shiftBtn?.let {
             it.text = if (active) "Vardiyayı bitir" else "Vardiyayı başlat"
@@ -777,7 +813,7 @@ class MainActivity : Activity() {
 
     private fun settingsPages(): List<SetPage> = listOf(
         SetPage(P.SETUP, "Başlangıç", "Kurulum ve izinler", Ico.Kind.SHIELD,
-            "izin erişilebilirlik pil konum bildirim üstte göster kurulum") {
+            "izin erişilebilirlik pil konum bildirim erişimi üstte göster kurulum martı gizle güvenli klasör") {
             if (isServiceEnabled()) "Asistan etkin" else "Asistan kapalı · önce buradan aç" },
 
         SetPage(P.EVAL, "Teklif ve yolculuk", "Teklif değerlendirme", Ico.Kind.CHART,
@@ -802,7 +838,7 @@ class MainActivity : Activity() {
             "Otomatik cevap ${onOff(prefs.aiReplies)} · " + (if (prefs.geminiKey.isNotBlank()) "anahtar kayıtlı" else "anahtar yok") },
 
         SetPage(P.COVER, "Ekran ve ses", "Perde ve baloncuk", Ico.Kind.LOCK,
-            "perde kilit ekranı arka plan resim baloncuk balon") {
+            "perde kilit ekranı arka plan resim baloncuk balon hızlı temizlik üç dokunuş temizle gizle") {
             "Perde ${onOff(prefs.cover)} · baloncuk ${onOff(prefs.bubble)}" },
         SetPage(P.SOUND, "Ekran ve ses", "Ses ve gizli mod", Ico.Kind.SPEAKER,
             "ses konuşma hız sesli oku motor teklif mesaj gizli bildirim sesi yolcu duymasın") {
@@ -944,6 +980,17 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
             }
         })
+        // v0.9.43 hızlı temizlik: bildirim erişimi yalnız silinebilir bildirimleri silmek için (isteğe bağlı)
+        col.addView(section("İsteğe bağlı"))
+        col.addView(button("Bildirim erişimi (hızlı temizlik için)" + (if (CleanNotifListener.enabled(this)) " (verildi)" else ""), card) {
+            try {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                toast("Co-Pilot - hızlı temizlik → Aç")
+            } catch (_: Exception) { toast("Bildirim erişimi ayarı açılamadı") }
+        })
+        col.addView(tv("Yalnız hızlı temizlikte silinebilir bildirimleri silmek için kullanılır; bildirimler buradan okunmaz. Verilmezse temizliğin bildirim silme adımı atlanır. Ayar gri görünürse: Ayarlar → Uygulamalar → Co-Pilot → sağ üst menü → Kısıtlı ayarlara izin ver.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(section("Martı'yı gizlemek"))
+        col.addView(tv("Martı'yı ana ekrandan gizlemek için: One UI → Ana ekran ayarları → Uygulamaları gizle. Gizliyken Martı'yı Co-Pilot açar (Vardiyayı başlat ya da ana sayfadaki \"Martı'yı aç\"). Geri almak için aynı yerden gizlemeyi kaldır. Martı'yı Güvenli Klasör'e taşıma ve devre dışı bırakma: Co-Pilot oradaki uygulamayı açamaz.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
     }
 
     private fun pageEval(col: LinearLayout) {
@@ -1152,6 +1199,10 @@ class MainActivity : Activity() {
         col.addView(sw("Yüzen 'Co-Pilot' baloncuğu (sadece vardiya açıkken)", prefs.bubble) {
             prefs.bubble = it; MartiAccessibilityService.instance?.applyPrefs()
         })
+        // v0.9.43 hızlı temizlik
+        col.addView(section("Hızlı temizlik"))
+        col.addView(sw("Üç dokunuşla hızlı temizlik (baloncuk ya da perdedeki saat)", prefs.quickClean) { prefs.quickClean = it })
+        col.addView(tv("İş yokken: 1,5 sn \"Temizleniyor · vazgeçmek için dokun\" şeridi çıkar; sonra sesler kesilir, perde ve baloncuk gizlenir, Martı Meşgul'e alınır, müzik duraklar, navigasyon kapanır, bildirimler silinir, son uygulamalar kapatılır, ana ekrana dönülür ve vardiya Mola'ya geçer. Asistan \"temizlik modu\"nda bekler; vardiyayı başlatınca döner.\n\nİş sürerken: yalnız perde ve baloncuk gizlenir, sesler kesilir, bildirimler silinir, ana ekrana dönülür. Martı kapatılmaz; Martı, Haritalar ve vardiya açık kalır. Co-Pilot'u açınca ya da yeni mesaj / iptal / kod gelince perde geri gelir.\n\nTeklif ekrandayken üç dokunuş hiçbir şey yapmaz.\n\nYapılamayanlar: süren (kalıcı) bildirimler — Martı'nın, Haritalar'ın, çalan müziğin — silinemez; uygulamalar zorla durdurulamaz (yalnız son uygulamalardan kapatılır). Bildirim silmek için Kurulum'dan bildirim erişimi ver. Kapalıyken baloncuk eskisi gibi çalışır (tek dokunuş perde, çift dokunuş uygulama).", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
     }
 
     private fun pageSound(col: LinearLayout) {

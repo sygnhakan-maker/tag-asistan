@@ -73,6 +73,25 @@ object Recorder {
         """((?:tarihinde|hesabınızdan|hesabınıza)\s+)([\p{L}][\p{L} .]*?)(\s+(?:tarafından|adlı göndericiden|adlı kişiden|adlı gönderici|adlı alıcıya))""",
         RegexOption.IGNORE_CASE)
 
+    // 16.12 kaydı: sürücünün kendi adı (Martı ana sayfası "Hoş geldin …", Haritalar hesap satırı "Ad Soyad e-posta") ve
+    // yolculuk doğrulama kodu (kod ekranı, [KOD] satırları) kayıtta açıktı. Yalnız kayda yazılan metin maskelenir;
+    // kod kartı kodu ekrandan / sesten okur, kayıttan değil. Kurallar yeniden uygulanınca sonucu değiştirmez
+    // (bkz. [remaskLine]: eski satırlar gönderimde yeniden maskelenir).
+    private val welcomeRe = Regex("""(Hoş [Gg]eldin,?[ \t]+)(\p{Lu}\p{L}*(?:[ \t]\p{Lu}\p{L}*){0,2})(?![\p{L}*])""")
+    private val nameMailRe = Regex(
+        """(?<![\p{L}\p{N}])((?:\p{Lu}[\p{L}.'’-]*[ \t]+){1,4})(?=[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|\(e-posta gizlendi\))""")
+    private val codeScreenRe = Regex("""Yolculuk Doğrulaması \|[^\n]*""")
+    private val codeCellRe = Regex("""(?<=\| )\d{1,6}(?= \||$)""")
+    private val codeBoxRe = Regex("""((?:Kutuda: '|kutudaki: '|EditText[^\n]*? text=")\s*)(\d{1,6})(?=['"])""")
+    private val codeHeardRe = Regex("""(Duyulan: )([^\n]*)""")
+    // Sesle söylenen kod yazıyla da gelir ("bir dokuz bir dört"): rakamlar ve sayı sözcükleri gizlenir
+    private val codeWordRe = Regex(
+        """\d(?! hane yok)|(?<![\p{L}\p{N}])(?:sıfır|sifir|bir|iki|üç|uc|dört|dort|beş|bes|altı|alti|yedi|sekiz|dokuz|on|yirmi|otuz|""" +
+            """kırk|kirk|elli|altmış|altmis|yetmiş|yetmis|seksen|doksan|yüz|yuz|bin)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
+    private fun hide(digits: String) = "#".repeat(digits.length)
+    // Eski sürümün yazdığı "[PARA GELDİ] ₺311.0 · Ad Soyad · …" satırında gönderen adı açıktı (yeni sürüm baş harf yazar)
+    private val paidByRe = Regex("""(\[PARA GELDİ] ₺[\d.,]+ · )([^·\n]+?)( · )""")
+
     /** Kişi adı kayıtta yalnız baş harfleriyle: "Ayşe Yılmaz" → "A*** Y***". */
     fun maskName(name: String): String =
         name.trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
@@ -86,9 +105,26 @@ object Recorder {
         }
         .replace(balanceRe) { it.groupValues[1] + "***" }
         .replace(cardRe) { "****" + it.groupValues[2] }
+        .replace(paidByRe) { it.groupValues[1] + maskName(it.groupValues[2]) + it.groupValues[3] }
+        .replace(welcomeRe) { it.groupValues[1] + maskName(it.groupValues[2]) }
+        .replace(nameMailRe) { maskName(it.groupValues[1]) + " " }
+        .replace(codeScreenRe) { m -> m.value.replace(codeCellRe) { hide(it.value) } }
+        .replace(codeBoxRe) { it.groupValues[1] + hide(it.groupValues[2]) }
+        .replace(codeHeardRe) { it.groupValues[1] + it.groupValues[2].replace(codeWordRe, "#") }
         .replace(mailRe, "(e-posta gizlendi)")
         .replace(bankNameRe) { it.groupValues[1] + maskName(it.groupValues[2]) + it.groupValues[3] }
         .replace(plateRe, "(plaka gizlendi)")
+
+    private val stampRe = Regex("""^\[\d{2}:\d{2}:\d{2}\.\d{3}] """)
+
+    /**
+     * 16.12 kaydı: zip'i yeni sürüm gönderdi ama satırları eski sürüm yazmıştı; gönderen adı açık kaldı (maske yalnız
+     * yazarken uygulanıyordu). Gönderimde olaylar.txt satır satır yeniden maskelenir (saat damgasına dokunulmaz).
+     */
+    fun remaskLine(line: String): String {
+        val st = stampRe.find(line)?.value ?: ""
+        return st + mask(line.substring(st.length))
+    }
 
     /**
      * Geliştirici modu açıkken true: akışlar [detail] ile ekstra ayrıntı yazabilir.
@@ -255,7 +291,12 @@ object Recorder {
                 zip.putNextEntry(ZipEntry("bilgi.txt")); zip.write(info.toByteArray()); zip.closeEntry()
                 base.walkTopDown().filter { it.isFile }.forEach { f ->
                     zip.putNextEntry(ZipEntry(f.relativeTo(base).path))
-                    f.inputStream().use { it.copyTo(zip) }
+                    // 16.12 kaydı: eski sürümün yazdığı satırlar zip'e maskesiz giriyordu. Metin dosyaları güncel maskeyle
+                    // yeniden maskelenip yazılır (telefondaki dosya değişmez). olaylar.txt büyük olabilir: satır satır.
+                    if (f.name == "olaylar.txt") {
+                        f.bufferedReader().useLines { ls -> ls.forEach { zip.write((remaskLine(it) + "\n").toByteArray()) } }
+                    } else if (f.extension.equals("txt", true)) zip.write(mask(f.readText()).toByteArray())
+                    else f.inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()
                 }
             }

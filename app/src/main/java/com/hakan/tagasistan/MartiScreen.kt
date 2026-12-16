@@ -248,6 +248,16 @@ object MartiScreen {
 
     fun isBusyNotice(t: List<String>) = t.any { isBusyNotice(it) }
 
+    /**
+     * Martı'nın "Uygulamayı açık tutmalısın!" hatırlatması (16.12 02:00:53 ve 02:20:34 kayıtları; metni boş gelir).
+     * Bilinen, zararsız bildirim: sürücüye okunmaz. İçinde talep / mesaj / iptal / meşgul geçen bildirim bu sayılmaz.
+     */
+    fun isKeepOpenNotice(title: String, text: String): Boolean {
+        val x = "$title $text".lowercase(TR)
+        return title.lowercase(TR).contains("açık tutmalısın") &&
+            listOf("talebi", "mesaj", "iptal", "meşgul").none { x.contains(it) }
+    }
+
     private val BUSY_MARKS = listOf("meşgule çekildi", "meşgule alındı", "meşgule geçirildi", "meşgule alındın",
         "meşgul durumuna alındı", "meşgul durumuna geçirildi")
 

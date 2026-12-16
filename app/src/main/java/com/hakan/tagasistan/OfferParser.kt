@@ -44,7 +44,9 @@ data class Verdict(
         val sb = StringBuilder()
         if (queued) sb.append("Sıradaki. ")
         sb.append(label()).append(". ")
-        sb.append("Kilometre başı ${tlPerKm.roundToInt()} lira.")
+        // 16.12 kaydı (03:21): sınıf nete göre verildiği hâlde brüt söyleniyordu ("Zarar iş. Kilometre başı 25 lira",
+        // net 20). Artık net söylenir; eşikler değişmedi.
+        sb.append("Kilometre başı net ${netPerKm.roundToInt()} lira.")
         if (pickupTooFar && offer.pickupKm != null) {
             sb.append(" Yolcu ${spokenDistance(offer.pickupKm)} uzakta.")
         }

@@ -58,11 +58,14 @@ object Tracker {
         val lastPassengerMsgAt: Long = 0L,
         val sent: List<String> = emptyList(),
         val notified: List<String> = emptyList(),
+        /** 16.12 kaydı: Adresteyim yaklaşma mesajından ayrıldı; yaklaşıldı ama Adresteyim hâlâ mesafeyi bekliyor. */
+        val arriveWait: Boolean = false,
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("navAt", navAt).put("nearDone", nearDone).put("nearMsgSent", nearMsgSent).put("contacted", contacted)
             .put("jobFlowAt", jobFlowAt).put("kabulSentAt", kabulSentAt).put("lastPassengerMsgAt", lastPassengerMsgAt)
             .put("sent", org.json.JSONArray(sent.takeLast(MAX_TEXTS))).put("notified", org.json.JSONArray(notified.takeLast(MAX_TEXTS)))
+            .put("arriveWait", arriveWait)
 
         companion object {
             /** Kayıt şişmesin: işte en çok bu kadar mesaj hatırlanır. */
@@ -78,6 +81,7 @@ object Tracker {
                     o.optLong("navAt", 0L), o.optBoolean("nearDone", false), o.optBoolean("nearMsgSent", false),
                     o.optBoolean("contacted", false), o.optLong("jobFlowAt", 0L), o.optLong("kabulSentAt", 0L),
                     o.optLong("lastPassengerMsgAt", 0L), list("sent"), list("notified"),
+                    o.optBoolean("arriveWait", false),
                 )
             }
         }

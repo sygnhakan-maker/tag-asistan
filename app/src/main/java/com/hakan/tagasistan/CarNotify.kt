@@ -58,6 +58,11 @@ object CarNotify {
     fun post(ctx: Context, id: Int, text: String, important: Boolean = false, force: Boolean = false) {
         // Bağlantı okunamadıysa (null) da gönderilir: yalnız kesin bağlı değilken telefon kalabalık edilmez
         if (!force && Car.connected == false) return
+        // v0.9.43 hızlı temizlik: uykuda (temizlik modu) araç kartı gönderilmez (deneme düğmesi hariç)
+        if (!force && !Sleep.allowed(Sleep.Act.CAR_CARD, try { Prefs(ctx).sleeping } catch (_: Exception) { false })) {
+            Recorder.log(ctx, "TEMİZLİK", "Uykuda araç kartı gönderilmedi")
+            return
+        }
         // v0.9.25 ve öncesinin ikinci (araç biçimi) bildirimi kalmışsa temizlenir
         try { NotificationManagerCompat.from(ctx).cancel(id + 100) } catch (_: Exception) {}
         send(ctx, id, text, important)
@@ -118,6 +123,9 @@ object CarNotify {
             Recorder.log(ctx, "ARAÇ", "Araç kartı gönderilemedi: ${e.message}")
         }
     }
+
+    /** Hızlı temizlik: asistanın bütün araç kartları (eski ikinci biçim dahil) silinir. */
+    fun cancelAll(ctx: Context) = listOf(ID_TEST, ID_PAY, ID_JOB, ID_CHAT).forEach { cancel(ctx, it) }
 
     fun cancel(ctx: Context, id: Int) {
         try { NotificationManagerCompat.from(ctx).cancel(id); NotificationManagerCompat.from(ctx).cancel(id + 100) } catch (_: Exception) {}

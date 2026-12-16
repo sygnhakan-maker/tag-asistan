@@ -57,6 +57,10 @@ class Bubble(
     private val onReject: () -> Unit = {},
     /** Sekme bırakılınca: hangi kenar (true = sol) ve dikey yer (px). */
     private val onMoved: (Boolean, Int) -> Unit = { _, _ -> },
+    /** v0.9.43 hızlı temizlik: sekmeye üç dokunuş; parametre ilk dokunuşun başladığı an. */
+    private val onTripleTap: (Long) -> Unit = {},
+    /** Üçlü dokunuş açık mı (ayar). Kapalıyken tek / çift dokunuş zamanlaması eskisiyle aynıdır ([TapCounter]). */
+    private val tripleEnabled: () -> Boolean = { false },
 ) {
 
     enum class Mode(val color: Int) {
@@ -82,7 +86,7 @@ class Bubble(
     )
 
     private companion object {
-        const val DOUBLE_TAP_MS = 280L
+        const val DOUBLE_TAP_MS = TapCounter.WINDOW_MS
         /** Kart açıldıktan sonra bu kadar süre düğmelere basılmaz (o an değen parmak sayılmasın). */
         const val ARM_MS = 700L
         /** Karar verildikten sonra ikinci basış sayılmaz. */
@@ -467,10 +471,12 @@ class Bubble(
     private fun attachDrag() {
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false
         var downAt = 0L
-        var tapPending = false
         // 16.12 kaydı: dokunuşun başladığı an da iletilir (teklif/kart öncesi başlamış dokunuş iptal sayılmasın)
-        var tapDownAt = 0L
-        val single = Runnable { onTap(tapDownAt) }
+        // v0.9.43: dokunuş sayımı saf [TapCounter]'da (1 = perde, 2 = uygulama, 3 = hızlı temizlik). Üçlü kapalıyken
+        // sayaç eski yolu izler: ilk kalkıştan DOUBLE_TAP_MS sonra tek dokunuş, ikinci kalkışta anında çift dokunuş.
+        val taps = TapCounter(tripleEnabled, { ms, r -> tab.postDelayed({ r() }, ms) },
+            onTap = { at -> onTap(at) }, onDoubleTap = { onDoubleTap() }, onTripleTap = { at -> onTripleTap(at) },
+            onLongPress = { onLongPress() })
         tab.setOnTouchListener { _, e ->
             if (expandedLayout) return@setOnTouchListener false
             when (e.action) {
@@ -494,18 +500,7 @@ class Bubble(
                         dockY = lp.y
                         place()
                         onMoved(left, dockY)
-                    } else {
-                        if (System.currentTimeMillis() - downAt > 700) onLongPress()
-                        else if (tapPending) {
-                            tapPending = false
-                            tab.removeCallbacks(single)
-                            onDoubleTap()
-                        } else {
-                            tapPending = true
-                            tapDownAt = downAt
-                            tab.postDelayed({ if (tapPending) { tapPending = false; single.run() } }, DOUBLE_TAP_MS)
-                        }
-                    }
+                    } else taps.up(downAt, System.currentTimeMillis(), moved = false)
                     true
                 }
                 else -> false

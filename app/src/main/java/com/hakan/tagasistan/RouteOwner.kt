@@ -39,6 +39,12 @@ class RouteOwner {
     private var matchAt = 0L
     private var backAt = 0L
 
+    /**
+     * 16.12 kaydı: [since]'ten (asistanın rotayı açtığı an) sonra navigasyon kapatıldı mı (sürücü ya da asistan). Öyleyse
+     * Haritalar'da şimdi duran rota asistanınki olmayabilir (sürücü kendi rotasını kurmuş olabilir): iptalde kapatılmaz.
+     */
+    fun closedAfter(since: Long): Boolean = since > 0L && (closedAt >= since || driverClosedAt >= since)
+
     /** Yeni bacak (iş başladı, yolcu alındı, durak geçildi, iş kapandı). Rota sürücüdeyse true döner. */
     fun newLeg(): Boolean {
         val was = manual
@@ -206,11 +212,59 @@ object AutoCall {
 
     /**
      * Kabulde (ya da sıradaki işe geçerken) yolcu zaten yakında mı? 15.12 20:10 kaydı: yolcu 300-430 m ötedeydi, 13 sn
-     * içinde "1 dk içinde oradayım" + "350 metre kaldı" + Adresteyim gitti. Kalan mesafe yaklaşma eşiğinin altındaysa ya
-     * da süre ≤ 1 dk ise kabul mesajı yerine doğrudan yaklaşma akışı (yaklaşma mesajı + Adresteyim) çalışır.
+     * içinde "1 dk içinde oradayım" + "350 metre kaldı" + Adresteyim gitti. Kalan mesafe yaklaşma eşiğinin altındaysa
+     * (mesafe okunamadıysa süre ≤ 1 dk ise) kabul mesajı yerine doğrudan yaklaşma akışı çalışır.
      */
+    // 16.12 kaydı (02:01:23): Haritalar 550 m'de "1 dk" gösterdi, süre ≤ 1 dk diye yaklaşma akışı kabul anında çalıştı,
+    // Adresteyim 500 m uzaktan basıldı. Mesafe biliniyorsa süreye bakılmaz; süre yalnız mesafe okunamadığında kullanılır.
     fun nearAtStart(km: Double?, etaMin: Int?, thresholdM: Float): Boolean =
-        (km != null && km > 0.0 && km * 1000 <= thresholdM) || (etaMin != null && etaMin <= 1)
+        if (km != null && km > 0.0) km * 1000 <= thresholdM else (etaMin != null && etaMin <= 1)
+
+    /** Otomatik Adresteyim bu mesafenin altında basılır (Haritalar'ın kalan mesafesi). */
+    const val ARRIVE_M = 100.0
+    /** Yaklaşmadan sonra kalan mesafe bu kadar süredir okunamıyorsa Adresteyim beklemeden basılır. */
+    const val ARRIVE_BLIND_MS = 60_000L
+
+    /**
+     * Yaklaşma mesajı gitti, Adresteyim bekliyor: şimdi basılsın mı? Sebebi döner (beklenecekse null).
+     * 16.12 kaydı (01:44:03 ve 02:01:31): Adresteyim yaklaşma mesajıyla birlikte 350 m ve 500 m uzaktan basıldı, Martı'nın
+     * bekleme sayacı yolcuya varmadan başladı. [meters]: Haritalar'dan taze okunan kalan mesafe (okunamadıysa null);
+     * [lastReadAt]: son geçerli mesafe okuması (yaklaşma anı dahil). Mesafe [ARRIVE_BLIND_MS] boyunca hiç okunamazsa
+     * eski davranışa düşülür ki Adresteyim hiç basılmadan kalmasın.
+     */
+    fun arriveDue(meters: Double?, lastReadAt: Long, now: Long): String? = when {
+        meters != null && meters > 0.0 ->
+            if (meters <= ARRIVE_M) "Haritalar'a göre yolcuya ${Math.round(meters)} m kaldı (eşik ${ARRIVE_M.toInt()} m)" else null
+        now - lastReadAt >= ARRIVE_BLIND_MS -> "kalan mesafe ${ARRIVE_BLIND_MS / 1000} sn'dir okunamıyor"
+        else -> null
+    }
+
+    /** Perdede "Ara"ya basıldı: ne yapılsın? */
+    enum class Tap { IGNORE, AFTER_FLOW, ENQUEUE }
+    /** Arama bu kadar süre içinde başladıysa (ya da "Yolcuyu ara"ya basıldıysa) ikinci basış aynı arama sayılır. */
+    const val CALL_TAP_MS = 8000L
+
+    /**
+     * 16.12 kaydı (02:03:12): sürücü "Ara"ya bastı, çevirme ekranı 5 sn sonra geldi, sürücü yeniden bastı; arama işinin
+     * araması yapılmış sayıldığı için "akış bitince yeniden ara" kuruldu ve görüşme biter bitmez yolcu üçüncü kez arandı.
+     * Arama çalarken / sürerken ([inCall]) ya da az önce başladıysa ([callBeganAt], [pressAt]: "Yolcuyu ara"ya basılan an)
+     * ikinci basış yok sayılır. "Akış bitince yeniden ara" yalnız arama bitmiş, akış toparlanıyorken kurulur
+     * (15.12 21:13 kaydı). [runDone]: çalışan iş bir arama ve araması yapıldı.
+     */
+    fun callTap(inCall: Boolean, callBeganAt: Long, pressAt: Long, runDone: Boolean, now: Long): Tap = when {
+        inCall -> Tap.IGNORE
+        callBeganAt > 0L && now - callBeganAt in 0 until CALL_TAP_MS -> Tap.IGNORE
+        runDone && pressAt > 0L && now - pressAt in 0 until CALL_TAP_MS -> Tap.IGNORE
+        runDone -> Tap.AFTER_FLOW
+        else -> Tap.ENQUEUE
+    }
+
+    /**
+     * Arama bitti, telefon uygulaması toparlanıyor: üstteki paket Samsung çeviricisinin kendi sayfası mı (arama ayrıntısı,
+     * tuş takımı; görüşme ekranı "incallui" değil)? 16.12 kaydı (02:02:36): GERİ görüşme ekranını kapattı, altından arama
+     * ayrıntısı, ikinci GERİ'de tuş takımı çıktı; Martı üçüncü denemede geldi. Bu sayfada GERİ yerine Martı öne alınır.
+     */
+    fun dialerHome(pkg: String?): Boolean = pkg == "com.samsung.android.dialer"
 
     /**
      * "Yolcuyu ara"ya basmadan hemen önce: otomatik aramanın akışı başladıktan sonra ([flowStartAt]) yolcu yazdıysa
@@ -241,11 +295,13 @@ object AutoCall {
 
     /**
      * Yaklaşma mesajı. 16.12 01:16 kaydı: yolcuya 150 m kalmışken "yaklaşık 350 metre kaldı" yazıldı (eşik yazılıyordu).
-     * Haritalar'dan okunan gerçek mesafe ([meters]) eşikle sınırlanıp 50 m'ye yuvarlanır; 200 m altında ya da mesafe
+     * Haritalar'dan okunan gerçek mesafe ([meters]) 50 m'ye yuvarlanır; 200 m altında ya da mesafe
      * okunamadıysa sayı verilmez.
      */
-    fun nearText(meters: Double?, thresholdM: Double): String {
-        val d = meters?.takeIf { it > 0.0 }?.let { minOf(it, thresholdM) }
+    // 16.12 kaydı (02:01:26): 550 m'de yine "yaklaşık 350 metre" yazıldı (mesafe eşikle sınırlanıyordu); sınır kaldırıldı,
+    // gerçek mesafe 50 m'ye yuvarlanıp yazılır.
+    fun nearText(meters: Double?): String {
+        val d = meters?.takeIf { it > 0.0 }
         if (d == null || d < NEAR_NO_DISTANCE_M) return "Merhaba, birazdan oradayım."
         val r = Math.round(d / 50.0) * 50
         return "Merhaba, sizi almama yaklaşık $r metre kaldı."

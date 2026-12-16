@@ -79,14 +79,14 @@ class Fix1612Test {
     // ------------------------------------------------------------ 3. yaklaşma mesajındaki mesafe
     @Test fun yaklasmaMesajiGercekMesafeyiYazar() {
         // 01:16:15: 150 m kala "350 metre" yazılmıştı
-        assertEquals("Merhaba, birazdan oradayım.", AutoCall.nearText(150.0, 350.0))
-        assertEquals("Merhaba, sizi almama yaklaşık 350 metre kaldı.", AutoCall.nearText(350.0, 350.0))
-        assertEquals("Merhaba, sizi almama yaklaşık 250 metre kaldı.", AutoCall.nearText(262.0, 350.0))
-        // Eşikten büyük okuma eşikle sınırlanır
-        assertEquals("Merhaba, sizi almama yaklaşık 350 metre kaldı.", AutoCall.nearText(420.0, 350.0))
+        assertEquals("Merhaba, birazdan oradayım.", AutoCall.nearText(150.0))
+        assertEquals("Merhaba, sizi almama yaklaşık 350 metre kaldı.", AutoCall.nearText(350.0))
+        assertEquals("Merhaba, sizi almama yaklaşık 250 metre kaldı.", AutoCall.nearText(262.0))
+        // 16.12 02:01:26 kaydı: eşikten büyük okuma artık eşikle sınırlanmaz, gerçek mesafe yazılır
+        assertEquals("Merhaba, sizi almama yaklaşık 400 metre kaldı.", AutoCall.nearText(420.0))
         // Mesafe okunamadıysa sayı verilmez
-        assertEquals("Merhaba, birazdan oradayım.", AutoCall.nearText(null, 350.0))
-        assertEquals("Merhaba, birazdan oradayım.", AutoCall.nearText(199.0, 350.0))
+        assertEquals("Merhaba, birazdan oradayım.", AutoCall.nearText(null))
+        assertEquals("Merhaba, birazdan oradayım.", AutoCall.nearText(199.0))
     }
 
     // ------------------------------------------------------------ 4. yaklaşma mesajından sonra bekleme

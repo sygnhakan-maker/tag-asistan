@@ -62,6 +62,24 @@ class KeepAwakeService : Service(), LocationListener {
             stopSelf()
             return START_NOT_STICKY
         }
+        // v0.9.43 hızlı temizlik: uyku bayrağı HER vardiya başlatma yolunda silinir (asistan sessizce uykuda kalmasın).
+        // Tek istisna: sistem servisi kendiliğinden yeniden başlattıysa (intent yok) ve bayrak açıksa temizlik yarıda
+        // kalmıştır (vardiya en son durdurulur) — vardiya yeniden açılmaz, temizliğin son adımı tamamlanır.
+        try {
+            val p = Prefs(this)
+            if (p.sleeping) {
+                if (intent == null) {
+                    Recorder.log(this, "TEMİZLİK", "Yarım kalan temizlik: vardiya servisi yeniden başladı, vardiya Mola ile kapatıldı")
+                    Tracker.restore(this)
+                    lastSummary = Tracker.endShift(this)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                p.sleeping = false
+                p.cleanRunningAt = 0L
+                Recorder.log(this, "TEMİZLİK", "Vardiya başlatıldı: uyku bitti, asistan normal çalışıyor")
+            }
+        } catch (_: Exception) {}
         Tracker.restore(this)
         val userStart = intent?.action == ACTION_START && !running
         if (!Tracker.shiftActive) Tracker.startShift(this)

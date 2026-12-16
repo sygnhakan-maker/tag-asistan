@@ -1,0 +1,198 @@
+package com.hakan.tagasistan
+
+/**
+ * Hızlı temizlik (v0.9.43): baloncuğa ya da perdedeki saate ÜÇ kez dokununca asistan ekranı toparlar.
+ * Buradaki her şey saftır (Android'e dokunmaz) ve birim testlidir; işi yapan taraf [MartiAccessibilityService]'tedir.
+ *
+ *  - [TapCounter]: 1 / 2 / 3 dokunuşu ayırır. Özellik kapalıyken eski (iki dokunuşlu) zamanlama birebir korunur.
+ *  - [CleanPlan]: o anki duruma göre hangi adımların, hangi sırayla çalışacağı.
+ *  - [Sleep]: temizlikten sonraki "uyku" (temizlik modu) boyunca neyin engellendiği.
+ *  - [CloseAll]: son uygulamalar ekranındaki "Tümünü kapat" düğmesini tanır.
+ */
+class TapCounter(
+    /** Üçlü dokunuş açık mı (her dokunuşta sorulur; ayar değişince hemen uyar). */
+    private val triple: () -> Boolean,
+    /** Gecikmeli iş: (ms, iş). */
+    private val schedule: (Long, () -> Unit) -> Unit,
+    /** Tek dokunuş; parametre İLK dokunuşun parmağın değdiği anı (ACTION_DOWN). */
+    private val onTap: (Long) -> Unit,
+    private val onDoubleTap: () -> Unit,
+    /** Üç dokunuş; parametre ilk dokunuşun başladığı an. Tek ve çift dokunuş geri çağrıları ÇALIŞMAZ. */
+    private val onTripleTap: (Long) -> Unit,
+    private val onLongPress: () -> Unit = {},
+) {
+    // Eski yol (özellik kapalı): Bubble.attachDrag'deki değişkenlerin aynısı
+    private var tapPending = false
+    private var tapDownAt = 0L
+
+    // Yeni yol (özellik açık)
+    private var count = 0
+    private var firstDownAt = 0L
+    private var gen = 0
+
+    /** Parmak kalktı. [moved]: sürükleme (sayılmaz). [upAt] − [downAt] > [LONG_MS]: basılı tutma (sayılmaz). */
+    fun up(downAt: Long, upAt: Long, moved: Boolean) {
+        if (moved) return
+        if (!triple()) {
+            // Özellik kapalı: v0.9.42'deki davranışın satır satır aynısı (çift dokunuş ikinci kalkışta ANINDA çalışır)
+            if (upAt - downAt > LONG_MS) onLongPress()
+            else if (tapPending) {
+                tapPending = false
+                onDoubleTap()
+            } else {
+                tapPending = true
+                tapDownAt = downAt
+                schedule(WINDOW_MS) { if (tapPending) { tapPending = false; onTap(tapDownAt) } }
+            }
+            return
+        }
+        if (upAt - downAt > LONG_MS) { onLongPress(); return }
+        count++
+        if (count == 1) firstDownAt = downAt
+        val g = ++gen
+        if (count >= 3) {
+            count = 0
+            onTripleTap(firstDownAt)
+            return
+        }
+        // İlk dokunuştan sonra bekleme eskisiyle aynı (tek dokunuş gecikmesi değişmez); ikinciden sonra üçüncü için
+        // biraz daha uzun beklenir (araç sarsılırken üçüncü dokunuş kaçmasın). Bedeli: çift dokunuş o kadar gecikir.
+        schedule(if (count == 1) WINDOW_MS else THIRD_MS) {
+            if (g != gen) return@schedule
+            val n = count
+            count = 0
+            if (n == 1) onTap(firstDownAt) else if (n == 2) onDoubleTap()
+        }
+    }
+
+    companion object {
+        /** İlk dokunuştan sonra ikinciyi bekleme süresi (eski DOUBLE_TAP_MS). */
+        const val WINDOW_MS = 280L
+        /** İkinci dokunuştan sonra üçüncüyü bekleme süresi. */
+        const val THIRD_MS = 350L
+        /** Bundan uzun basış dokunuş değil, basılı tutmadır. */
+        const val LONG_MS = 700L
+    }
+}
+
+/** Temizlik kararı: hangi mod, hangi adımlar, hangi sırayla. */
+object CleanPlan {
+    enum class Mode { NONE, LIGHT, FULL }
+
+    enum class Step(val label: String) {
+        /** 1,5 sn "Temizleniyor · vazgeçmek için dokun" şeridi (yalnız tam mod, zorunlu). */
+        COUNTDOWN("vazgeçme şeridi"),
+        /** Akışlar durur (onFail'leri konuşmaz, perdeyi kaldırmaz), sesler kesilir. */
+        STOP_FLOWS_AND_SOUND("akışlar ve sesler"),
+        HIDE_OVERLAYS("perde, baloncuk, kart"),
+        /** Martı'da Meşgul: ayrı, sessiz, basışı doğrulayan, en çok 5 sn'lik adım. */
+        SET_BUSY("Martı'da Meşgul"),
+        MEDIA_PAUSE("medya duraklat"),
+        CLOSE_MAPS_NAV("Haritalar navigasyonu"),
+        CANCEL_OWN_NOTIFS("kendi bildirimleri"),
+        CANCEL_ALL_NOTIFS("silinebilir bildirimler"),
+        RECENTS_CLOSE_ALL("son uygulamalar: Tümünü kapat"),
+        HOME("ana ekran"),
+        /** Vardiya "Mola" ile durur. EN SON: FGS, "Tümünü kapat" sırasında Co-Pilot sürecini korur. */
+        STOP_SHIFT("vardiya: Mola"),
+        VIBRATE_SHORT("kısa titreşim"),
+    }
+
+    data class Plan(val mode: Mode, val steps: List<Step>, val why: String, val skipped: List<String> = emptyList())
+
+    /** Tam temizliğin toplam üst sınırı; aşılırsa HOME yapılıp bitirilir. */
+    const val TOTAL_MS = 10_000L
+    const val COUNTDOWN_MS = 1_500L
+    const val BUSY_MS = 5_000L
+    const val CLOSE_ALL_MS = 1_500L
+    const val MAPS_MS = 2_500L
+
+    /**
+     * [available]: true = Müsait, false = Meşgul, null = bilinmiyor (bilinmiyorken Martı'ya dokunulmaz).
+     * [inCall]: görüşme sürüyor. [photoRunning]: selfie / araç fotoğrafı akışı sürüyor.
+     * [mapsNavRecent]: son 10 dk'da Haritalar'da navigasyon görüldü. [carConnected]: Android Auto kesin bağlı.
+     */
+    fun plan(
+        phase: Tracker.Phase, available: Boolean?, pendingAccept: Boolean, offerVisible: Boolean, inCall: Boolean,
+        mapsNavRecent: Boolean, carConnected: Boolean, hasNotifAccess: Boolean, photoRunning: Boolean = false,
+    ): Plan {
+        // Teklif ekranda ya da otomatik kabul sayıyor: hiçbir şey yapılmaz (kabul de iptal edilmez)
+        if (pendingAccept || offerVisible) return Plan(Mode.NONE, emptyList(), "teklif / otomatik kabul sürüyor")
+        val skipped = ArrayList<String>()
+        if (!hasNotifAccess) skipped += "bildirim silme (bildirim erişimi yok)"
+        if (phase != Tracker.Phase.NONE || inCall || photoRunning) {
+            // HAFİF mod: Martı, Haritalar ve vardiya açık kalır
+            val why = when {
+                phase != Tracker.Phase.NONE -> "iş sürüyor"
+                inCall -> "görüşme sürüyor"
+                else -> "fotoğraf akışı sürüyor"
+            }
+            val steps = ArrayList<Step>()
+            steps += Step.HIDE_OVERLAYS
+            steps += Step.STOP_FLOWS_AND_SOUND   // hafif modda yalnız sesler kesilir, akışlar sürer
+            if (hasNotifAccess) steps += Step.CANCEL_ALL_NOTIFS
+            steps += Step.HOME
+            steps += Step.VIBRATE_SHORT
+            return Plan(Mode.LIGHT, steps, why, skipped)
+        }
+        val steps = ArrayList<Step>()
+        steps += Step.COUNTDOWN
+        steps += Step.STOP_FLOWS_AND_SOUND
+        steps += Step.HIDE_OVERLAYS
+        if (available == true) steps += Step.SET_BUSY
+        else skipped += "Meşgul (durum: ${if (available == false) "zaten Meşgul" else "bilinmiyor"})"
+        if (!carConnected) steps += Step.MEDIA_PAUSE else skipped += "medya duraklatma (araç bağlı)"
+        when {
+            mapsNavRecent && !carConnected -> steps += Step.CLOSE_MAPS_NAV
+            mapsNavRecent -> skipped += "Haritalar navigasyonu (araç bağlı)"
+            else -> skipped += "Haritalar navigasyonu (son 10 dk'da görülmedi)"
+        }
+        steps += Step.CANCEL_OWN_NOTIFS
+        if (hasNotifAccess) steps += Step.CANCEL_ALL_NOTIFS
+        steps += Step.RECENTS_CLOSE_ALL
+        steps += Step.HOME
+        steps += Step.STOP_SHIFT
+        return Plan(Mode.FULL, steps, "iş yok", skipped)
+    }
+}
+
+/** Uyku (temizlik modu): temizlikle başlar, vardiya başlatılınca biter. Uykuda asistan ekrana ve sese dokunmaz. */
+object Sleep {
+    enum class Act { LAUNCH, SPEAK, SOUND, CAR_CARD, OPEN_OFFER }
+
+    /** [cleanStep]: temizliğin kendi adımı (Meşgul için Martı'yı, navigasyon için Haritalar'ı öne alma). */
+    fun allowed(act: Act, sleeping: Boolean, cleanStep: Boolean = false): Boolean =
+        !sleeping || (cleanStep && act == Act.LAUNCH)
+
+    /** Martı'nın talep bildirimiyle Martı öne alınsın mı (uykuda alınmaz). */
+    fun openOffer(isMarti: Boolean, automation: Boolean, prefOpen: Boolean, isRequest: Boolean, sleeping: Boolean): Boolean =
+        isMarti && automation && prefOpen && isRequest && allowed(Act.OPEN_OFFER, sleeping)
+}
+
+/** Son uygulamalar ekranındaki "Tümünü kapat" düğmesi. Önce metin, sonra kimlik; benzer "Kapat" metnine basılmaz. */
+object CloseAll {
+    /** Aranan metinler (One UI Türkçe / İngilizce; Pixel "Tümünü temizle" / "Clear all"). */
+    val TEXTS = listOf("Tümünü kapat", "Close all", "Tümünü temizle", "Clear all")
+    private val IDS = listOf("clear_all", "close_all")
+
+    private fun norm(s: String) = s.trim().replace(Regex("\\s+"), " ").lowercase(java.util.Locale("tr", "TR"))
+
+    fun matchesText(s: String?): Boolean {
+        if (s.isNullOrBlank()) return false
+        val n = norm(s)
+        return TEXTS.any { norm(it) == n }
+    }
+
+    /** Kimlik "paket:id/ad" biçimindedir; yalnız ad kısmına bakılır. */
+    fun matchesId(id: String?): Boolean {
+        val name = id?.substringAfterLast('/')?.lowercase(java.util.Locale.US) ?: return false
+        return IDS.any { name.contains(it) }
+    }
+
+    /** Adaylar: (metin ya da açıklama, kimlik). Basılacak adayın sırası; yoksa -1 (HOME'a geçilir). */
+    fun pick(nodes: List<Pair<String?, String?>>): Int {
+        val byText = nodes.indexOfFirst { matchesText(it.first) }
+        if (byText >= 0) return byText
+        return nodes.indexOfFirst { matchesId(it.second) }
+    }
+}

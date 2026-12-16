@@ -43,7 +43,8 @@ object CoverPlan {
     enum class Today { STRIP, SIDE, HEADER }
 
     /**
-     * Ekran boyuna göre yerleşim. Öncelik: ana kart (para / karar) > yazışma > Bugün. Boy yetmezse önce yazışma
+     * Ekran boyuna göre yerleşim. Dikey sıra: başlık → ana kart → Bugün → yazışma → eylemler (yazışma başparmağın
+     * hemen üstünde). Öncelik: ana kart (para / karar) > yazışma > Bugün. Boy yetmezse önce yazışma
      * satırı azalır, sonra Bugün şeridi başlıkta tek satıra iner; hiçbir şey ekranın dışına taşmaz.
      *  - [landscape]: eylem yuvası sağ sütuna geçer (yatayda alt alta sığmaz); Bugün şeridi onun üstünde.
      *  - [chatRows]: yazışma alanının en fazla satırı (1–4).
@@ -111,7 +112,80 @@ object CoverPlan {
         }
     }
 
+    // ------------------------------------------------------------ başlık biçimi (tek satır / kısa / alt alta)
+
+    /**
+     * Başlık tek satırdır: saat solda, hemen sağında iki satır (tarih / hava), Geri en sağda. Bilgi sütununa kalan
+     * genişlik yetmezse satır kısalır (tarih "16 Ara Çar", hava yalnız derece); kısası da sığmazsa eski alt alta
+     * düzene dönülür ([stacked]: tarih ve hava saatin altında, tam genişlikte ve uzun biçimde).
+     */
+    data class HeadForm(val stacked: Boolean, val dateShort: Boolean, val weatherShort: Boolean)
+
+    /** Genişlikler dp; hava yoksa ikisi de 0 verilir. Tarih ve hava ayrı satırda olduğu için ayrı ayrı kısalır. */
+    fun headForm(roomDp: Float, dateFull: Float, dateShort: Float, weatherFull: Float, weatherShort: Float): HeadForm {
+        val ds = dateFull > roomDp
+        val ws = weatherFull > roomDp
+        if ((ds && dateShort > roomDp) || (ws && weatherShort > roomDp)) return HeadForm(true, false, false)
+        return HeadForm(false, ds, ws)
+    }
+
+    // ------------------------------------------------------------ ana kart: satır düşürme ve boşluk paylaşımı
+
+    /** Ana kartın yer daralınca alttan düşen satırları. Geri sayım, karar ve tutar bu listede yok: hiç düşmez. */
+    enum class Row { NOTE, ADDRESS, LEGS, FARE, SCALE, CAPTION, HEAD, PAD, HERO }
+
+    /**
+     * Kart görünüme sığmıyorsa satırların düşme sırası (baştaki ilk gider). Kart düz çizgiyle yarım satırdan
+     * kesilmez; en az önemli satır tümüyle kalkar.
+     *  - teklif: not → adresler (sondan başa, satır satır) → yol çubuğu → ücret satırı → en son eşik çubuğu
+     *    (₺/km rakamı kalır)
+     *  - iş: not → adresler (sondan başa) → "iş tutarı" alt yazısı → en son etiket satırı (ad ve tutar kalır)
+     *  - ikisinde de son çare: kartın dikey iç boşluğu daralır; teklifte en son net tutar 56 → 44 sp
+     */
+    fun dropOrder(offer: Boolean, addressLines: Int): List<Row> {
+        val l = ArrayList<Row>()
+        l += Row.NOTE
+        repeat(addressLines.coerceAtLeast(0)) { l += Row.ADDRESS }
+        if (offer) { l += Row.LEGS; l += Row.FARE; l += Row.SCALE } else { l += Row.CAPTION; l += Row.HEAD }
+        l += Row.PAD
+        if (offer) l += Row.HERO
+        return l
+    }
+
+    /** Haftalık çubukların boyu (dp): en az ve boş yer varken en çok. */
+    const val WEEK_BARS_DP = 56f
+    const val WEEK_BARS_MAX_DP = 110f
+
+    /** Boş yer paylaşılırken iki satır arasına en çok eklenen boşluk (dp). */
+    const val FLEX_GAP_MAX_DP = 24f
+
+    /** Boş yerin paylaşımı (dp): çubuklara eklenen boy, her satır arasına eklenen, her iç kenara eklenen. */
+    data class Spread(val bars: Float, val gap: Float, val pad: Float)
+
+    /**
+     * Kart listesinin altında kalan sahipsiz boşluk ([slackDp]) içeriğe dağıtılır; ekranın ortasında delik kalmaz.
+     * Sıra: önce haftalık çubuklar uzar ([barsRoomDp] kadar), sonra satır araları eşit açılır (her biri en çok
+     * [FLEX_GAP_MAX_DP]), artan [pads] iç kenara eşit bölünür. Toplam her zaman [slackDp] eder.
+     */
+    fun spread(slackDp: Float, barsRoomDp: Float, gaps: Int, pads: Int): Spread {
+        var rest = slackDp.coerceAtLeast(0f)
+        val bars = minOf(rest, barsRoomDp.coerceAtLeast(0f))
+        rest -= bars
+        val gap = if (gaps > 0) minOf(FLEX_GAP_MAX_DP, rest / gaps) else 0f
+        rest -= gap * gaps
+        val pad = if (pads > 0) rest / pads else 0f
+        return Spread(bars, gap, pad)
+    }
+
     // ------------------------------------------------------------ yazışma
+
+    /** Yazışmada "kim" sütununun genişliği (dp): en az 48 (büyük yazıda "Yolcu" kesilmesin), en çok 96. */
+    const val CHAT_WHO_MIN_DP = 48f
+    const val CHAT_WHO_MAX_DP = 96f
+    fun chatWhoWidth(widestDp: Float): Float = widestDp.coerceIn(CHAT_WHO_MIN_DP, CHAT_WHO_MAX_DP)
+
+    /** Yolcunun son mesajı iki satıra çıkabilir (en yeni satır yolcununsa); diğerleri tek satır. */
+    fun chatMaxLines(index: Int, count: Int, mine: Boolean): Int = if (index == count - 1 && !mine) 2 else 1
 
     /** Perdedeki bir yazışma satırı: [mine] sürücü/asistanın gönderdiği ("Sen"). */
     data class ChatLine(val who: String, val text: String, val mine: Boolean)

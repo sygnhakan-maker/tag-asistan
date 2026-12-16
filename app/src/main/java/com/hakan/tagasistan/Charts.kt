@@ -65,7 +65,10 @@ object Charts {
      * Sütun grafiği: gün gün ya da saat saat. Artı değer yukarı, eksi aşağı (mercan). [highlight] sütunu
      * tam tonda, diğerleri soluk; altta kısa etiketler. Değer yazısı yoktur: rakamı yanındaki satır taşır.
      */
-    class Bars(ctx: Context, private val heightDp: Float = 120f) : View(ctx) {
+    class Bars(ctx: Context, heightDp: Float = 120f) : View(ctx) {
+        /** Grafiğin boyu (dp). Perdede beklerken boş yer varsa uzar ([CoverPlan.spreadIdle]). */
+        var heightDp: Float = heightDp
+            set(v) { if (field != v) { field = v; requestLayout() } }
         private var values: List<Double> = emptyList()
         private var labels: List<String> = emptyList()
         private var highlight = -1
