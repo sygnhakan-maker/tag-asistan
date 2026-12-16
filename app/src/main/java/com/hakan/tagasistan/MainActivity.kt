@@ -57,6 +57,7 @@ class MainActivity : Activity() {
 
     private lateinit var content: FrameLayout
     private lateinit var statusTv: TextView
+    private var headPill: LinearLayout? = null
     private lateinit var updateBtn: Button
     private val tabButtons = mutableListOf<TextView>()
     private val tabIcons = mutableListOf<Ico>()
@@ -64,19 +65,21 @@ class MainActivity : Activity() {
     private var reportKind = 0
 
     // Vardiya sekmesindeki canlı alanlar
-    private var shiftBtn: Button? = null
     private var liveNet: TextView? = null
     private var liveLine: TextView? = null
-    private var dayNet: TextView? = null
     // v0.9.52 ana sayfa üst kartı: hedef halkası + günün neti + haftanın çubukları
     private var heroRing: Charts.Ring? = null
     private var heroPct: TextView? = null
     private var heroNet: TextView? = null
     private var heroLine: TextView? = null
     private var heroBars: Charts.Bars? = null
-    private var dayLine: TextView? = null
-    private var dayCap: TextView? = null
-    private var dayEndBtn: Button? = null
+    private var heroCap: TextView? = null
+    private var weekTotal: TextView? = null
+    private var actionBox: LinearLayout? = null
+    private var actionSig = ""
+    private var jobsBox: LinearLayout? = null
+    /** Hafta çubukları ve Son işler dosyadan okunur: 3 sn'lik tazelemede değil, en çok 30 sn'de bir. */
+    private var slowAt = 0L
     private var lastOfferTv: TextView? = null
     private var pkgShort: TextView? = null
     // Ana sayfa (Gösterge): vardiya kartı ve gün kartı parçaları
@@ -84,9 +87,6 @@ class MainActivity : Activity() {
     private var liveGross: Kit.Stat? = null
     private var liveFuel: Kit.Stat? = null
     private var liveHour: Kit.Stat? = null
-    private var daySplit: Kit.SplitBar? = null
-    private var dayLines: List<Kit.Line> = emptyList()
-    private var weekLine: Kit.Line? = null
 
     private val ticker = object : Runnable {
         override fun run() { refreshLive(); h.postDelayed(this, 3000) }
@@ -102,24 +102,17 @@ class MainActivity : Activity() {
 
         val root = Kit.vbox(this).apply { setBackgroundColor(Ui.BG) }
         val header = Kit.vbox(this).apply { setPadding(dp(20), dp(16), dp(20), dp(10)) }
-        // Marka satırı: işaret + ad; sürüm sağda sönük durur
+        // v0.9.53 başlık: solda "Co-Pilot", sağda vardiya hapı; altında asistan / GPS durumu ve sürüm (sönük)
         val brand = Kit.hbox(this)
-        brand.addView(Kit.iconTile(this, Ico.Kind.ROUTE, Ui.FG, 44f).apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(14)
-        })
-        val names = Kit.vbox(this)
-        names.addView(Kit.text(this, "Co-Pilot", Ui.Type.TITLE))
-        names.addView(Kit.text(this, "Sürücü asistanı", Ui.Type.CAPTION, Ui.MUTED))
-        brand.addView(names, Kit.lp(0, Kit.WRAP, 1f))
-        brand.addView(Kit.text(this, BuildConfigInfo.version(this), Ui.Type.CAPTION, Ui.FAINT))
+        brand.addView(Kit.text(this, "Co-Pilot", Ui.Type.TITLE).apply { textSize = 26f }, Kit.lp(0, Kit.WRAP, 1f))
+        headPill = Kit.chip(this, "Kapalı", Ui.MUTED, dot = true)
+        brand.addView(headPill)
         header.addView(brand)
-        statusTv = Kit.text(this, "", Ui.Type.LABEL).apply {
-            background = Ui.shape(this@MainActivity, Ui.SURFACE, Ui.R_FULL, Ui.EDGE)
-            setPadding(dp(14), dp(8), dp(16), dp(8))
-            compoundDrawablePadding = dp(8)
+        statusTv = Kit.text(this, "", Ui.Type.CAPTION, Ui.MUTED).apply {
+            compoundDrawablePadding = dp(6)
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(statusTv, Kit.lp(Kit.WRAP, Kit.WRAP).apply { topMargin = dp(14) })
+        header.addView(statusTv, Kit.lp(Kit.MATCH, Kit.WRAP).apply { topMargin = dp(4) })
         updateBtn = Kit.button(this, "Güncelleme var", Kit.Btn.INFO) { doUpdate() }.apply { visibility = View.GONE }
         header.addView(updateBtn)
         root.addView(header)
@@ -177,7 +170,9 @@ class MainActivity : Activity() {
             t.isSelected = on
         }
         sleepNote = null
-        shiftBtn = null; dayEndBtn = null; dayCap = null; liveNet = null; liveLine = null; dayNet = null; dayLine = null; lastOfferTv = null; pkgShort = null
+        heroRing = null; heroPct = null; heroNet = null; heroLine = null; heroBars = null; heroCap = null
+        weekTotal = null; actionBox = null; actionSig = ""; jobsBox = null; slowAt = 0L
+        liveNet = null; liveLine = null; lastOfferTv = null; pkgShort = null
         val col = column()
         when (i) {
             0 -> buildShiftTab(col)
@@ -222,112 +217,203 @@ class MainActivity : Activity() {
             visibility = if (prefs.sleeping) View.VISIBLE else View.GONE
         }
         col.addView(sleepNote)
-        // v0.9.52 üst kart: bir bakışta günün neti ve hedefe ne kadar kaldı (perdedeki Bugün ile aynı dil)
+
+        // 1) Bugün net: büyük rakam solda, hedef halkası sağda; dokununca günlük rapor
         val hero = Kit.card(this).apply {
             background = android.graphics.drawable.LayerDrawable(arrayOf(
                 Ui.card(this@MainActivity, Ui.R_CARD),
                 android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
                     intArrayOf(Ui.withAlpha(Ui.SUCCESS, 34), Color.TRANSPARENT)).apply { cornerRadius = Ui.dp(this@MainActivity, Ui.R_CARD) },
             ))
+            isClickable = true
+            contentDescription = "Bugün net · günlük rapor"
+            setOnClickListener { reportKind = 0; showTab(1) }
         }
         col.addView(hero)
         val heroRow = Kit.hbox(this)
-        val ringBox = android.widget.FrameLayout(this)
-        heroRing = Charts.Ring(this, 88f, 8f).also { ringBox.addView(it, android.widget.FrameLayout.LayoutParams(Kit.WRAP, Kit.WRAP, Gravity.CENTER)) }
-        heroPct = Kit.text(this, "", Ui.Type.FIGURE_S).also {
-            it.gravity = Gravity.CENTER
-            ringBox.addView(it, android.widget.FrameLayout.LayoutParams(Kit.WRAP, Kit.WRAP, Gravity.CENTER))
-        }
-        heroRow.addView(ringBox, Kit.lp(Kit.WRAP, Kit.WRAP).apply { marginEnd = dp(16) })
         val heroCol = Kit.vbox(this)
-        heroCol.addView(Kit.text(this, "BUGÜN NET", Ui.Type.CAPTION, Ui.MUTED))
-        heroNet = Kit.text(this, "—", Ui.Type.FIGURE_L).also { heroCol.addView(it) }
-        heroLine = Kit.text(this, "", Ui.Type.CAPTION, Ui.MUTED).also { heroCol.addView(it) }
+        heroCap = Kit.text(this, "Bugün net", Ui.Type.LABEL, Ui.MUTED).also { heroCol.addView(it) }
+        heroNet = Kit.text(this, "—", Ui.Type.HERO).apply { textSize = 48f; maxLines = 1 }.also { heroCol.addView(it) }
+        heroLine = Kit.text(this, "", Ui.Type.CAPTION, Ui.MUTED).also { heroCol.addView(it, Kit.lp().apply { topMargin = dp(4) }) }
         heroRow.addView(heroCol, Kit.lp(0, Kit.WRAP, 1f))
+        val ringBox = FrameLayout(this)
+        heroRing = Charts.Ring(this, 76f, 7f).also { ringBox.addView(it, FrameLayout.LayoutParams(Kit.WRAP, Kit.WRAP, Gravity.CENTER)) }
+        heroPct = Kit.text(this, "", Ui.Type.FIGURE_S, Ui.SUCCESS).also {
+            it.gravity = Gravity.CENTER
+            ringBox.addView(it, FrameLayout.LayoutParams(Kit.WRAP, Kit.WRAP, Gravity.CENTER))
+        }
+        heroRow.addView(ringBox, Kit.lp(Kit.WRAP, Kit.WRAP).apply { marginStart = dp(16) })
         hero.addView(heroRow)
-        heroBars = Charts.Bars(this, 64f).also { hero.addView(it, Kit.lp().apply { topMargin = dp(14) }) }
-        // Vardiya kartı: tek büyük rakam (vardiya kârı), altında üç küçük gösterge, en altta sayfanın tek ana düğmesi
+
+        // 2) Eylemler: vardiya açıkken Mola ver + Perdeyi aç; kapalıyken Vardiyayı başlat (+ Martı'yı aç, Günü bitir)
+        actionBox = Kit.vbox(this).also { col.addView(it, Kit.lp().apply { topMargin = dp(12) }) }
+
+        // 3) Bu hafta: toplam ve gün gün çubuklar (bugün yeşil)
+        val wk = Kit.card(this)
+        col.addView(wk)
+        val wkHead = Kit.hbox(this)
+        wkHead.addView(Kit.text(this, "Bu hafta", Ui.Type.LABEL, Ui.MUTED), Kit.lp(0, Kit.WRAP, 1f))
+        weekTotal = Kit.text(this, "—", Ui.Type.FIGURE_S).also { wkHead.addView(it) }
+        wk.addView(wkHead)
+        heroBars = Charts.Bars(this, 70f).also { wk.addView(it, Kit.lp().apply { topMargin = dp(10) }) }
+
+        // 4) Son işler (bugün): saat · km · karar, sağda işin neti karar renginde
+        col.addView(Kit.section(this, "Son işler"))
+        jobsBox = Kit.card(this).also { col.addView(it) }
+
+        // 5) Bu vardiya: kâr, brüt, yakıt, saat başı (canlı)
         shiftChip = Kit.chip(this, "Kapalı", Ui.MUTED, dot = true)
         val c1 = Kit.card(this, "Bu vardiya", shiftChip); col.addView(c1)
-        liveNet = Kit.text(this, "—", Ui.Type.HERO); c1.addView(liveNet)
+        liveNet = Kit.text(this, "—", Ui.Type.FIGURE_L); c1.addView(liveNet)
         c1.addView(Kit.text(this, "Vardiya kârı · brüt − yakıt", Ui.Type.CAPTION, Ui.MUTED))
-        val stats = Kit.hbox(this).apply { setPadding(0, Kit.dp(this@MainActivity, 18f), 0, 0) }
+        val stats = Kit.hbox(this).apply { setPadding(0, dp(14), 0, 0) }
         liveGross = Kit.Stat(this, "Brüt", Ui.Type.FIGURE_S)
         liveFuel = Kit.Stat(this, "Yakıt", Ui.Type.FIGURE_S)
         liveHour = Kit.Stat(this, "Saat başı", Ui.Type.FIGURE_S)
         listOf(liveGross!!, liveFuel!!, liveHour!!).forEach { stats.addView(it, Kit.lp(0, Kit.WRAP, 1f)) }
         c1.addView(stats)
-        liveLine = Kit.text(this, "", Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(0, Kit.dp(this@MainActivity, 12f), 0, 0) }
+        liveLine = Kit.text(this, "", Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(0, dp(12), 0, 0) }
         c1.addView(liveLine)
-        shiftBtn = Kit.button(this, "Vardiyayı başlat", Kit.Btn.PRIMARY) {
-            if (KeepAwakeService.running) {
-                // Mola ile gün sonu ayrı: mola günün raporunu sıfırlamaz.
-                AlertDialog.Builder(this)
-                    .setTitle("Mola mı, gün bitti mi?")
-                    .setMessage("Mola: vardiya kapanır, günün raporu birikmeye devam eder.\n\nGünü bitir: günün raporu kapanır, bir sonraki başlangıç yeni gün sayılır.")
-                    .setPositiveButton("Mola") { _, _ -> toggleShift() }
-                    .setNegativeButton("Günü bitir") { _, _ -> toggleShift(endDay = true) }
-                    .setNeutralButton("Vazgeç", null)
-                    .show()
-            } else if (WorkDay.stale(this)) {
-                // Önceki gün kapatılmamış: sürücüye sor, kendiliğinden kapatma.
-                val since = SimpleDateFormat("dd.MM HH:mm", tr).format(Date(WorkDay.start(this)))
-                AlertDialog.Builder(this)
-                    .setTitle("Önceki gün açık kalmış")
-                    .setMessage("$since'de başlayan günü bitirmemişsin. Kapatıp yeni gün başlatayım mı?")
-                    .setPositiveButton("Kapat, yeni gün başlat") { _, _ ->
-                        WorkDay.close(this, maxOf(WorkDay.lastShiftEnd(this), WorkDay.start(this)))
-                        toggleShift()
-                    }
-                    .setNegativeButton("Aynı güne devam et") { _, _ -> toggleShift() }
-                    .setNeutralButton("Vazgeç", null)
-                    .show()
-            } else toggleShift()
-        }
-        c1.addView(shiftBtn, Kit.lp().apply { topMargin = Kit.dp(this@MainActivity, 18f) })
-        // v0.9.43 (gizli Martı): Martı ana ekrandan gizliyken buradan açılır
-        c1.addView(Kit.button(this, "Martı'yı aç", Kit.Btn.SECONDARY) { openMarti() },
-            Kit.lp().apply { topMargin = Kit.dp(this@MainActivity, 8f) })
-
-        // Vardiya kapalıyken (molada) günü bitirmek için
-        dayEndBtn = Kit.button(this, "Günü bitir", Kit.Btn.SECONDARY) {
-            AlertDialog.Builder(this)
-                .setTitle("Gün bitsin mi?")
-                .setMessage("Günün raporu kapanır. Bir sonraki vardiya yeni gün olarak başlar.")
-                .setPositiveButton("Günü bitir") { _, _ ->
-                    val s = WorkDay.close(this, maxOf(WorkDay.lastShiftEnd(this), WorkDay.start(this)))
-                    if (s.isNotBlank()) AlertDialog.Builder(this).setTitle("Gün bitti").setMessage(s)
-                        .setPositiveButton("Tamam", null)
-                        .setNeutralButton("Günlük rapor") { _, _ -> reportKind = 0; showTab(1) }.show()
-                    refreshLive()
-                }
-                .setNegativeButton("Vazgeç", null)
-                .show()
-        }
-        c1.addView(dayEndBtn, Kit.lp().apply { topMargin = Kit.dp(this@MainActivity, 8f) })
-
-        // Gün kartı: net, kırılımı (ince çubuk + satırlar), hafta
-        dayCap = Kit.text(this, "Bugün", Ui.Type.LABEL, Ui.MUTED)
-        val c2 = Kit.card(this); col.addView(c2)
-        c2.addView(dayCap, Kit.lp().apply { bottomMargin = Kit.dp(this@MainActivity, 8f) })
-        dayNet = Kit.text(this, "—", Ui.Type.FIGURE_L); c2.addView(dayNet)
-        dayLine = Kit.text(this, "", Ui.Type.CAPTION, Ui.MUTED); c2.addView(dayLine)
-        daySplit = Kit.SplitBar(this)
-        c2.addView(daySplit, Kit.lp().apply { topMargin = Kit.dp(this@MainActivity, 14f); bottomMargin = Kit.dp(this@MainActivity, 6f) })
-        dayLines = listOf(
-            Kit.Line(this, "Brüt"),
-            Kit.Line(this, "Yakılan yakıt", Ui.FAINT),
-            Kit.Line(this, "Martı payı", Ui.FAINT),
-            Kit.Line(this, "Diğer giderler", Ui.FAINT),
-        )
-        dayLines.forEach { c2.addView(it) }
-        c2.addView(Kit.divider(this).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = Kit.dp(this@MainActivity, 6f) })
-        weekLine = Kit.Line(this, "Bu hafta net", strong = true); c2.addView(weekLine)
-
-        val c3 = Kit.card(this, "Son teklif"); col.addView(c3)
-        lastOfferTv = Kit.text(this, "", Ui.Type.BODY); c3.addView(lastOfferTv)
+        lastOfferTv = Kit.text(this, "", Ui.Type.CAPTION, Ui.FAINT).apply { setPadding(0, dp(6), 0, 0) }
+        c1.addView(lastOfferTv)
 
         col.addView(packageCard())
+
+        // Açılışta kartlar sırayla, hafifçe yukarı kayarak gelir (bir kez; sürekli hareket yok)
+        listOf(hero, actionBox!!, wk, jobsBox!!).forEachIndexed { i, v ->
+            v.alpha = 0f; v.translationY = dp(14).toFloat()
+            v.animate().alpha(1f).translationY(0f).setStartDelay(i * 50L).setDuration(Ui.Motion.SLIDE + 100L)
+                .setInterpolator(Ui.Motion.ease()).start()
+        }
+    }
+
+    /** 64 dp eylem düğmesi (ana sayfa): [tone] verilirse soluk zemin + renkli kenar, [filled] ise dolu. */
+    private fun homeBtn(label: String, icon: Ico.Kind, tone: Int?, filled: Boolean = false, onClick: () -> Unit): View =
+        Kit.text(this, label, Ui.Type.BUTTON, when { filled -> Ui.ON_PRIMARY; tone != null -> tone; else -> Ui.FG }).apply {
+            gravity = Gravity.CENTER; maxLines = 1
+            val ink = when { filled -> Ui.ON_PRIMARY; tone != null -> tone; else -> Ui.FG }
+            setCompoundDrawablesRelative(Ui.icon(this@MainActivity, icon, ink, 20f, 2.2f), null, null, null)
+            compoundDrawablePadding = dp(10)
+            setPadding(dp(16), 0, dp(16), 0)
+            background = when {
+                filled -> Ui.pressable(this@MainActivity, tone ?: Ui.SUCCESS, 20f)
+                tone != null -> Ui.pressable(this@MainActivity, Ui.withAlpha(tone, 30), 20f, Ui.withAlpha(tone, 115))
+                else -> Ui.pressable(this@MainActivity, Ui.SURFACE2, 20f)
+            }
+            isClickable = true; isFocusable = true
+            contentDescription = label
+            setOnClickListener { onClick() }
+        }
+
+    private fun actionRow(vararg v: View) = Kit.hbox(this).apply {
+        v.forEachIndexed { i, b -> addView(b, LinearLayout.LayoutParams(0, dp(Ui.TOUCH.toInt()), 1f).apply { if (i > 0) marginStart = dp(12) }) }
+    }
+
+    /** Vardiya düğmesi: açıkken "Mola mı, gün bitti mi?" sorar (eskisi gibi); kapalıyken başlatır. */
+    private fun onShiftButton() {
+        if (KeepAwakeService.running) {
+            // Mola ile gün sonu ayrı: mola günün raporunu sıfırlamaz.
+            AlertDialog.Builder(this)
+                .setTitle("Mola mı, gün bitti mi?")
+                .setMessage("Mola: vardiya kapanır, günün raporu birikmeye devam eder.\n\nGünü bitir: günün raporu kapanır, bir sonraki başlangıç yeni gün sayılır.")
+                .setPositiveButton("Mola") { _, _ -> toggleShift() }
+                .setNegativeButton("Günü bitir") { _, _ -> toggleShift(endDay = true) }
+                .setNeutralButton("Vazgeç", null)
+                .show()
+        } else if (WorkDay.stale(this)) {
+            // Önceki gün kapatılmamış: sürücüye sor, kendiliğinden kapatma.
+            val since = SimpleDateFormat("dd.MM HH:mm", tr).format(Date(WorkDay.start(this)))
+            AlertDialog.Builder(this)
+                .setTitle("Önceki gün açık kalmış")
+                .setMessage("$since'de başlayan günü bitirmemişsin. Kapatıp yeni gün başlatayım mı?")
+                .setPositiveButton("Kapat, yeni gün başlat") { _, _ ->
+                    WorkDay.close(this, maxOf(WorkDay.lastShiftEnd(this), WorkDay.start(this)))
+                    toggleShift()
+                }
+                .setNegativeButton("Aynı güne devam et") { _, _ -> toggleShift() }
+                .setNeutralButton("Vazgeç", null)
+                .show()
+        } else toggleShift()
+    }
+
+    private fun onDayEnd() {
+        AlertDialog.Builder(this)
+            .setTitle("Gün bitsin mi?")
+            .setMessage("Günün raporu kapanır. Bir sonraki vardiya yeni gün olarak başlar.")
+            .setPositiveButton("Günü bitir") { _, _ ->
+                val s = WorkDay.close(this, maxOf(WorkDay.lastShiftEnd(this), WorkDay.start(this)))
+                if (s.isNotBlank()) AlertDialog.Builder(this).setTitle("Gün bitti").setMessage(s)
+                    .setPositiveButton("Tamam", null)
+                    .setNeutralButton("Günlük rapor") { _, _ -> reportKind = 0; showTab(1) }.show()
+                refreshLive()
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
+    /** Perdeyi aç: vardiya açık, perde ayarı açık ve asistan çalışıyorsa perde iner; değilse Martı açılır. */
+    private fun canOpenCover() = KeepAwakeService.running && prefs.cover && MartiAccessibilityService.instance != null
+
+    private fun rebuildActions(active: Boolean, dayOpen: Boolean) {
+        val box = actionBox ?: return
+        val cover = canOpenCover()
+        val sig = "$active|$dayOpen|$cover"
+        if (sig == actionSig) return
+        actionSig = sig
+        box.removeAllViews()
+        if (active) {
+            box.addView(actionRow(
+                homeBtn("Mola ver", Ico.Kind.CUP, Ui.WARNING) { onShiftButton() },
+                if (cover) homeBtn("Perdeyi aç", Ico.Kind.LOCK, null) {
+                    Recorder.log(this, "PERDE", "Ana sayfadan perde açılıyor")
+                    MartiAccessibilityService.instance?.openCoverFromApp()
+                } else homeBtn("Martı'yı aç", Ico.Kind.CAR, null) { openMarti() },
+            ))
+        } else {
+            box.addView(homeBtn("Vardiyayı başlat", Ico.Kind.PLAY, Ui.SUCCESS, filled = true) { onShiftButton() },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(Ui.TOUCH.toInt())))
+            val second = mutableListOf(homeBtn("Martı'yı aç", Ico.Kind.CAR, null) { openMarti() })
+            if (dayOpen) second += homeBtn("Günü bitir", Ico.Kind.STOP, Ui.DANGER) { onDayEnd() }
+            box.addView(actionRow(*second.toTypedArray()), Kit.lp().apply { topMargin = dp(12) })
+        }
+    }
+
+    /** Bugünün işleri (en yenisi üstte, en çok 5); iptaller soluk. Adres kaydedilmediği için saat · km · karar yazılır. */
+    private fun fillJobs(box: LinearLayout) {
+        box.removeAllViews()
+        val from = Reports.todayFrom(this)
+        val jobs = try { Store.readAll(this, Store.JOBS).filter { it.optLong("accepted") >= from }.takeLast(5).reversed() }
+            catch (_: Exception) { emptyList() }
+        if (jobs.isEmpty()) {
+            box.addView(Kit.text(this, "Bugün henüz iş yok", Ui.Type.BODY, Ui.MUTED)); return
+        }
+        val f = SimpleDateFormat("HH:mm", tr)
+        jobs.forEachIndexed { i, o ->
+            if (i > 0) box.addView(Kit.divider(this, 58f))
+            val cancelled = o.optString("status") == "iptal"
+            val level = o.optString("level")
+            val tone = when {
+                cancelled -> Ui.FAINT
+                level.contains("Zarar", true) -> Ui.DANGER
+                level.contains("Makul", true) -> Ui.WARNING
+                else -> Ui.SUCCESS
+            }
+            val kmv = (o.optDouble("gpsPickupKm", 0.0) + o.optDouble("gpsTripKm", 0.0)).takeIf { it > 0.3 } ?: o.optDouble("offerKm", 0.0)
+            val row = Kit.hbox(this).apply { setPadding(0, dp(10), 0, dp(10)); minimumHeight = dp(48) }
+            row.addView(Kit.text(this, f.format(Date(o.optLong("accepted"))), Ui.Type.FIGURE_S, Ui.MUTED).apply { textSize = 15f },
+                Kit.lp(dp(58), Kit.WRAP))
+            row.addView(Kit.text(this, listOfNotNull(km(kmv), if (cancelled) "iptal" else level.ifBlank { null }).joinToString(" · "),
+                Ui.Type.BODY, if (cancelled) Ui.FAINT else Ui.FG).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
+                Kit.lp(0, Kit.WRAP, 1f))
+            val net = o.optDouble("net", Double.NaN)
+            val amount = when {
+                cancelled -> "—"
+                !net.isNaN() -> (if (net >= 0) "+" else "") + money(net)
+                else -> money(o.optDouble("passenger", 0.0))
+            }
+            row.addView(Kit.text(this, amount, Ui.Type.FIGURE_S, tone).apply { textSize = 18f })
+            box.addView(row)
+        }
     }
 
     private fun refreshLive() {
@@ -339,21 +425,20 @@ class MainActivity : Activity() {
 
         sleepNote?.visibility = if (prefs.sleeping) View.VISIBLE else View.GONE
         val active = KeepAwakeService.running
-        shiftBtn?.let {
-            it.text = if (active) "Vardiyayı bitir" else "Vardiyayı başlat"
-            // Açıkken ana düğme sakinleşir (bitirmek ikincil iş); kapalıyken sayfanın tek ana düğmesi
-            Kit.style(it, if (active) Kit.Btn.SECONDARY else Kit.Btn.PRIMARY)
-            it.setCompoundDrawablesRelative(Ui.icon(this, if (active) Ico.Kind.STOP else Ico.Kind.PLAY,
-                if (active) Ui.DANGER else Ui.ON_PRIMARY, 18f), null, null, null)
-            it.compoundDrawablePadding = dp(10)
-        }
         val dayOpen = WorkDay.isOpen(this)
-        dayEndBtn?.visibility = if (dayOpen && !active) View.VISIBLE else View.GONE
-        dayCap?.text = when {
-            Reports.todayPending(this) -> "Sıradaki gün · vardiya başlamadı, girdiğin harcamalar yazıldı"
-            dayOpen -> "Bu gün · sen \"Günü bitir\" diyene kadar sürer"
-            WorkDay.lastEnd(this) > 0L -> "Son gün · kapatıldı"
-            else -> "Bugün"
+        headPill?.let {
+            when {
+                active -> Kit.setChip(it, "Vardiya açık", Ui.SUCCESS)
+                dayOpen -> Kit.setChip(it, "Molada", Ui.WARNING)
+                else -> Kit.setChip(it, "Kapalı", Ui.MUTED)
+            }
+        }
+        rebuildActions(active, dayOpen)
+        heroCap?.text = when {
+            Reports.todayPending(this) -> "Sıradaki gün · vardiya başlamadı"
+            dayOpen -> "Bugün net"
+            WorkDay.lastEnd(this) > 0L -> "Son gün net · kapatıldı"
+            else -> "Bugün net"
         }
         liveNet?.let { tvNet ->
             val t = Reports.live(this)
@@ -374,36 +459,32 @@ class MainActivity : Activity() {
                 liveLine?.text = "${t.jobsDone} iş · ${km(t.gpsKm)} · boş ${km(t.emptyKm)}"
             }
         }
-        dayNet?.let {
+        heroNet?.let { tvNet ->
             val d = Reports.today(this)
-            it.text = money(d.net); it.setTextColor(if (d.net >= 0) Ui.FG else Ui.DANGER)
-            dayLine?.text = "Net · ${d.jobsDone} iş · ${hm(d.onlineMin)}"
-            // Bütün = brüt. Gider brütü aşmadıysa: gider (soluk) + net (yeşil); aştıysa: brüt (soluk) + eksik (kırmızı)
-            val g = d.gross.toFloat(); val cost = d.cost.toFloat()
-            if (cost <= g) daySplit?.set(cost to Ui.FAINT, (g - cost) to Ui.SUCCESS)
-            else daySplit?.set(g to Ui.FAINT, (cost - g) to Ui.DANGER)
-            dayLines.getOrNull(0)?.set(money(d.gross))
-            dayLines.getOrNull(1)?.set("${lt(d.fuelLiters)} · −${money(d.fuelBurned)}")
-            dayLines.getOrNull(2)?.set("−" + money(d.martiShare))
-            dayLines.getOrNull(3)?.set("−" + money(d.other))
-            val w = Reports.week(this)
-            weekLine?.set(money(w.net), if (w.net >= 0) Ui.FG else Ui.DANGER)
-            // Üst kart
             val tgt = prefs.effectiveDailyTarget.toDouble()
-            heroNet?.text = money(d.net); heroNet?.setTextColor(if (d.net >= 0) Ui.FG else Ui.DANGER)
+            tvNet.text = money(d.net); tvNet.setTextColor(if (d.net >= 0) Ui.FG else Ui.DANGER)
             heroLine?.text = listOfNotNull("${d.jobsDone} iş", if (d.onlineMin > 0) "${money(d.netPerHour)}/sa" else null,
-                if (tgt > 0) "hedef ${money(tgt)}" else null).joinToString(" · ")
+                if (d.onlineMin > 0) hm(d.onlineMin) else null).joinToString(" · ")
             val p = if (tgt > 0) (d.net / tgt).toFloat() else 0f
-            heroRing?.set(p, if (p >= 1f) Ui.SUCCESS else Ui.withAlpha(Ui.SUCCESS, 220))
+            heroRing?.set(p, Ui.SUCCESS)
             heroPct?.text = if (tgt > 0) "%${(p * 100).toInt().coerceIn(0, 999)}" else "—"
-            try {
-                val ws = Reports.weekStart(); val now = System.currentTimeMillis()
-                val days = Reports.daily(this, ws, 7).mapIndexed { i, t -> if (ws + i * 86_400_000L > now) 0.0 else t.net }
-                val todayIdx = (Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7
-                heroBars?.set(days, listOf("P", "S", "Ç", "P", "C", "C", "P"), todayIdx)
-            } catch (_: Exception) {}
+            heroPct?.setTextColor(if (tgt > 0) Ui.SUCCESS else Ui.FAINT)
+            // Dosyadan okunan yavaş kısımlar: en çok 30 sn'de bir
+            val now = System.currentTimeMillis()
+            if (now - slowAt > 30_000L) {
+                slowAt = now
+                try {
+                    val ws = Reports.weekStart()
+                    val days = Reports.daily(this, ws, 7)
+                    weekTotal?.text = money(days.filterIndexed { i, _ -> ws + i * 86_400_000L <= now }.sumOf { it.net })
+                    val todayIdx = (Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7
+                    heroBars?.set(days.mapIndexed { i, t -> if (ws + i * 86_400_000L > now) 0.0 else t.net },
+                        listOf("P", "S", "Ç", "P", "C", "C", "P"), todayIdx)
+                } catch (_: Exception) {}
+                jobsBox?.let { fillJobs(it) }
+            }
         }
-        lastOfferTv?.text = prefs.lastOffer.ifBlank { "Henüz teklif yok" }
+        lastOfferTv?.text = "Son teklif: " + prefs.lastOffer.ifBlank { "henüz yok" }
     }
 
     /**

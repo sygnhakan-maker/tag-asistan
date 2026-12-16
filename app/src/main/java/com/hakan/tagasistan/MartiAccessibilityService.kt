@@ -5297,6 +5297,17 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     /** Co-Pilot uygulaması açıldı ([MainActivity.onResume]): hafif temizlikten sonra perde / baloncuk geri gelir. */
+    /**
+     * v0.9.53 Co-Pilot ana sayfasındaki "Perdeyi aç": baloncuğa dokunmakla aynı yol (Martı öne, perde iner). Otomatik kabul
+     * sürüyorsa ona dokunulmaz (baloncuk dokunuşu gibi iptal etmez), yalnız perde yenilenir.
+     */
+    fun openCoverFromApp() {
+        h.post {
+            if (pendingAccept != null) { scheduleCover(); return@post }
+            onBubbleTap()
+        }
+    }
+
     fun onAppOpened() { h.post { if (lightHidden) endLight("Co-Pilot açıldı") } }
 
     private fun endLight(why: String) {
