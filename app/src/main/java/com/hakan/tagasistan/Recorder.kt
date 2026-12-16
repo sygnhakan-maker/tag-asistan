@@ -177,6 +177,9 @@ object Recorder {
      * dökümü ve ekran görüntüsü alınmaz, dokunuşlar yazılmaz; ekran satırı yerine yalnız [LOGIN_LINE].
      */
     @Volatile var martiLogin = false
+
+    /** 16.12 kaydı (20:58:55): son selfie / araç fotoğrafı isteğinin görüldüğü an (asistan servisi yazar, bkz. [SelfieShot]). */
+    @Volatile var photoAt = 0L
     const val LOGIN_LINE = "Martı giriş ekranı (gizlendi)"
 
     /** Ekrandaki yazılar (aynısı tekrar gelirse yazmaz). */
@@ -251,6 +254,11 @@ object Recorder {
         if (isBank(pkg) || skipScreen(service, pkg)) return
         if (martiLogin) return   // 16.12 kaydı: giriş / SMS kod ekranının görüntüsü alınmaz
         val now = System.currentTimeMillis()
+        // 16.12 kaydı (20:58:55): selfie kırpma ekranının görüntüsü kayda girdi. İkinci güvence: kamera paketi, fotoğraf
+        // nedenli istek ya da selfie isteğinden sonraki 90 sn içinde Martı görüntüsü alınmaz.
+        val photoReason = listOf("selfie", "kamera", "fotograf", "fotoğraf").any { reason.contains(it, true) }
+        if (SelfieShot.block(photoReason, SelfieShot.isCameraPackage(pkg), p.matchesPackage(pkg), photoAt, now,
+                offer = reason == "teklif") != null) return   // 16.12 incelemesi: teklif görüntüsü pencereye takılmaz
         if (now - lastShotAt < 2500) return
         val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
         if (day != shotsDay) { shotsDay = day; shotsToday = 0 }

@@ -40,7 +40,9 @@ class Fix1612fTest {
             inCall = false, mapsNavRecent = true, carConnected = true, hasNotifAccess = true)
         assertEquals(CleanPlan.Mode.FULL, p.mode)
         assertTrue(p.skipped.any { it.contains("durmaya zorla") && it.contains("araç bağlı") })
-        assertTrue(p.skipped.any { it.contains("durmaya zorla: Martı") })
+        // 16.12 kaydı: Martı'nın durmaya zorlanması plan anında değil, Meşgul adımının ekran okumasıyla belirlenir
+        assertFalse(p.skipped.any { it.contains("durmaya zorla: Martı") })
+        assertTrue(CleanPlan.Step.SET_BUSY in p.steps)
     }
 
     @Test fun acilDugmesindeHafifModdaDaSeritVar() {

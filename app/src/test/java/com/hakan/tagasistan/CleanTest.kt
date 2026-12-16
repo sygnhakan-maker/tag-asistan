@@ -160,7 +160,7 @@ class CleanTest {
             assertEquals(S.STOP_SHIFT, p.steps.last())               // vardiya (FGS) EN SON durur
             assertEquals(S.HOME, p.steps[p.steps.size - 2])
             assertTrue(p.steps.indexOf(S.RECENTS_CLOSE_ALL) < p.steps.indexOf(S.STOP_SHIFT))
-            assertEquals(av == true, S.SET_BUSY in p.steps)          // yalnız Müsait'ken Meşgul
+            assertTrue(S.SET_BUSY in p.steps)                        // 16.12 kaydı: durum ne olursa olsun, ekrandan okur
             assertEquals(!car, S.MEDIA_PAUSE in p.steps)             // araç bağlıyken müzik durmaz
             assertEquals(nav && !car, S.CLOSE_MAPS_NAV in p.steps)   // navigasyon görüldüyse ve araç bağlı değilse
             assertEquals(nt, S.CANCEL_ALL_NOTIFS in p.steps)
@@ -175,7 +175,7 @@ class CleanTest {
             // Son kontrol: son uygulamalardan sonra, HOME'dan hemen önce
             assertEquals(p.steps.size - 3, p.steps.indexOf(S.FINAL_CHECK))
             assertTrue(p.steps.indexOf(S.RECENTS_CLOSE_ALL) < p.steps.indexOf(S.FINAL_CHECK))
-            if (av == true) assertTrue(p.steps.indexOf(S.SET_BUSY) < p.steps.indexOf(S.FORCE_STOP))   // önce Meşgul
+            assertTrue(p.steps.indexOf(S.SET_BUSY) < p.steps.indexOf(S.FORCE_STOP))   // önce Meşgul (doğrulanırsa Martı durur)
             assertTrue(S.CANCEL_OWN_NOTIFS in p.steps)
             assertEquals(p.steps.size, p.steps.toSet().size)
         }
@@ -183,11 +183,13 @@ class CleanTest {
 
     @Test fun atlananlarYazilir() {
         val p = plan(available = false, nav = true, car = true, notif = false)
-        assertTrue(p.skipped.any { it.contains("zaten Meşgul") })
+        // 16.12 kaydı (20:58:14, 21:02:35): Meşgul adımı artık hiç atlanmaz (bilinmiyorken de, "zaten Meşgul"ken de)
+        assertTrue(p.skipped.none { it.contains("Meşgul") })
         assertTrue(p.skipped.any { it.contains("medya") && it.contains("araç bağlı") })
         assertTrue(p.skipped.any { it.contains("Haritalar") && it.contains("araç bağlı") })
         assertTrue(p.skipped.any { it.contains("bildirim erişimi yok") })
-        assertTrue(plan(available = null).skipped.any { it.contains("bilinmiyor") })
+        assertTrue(plan(available = null).skipped.none { it.contains("Meşgul") })
+        assertTrue(S.SET_BUSY in plan(available = null).steps && S.SET_BUSY in plan(available = false).steps)
         assertTrue(plan(nav = false).skipped.any { it.contains("görülmedi") })
     }
 

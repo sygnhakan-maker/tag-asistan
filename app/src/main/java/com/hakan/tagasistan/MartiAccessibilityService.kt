@@ -613,7 +613,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 lastMartiAt = now
                 if (MartiScreen.isCancelReasons(texts) || MartiScreen.isCancelConfirm(texts)) cancelScreenAt = now
                 if (prefs.martiPackage != pkg) prefs.martiPackage = pkg
-                if (stateChanged && !martiLogin) { Recorder.tree(this, root, pkg, "marti"); shot(pkg, "marti") }
+                if (stateChanged && !martiLogin) { Recorder.tree(this, root, pkg, "marti"); shot(pkg, "marti", texts) }
                 val offer = OfferParser.parse(texts)
                 if (offer != null) onOffer(offer, root, pkg, texts) else checkTrip(root, texts, pkg)
                 scheduleCover()
@@ -659,12 +659,27 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Martı'nın şu anki yazıları (Martı ekranda değilse boş). */
     private fun mt(): List<String> = textsOf(martiRoot())
 
-    /** Ekran görüntüsü: perde açıkken alınmaz (perdenin resmini çekerdi). */
-    private fun shot(pkg: String, reason: String) {
+    /** Ekran görüntüsü: perde açıkken alınmaz (perdenin resmini çekerdi). [texts]: ekranın yazıları (biliniyorsa). */
+    private fun shot(pkg: String, reason: String, texts: List<String>? = null) {
         if (cover?.isShown == true) return
+        // 16.12 kaydı (20:58:55): selfie "Kullan" kırpma ekranının görüntüsü (sürücünün yüzü) kayda girdi. Selfie / araç
+        // fotoğrafı / kamera / "Kullan" ekranlarında ve selfie istendikten sonra 90 sn Martı görüntüsü alınmaz ([SelfieShot]).
+        if (!prefs.recorder || !prefs.screenshots) return
+        val now0 = System.currentTimeMillis()
+        val photoScreen = texts != null && (isSelfieish(texts) || MartiScreen.isCarPhotoRequest(texts))
+        if (photoScreen) markPhoto(now0)
+        val isMartiPkg = prefs.matchesPackage(pkg)
+        // 16.12 incelemesi: selfie'den sonraki ilk teklifin görüntüsü 90 sn penceresine takılıyordu; teklif ekranı muaf
+        val offerScreen = reason == "teklif" || (texts != null && !photoScreen && OfferParser.parse(texts) != null)
+        SelfieShot.block(photoScreen, SelfieShot.isCameraPackage(pkg), isMartiPkg, Recorder.photoAt, now0, offerScreen)?.let { why ->
+            if (now0 - selfieShotLogAt > 30_000) {
+                selfieShotLogAt = now0
+                Recorder.log(this, "GORUNTU", "görüntü alınmadı (selfie) · $pkg · $reason · $why")
+            }
+            return
+        }
         // 16.12 kaydı (20:30:39): görüntülü görüşmenin küçük penceresi (yüzler) Martı görüntüsüne girdi. Görüşme sürerken
         // ya da ekranda küçük pencere / başka uygulama penceresi varken görüntü alınmaz ([ShotPrivacy]).
-        if (!prefs.recorder || !prefs.screenshots) return
         val why = try {
             val am = getSystemService(AUDIO_SERVICE) as AudioManager
             val usages = try { am.activePlaybackConfigurations.map { it.audioAttributes.usage } } catch (_: Exception) { emptyList() }
@@ -682,6 +697,12 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private var shotSkipLogAt = 0L
+    private var selfieShotLogAt = 0L
+
+    /** Selfie / araç fotoğrafı isteği görüldü: [SelfieShot.WINDOW_MS] boyunca Martı görüntüsü alınmaz. */
+    private fun markPhoto(now: Long = System.currentTimeMillis()) {
+        Recorder.photoAt = now
+    }
 
     /** Ekranda küçük pencere (PiP) ya da [pkg] / Haritalar / asistan dışında bir uygulama penceresi var mı. */
     private fun pipOrOtherWindow(pkg: String): Boolean = try {
@@ -745,7 +766,9 @@ class MartiAccessibilityService : AccessibilityService() {
             // 16.12 kaydı (20:31:00): arama bildiriminin başlığında rehber adı açık yazıldı; adlar yalnız baş harfle
             val f = listOf(title, text, big, sub)
             val (lt, lx, lb, ls) = if (CallPrivacy.isCallNotif(pkg, f)) f.map { CallPrivacy.maskField(it) } else f
-            Recorder.log(this, "BİLDİRİM $pkg", "başlık=$lt | metin=$lx | uzun=$lb | alt=$ls")
+            // 16.12 kaydı (21:01:18): Haritalar bildiriminin başlığı cadde adıdır (konum): yalnız türü yazılır ([MapsNotifLog])
+            if (pkg == MAPS) Recorder.log(this, "BİLDİRİM $pkg", MapsNotifLog.line(title))
+            else Recorder.log(this, "BİLDİRİM $pkg", "başlık=$lt | metin=$lx | uzun=$lb | alt=$ls")
         }
         if (pkg in CallGuard.WHATSAPP_PACKAGES) { handleWhatsAppCall(n, pkg, title, listOf(title, text, big, sub)); return }
         // 16.12 kaydı (02:00:53, 02:20:34): Martı'nın "Uygulamayı açık tutmalısın!" hatırlatması bilinen, zararsız bir
@@ -4177,6 +4200,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun onPhotoTime(root: AccessibilityNodeInfo?, pkg: String, car: Boolean) {
         martiNeedsUser = true
         val now = System.currentTimeMillis()
+        markPhoto(now)   // 16.12 kaydı (20:58:55): bundan sonraki 90 sn Martı görüntüsü alınmaz
         if (car) {
             if (now - carPhotoSaidAt > 5 * 60_000) {
                 carPhotoSaidAt = now
@@ -4198,6 +4222,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Martı selfie için Meşgul'e aldı (bildirim / ekran): Martı arkadaysa öne getirilir, sürücüye söylenir. */
     private fun selfieCall(from: String) {
+        markPhoto()   // 16.12 kaydı (20:58:55): uykuda da selfie istendiyse görüntü alınmaz
         if (prefs.sleeping || cleaning || !KeepAwakeService.running) return
         val now = System.currentTimeMillis()
         if (!martiTop() && !inCall() && now - selfieBringAt > 20_000) {
@@ -4225,6 +4250,8 @@ class MartiAccessibilityService : AccessibilityService() {
         if (!target) availableRetryUntil = 0L
         busyByDriverAt = if (target) 0L else System.currentTimeMillis()
         val label = if (target) "Müsait" else "Meşgul"
+        val watch = StatusConfirm.Watch(target)
+        var clickAt = Long.MAX_VALUE
         runner.start(Flow(FLOW_STATUS, 3, listOf(
             Step("Martı öne", act = { if (!martiTop()) bringMarti() }, done = { martiTop() }, doneMs = 3000, tries = 2),
             // Martı kapalıyken açılınca önce "BRONZ" açılış ekranı gelir (8-12 sn). Bitene kadar bekle, Geri'ye basma.
@@ -4245,15 +4272,28 @@ class MartiAccessibilityService : AccessibilityService() {
                     }
                 },
                 done = { MartiScreen.isHome(mt()) }, doneMs = 2500, tries = 4),
+            // 16.12 kaydı (20:58:43, 21:02:05): basıştan sonra ekrana bakılmadan "Müsaitsin" denildi (selfie çıktı) ve
+            // doğrulanmamış Meşgul yazıldı. Adım ekranda hedef durum (Müsait'te selfie / fotoğraf ekranı da) görülene ya da
+            // [StatusConfirm.VERIFY_MS] dolana kadar sürer; süre dolunca akış düşmez, "Tamam" doğrulanamadığını söyler.
             Step(label,
-                act = { martiRoot()?.let { r -> clickByText(r, label, exact = true) } },
-                done = { true }),
+                act = {
+                    clickAt = System.currentTimeMillis()
+                    martiRoot()?.let { r -> clickByText(r, label, exact = true) }
+                },
+                done = {
+                    val t = mt()
+                    val seen = watch.feed(MartiScreen.statusOf(t), MartiScreen.isSearching(t), isSelfieish(t) || MartiScreen.isCarPhotoRequest(t))
+                    seen || System.currentTimeMillis() - clickAt > StatusConfirm.VERIFY_MS
+                },
+                doneMs = StatusConfirm.VERIFY_MS + 1500, tries = 1),
             Step("Tamam", ready = { true }, act = {
-                available = target
+                // Durum yalnız ekrandan okunan değerle yazılır ([StatusConfirm.outcome])
+                val o = StatusConfirm.outcome(watch)
+                available = o.available
                 statusSetAt = System.currentTimeMillis()
                 availableRetryUntil = 0L
-                Recorder.log(this, "ASISTAN", "Durum: $label")
-                speaker?.say(if (target) "Müsaitsin." else "Meşgule geçildi.")
+                Recorder.log(this, "ASISTAN", o.line)
+                o.speech?.let { speaker?.say(it) }
                 scheduleCover()
             }),
         ), onFail = { st ->
@@ -5328,6 +5368,7 @@ class MartiAccessibilityService : AccessibilityService() {
         cleanLog("Bildirim paneli açıldı (${if (CleanNotifListener.ready(this)) "bildirim erişimi var: silinebilirler önce silindi" else "bildirim erişimi yok"})")
         var clickedAt = 0L
         var presses = 0
+        var rechecked = false
         var finished = false
         fun finish() {
             if (finished) return
@@ -5340,17 +5381,29 @@ class MartiAccessibilityService : AccessibilityService() {
             val now = System.currentTimeMillis()
             if (clickedAt > 0L) {
                 if (now - clickedAt < CleanPlan.SHADE_VERIFY_MS) { h.postDelayed({ poll() }, 150); return }
-                // Yeniden oku: düğme hâlâ varsa silinebilir bildirim kalmıştır
+                // Yeniden oku: düğme hâlâ varsa silinebilir bildirim kalmıştır. 16.12 kaydı (20:58:17, 21:02:40): panel
+                // kapanırken düğme pasif / boyutsuz bulunup "kaldı, basılamadı" yanlış uyarısı yazılıyordu ([ShadeVerify]).
                 val again = findShadeClear()
-                if (again != null && presses < 2) {
-                    val how = pressForClean(again.first)
-                    presses++
-                    cleanLog("Bildirim paneli: silinebilir bildirim kaldı ('${again.second}' hâlâ görünüyor), bir kez daha ${if (how != null) "basıldı ($how)" else "basılamadı"}")
-                    if (how != null) { clickedAt = now; h.postDelayed({ poll() }, 150); return }
-                } else if (again != null) {
-                    cleanLog("Bildirim paneli: iki basıştan sonra '${again.second}' hâlâ görünüyor (silinebilir bildirim kaldı)")
-                    cleanNotes += "bildirim paneli tam temizlenmedi"
-                } else cleanLog("Bildirim paneli: silinebilir bildirim kalmadı (doğrulandı)")
+                when (ShadeVerify.decide(again != null, again != null && shadeButtonLive(again.first), rechecked, presses)) {
+                    ShadeVerify.Next.RECHECK -> {
+                        rechecked = true
+                        h.postDelayed({ poll() }, ShadeVerify.RECHECK_MS)
+                        return
+                    }
+                    ShadeVerify.Next.PRESS_AGAIN -> {
+                        val a = again!!
+                        val how = pressForClean(a.first)
+                        presses++
+                        cleanLog("Bildirim paneli: silinebilir bildirim kaldı ('${a.second}' hâlâ görünüyor), bir kez daha ${if (how != null) "basıldı ($how)" else "basılamadı"}")
+                        if (how != null) { clickedAt = now; rechecked = false; h.postDelayed({ poll() }, 150); return }
+                    }
+                    ShadeVerify.Next.LEFT -> {
+                        cleanLog("Bildirim paneli: iki basıştan sonra '${again!!.second}' hâlâ görünüyor (silinebilir bildirim kaldı)")
+                        cleanNotes += "bildirim paneli tam temizlenmedi"
+                    }
+                    ShadeVerify.Next.CLEAN -> cleanLog("Bildirim paneli: silinebilir bildirim kalmadı (doğrulandı" +
+                        (if (again != null) "; düğme pasif / görünmez" else "") + ")")
+                }
                 closeShadeForClean(); finish()
                 return
             }
@@ -5390,6 +5443,14 @@ class MartiAccessibilityService : AccessibilityService() {
         val gd = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build()
         ourClickAt = System.currentTimeMillis()
         return if (try { dispatchGesture(gd, null, null) } catch (_: Exception) { false }) "dokunuş" else null
+    }
+
+    /** Bildirim panelindeki düğme basılabilir mi: etkin ve ekranda boyutu var (panel kapanırken ikisi de bozulur). */
+    private fun shadeButtonLive(n: AccessibilityNodeInfo): Boolean {
+        if (!nodeEnabled(n)) return false
+        val r = Rect()
+        try { n.getBoundsInScreen(r) } catch (_: Exception) { return false }
+        return !r.isEmpty && r.width() > 0 && r.height() > 0
     }
 
     /** Düğüm ya da basılabilir atası etkin mi (pasif "Durmaya zorla" = uygulama zaten durmuş). */
@@ -5489,6 +5550,8 @@ class MartiAccessibilityService : AccessibilityService() {
         cleaning = true
         cleanNotes.clear()
         cleanVerdict = null
+        cleanBusySeen = false
+        cleanRecentsOkAt = 0L
         // UYKU bayrağı en başta ve kalıcı yazılır: temizlik sırasında süreç ölse de asistan Martı'yı geri getirmez
         prefs.sleeping = true
         prefs.cleanRunningAt = cleanT0
@@ -5564,22 +5627,53 @@ class MartiAccessibilityService : AccessibilityService() {
      * o akış açılışı 30 sn bekler, konuşur, perdeyi kaldırır ve basışı doğrulamaz). Olmazsa uzun titreşim + kayıt,
      * temizlik devam eder.
      */
+    /** Bu temizlikte Meşgul adımı Martı'yı ekranda Meşgul gördü mü (durmaya zorlamanın tek koşulu). */
+    private var cleanBusySeen = false
+
+    /** Bu temizlikte son uygulamaların "temiz" doğrulandığı an (son kontrol tekrar açmasın, [FinalRecents]). */
+    private var cleanRecentsOkAt = 0L
+
     private fun cleanSetBusy(g: Int, next: () -> Unit) {
         val t0 = System.currentTimeMillis()
         var clicks = 0
         var lastClickAt = 0L
         var busySince = 0L
         var found = false
-        if (!martiTop()) { cleanLaunch = true; try { bringMarti() } finally { cleanLaunch = false } }
+        // 16.12 incelemesi: Martı kapalıyken (durum bilinmiyor) adım Martı'yı soğuk açıp 5 sn'de düşüyordu; Martı önde
+        // değilken yalnız Müsait ya da yakın zamanda görüldüyse öne alınır ([CleanBusy])
+        when (CleanBusy.start(martiTop(), available, lastMartiAt, t0)) {
+            CleanBusy.Start.READ -> {}
+            CleanBusy.Start.BRING -> { cleanLaunch = true; try { bringMarti() } finally { cleanLaunch = false } }
+            CleanBusy.Start.SKIP_BUSY -> {
+                cleanBusySeen = true   // durum Martı'nın kendi bildiriminden / ekrandan Meşgul (eski davranış: durmaya zorlanır)
+                cleanLog("Meşgul adımı: Martı önde değil, durum zaten Meşgul · Martı açılmadı")
+                next(); return
+            }
+            CleanBusy.Start.SKIP_CLOSED -> {
+                cleanLog("Meşgul adımı: Martı önde değil, durum bilinmiyor, yakın zamanda görülmedi (kapalı görünüyor) · " +
+                    "Martı açılmadı, durmaya zorlanmaz")
+                next(); return
+            }
+        }
         cleanPoll(g, 200, next) {
             val now = System.currentTimeMillis()
             val t = if (martiTop()) mt() else emptyList()
+            // 16.12 incelemesi: selfie / araç fotoğrafı ekranında Martı sürücüyü zaten Meşgul'de tutar; ana ekran beklenmez,
+            // hiçbir şeye basılmaz (çekim sürücünün)
+            if (t.isNotEmpty() && (isSelfieish(t) || MartiScreen.isCarPhotoRequest(t))) {
+                cleanBusySeen = true
+                available = false
+                statusSetAt = now
+                cleanLog("Martı selfie / fotoğraf ekranında: Martı sürücüyü Meşgul'de tutuyor, basılmadı (${now - t0} ms)")
+                return@cleanPoll true
+            }
             val home = MartiScreen.isHome(t)
             val st = MartiScreen.statusOf(t)
             if (home && st == false) {
                 if (busySince == 0L) busySince = now
                 // Basıştan sonra 400 ms, basış yokken 600 ms kesintisiz Meşgul görünmeli (ekran geç dolabilir)
                 if (now - busySince >= (if (clicks > 0) 400 else 600)) {
+                    cleanBusySeen = true   // 16.12 kaydı: Martı yalnız ekranda Meşgul görüldüyse durmaya zorlanır
                     available = false
                     statusSetAt = now
                     busyByDriverAt = now
@@ -5699,6 +5793,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun cleanCloseAll(g: Int, next: () -> Unit) {
         recentsRun(g, 1 + CleanPlan.CLOSE_ALL_RETRIES, "Son uygulamalar") { r ->
             if (r != null && !r.clean) cleanNotes += "son uygulamalarda ${RecentsRead.describe(r)}"
+            if (r != null && r.clean) cleanRecentsOkAt = System.currentTimeMillis()
             next()
         }
     }
@@ -5789,7 +5884,9 @@ class MartiAccessibilityService : AccessibilityService() {
         // 16.12 kaydı: Martı Meşgul doğrulanmadan / bilinmezken, Android Auto bağlıyken Haritalar ve YouTube Music de
         // durmaya zorlanıyordu; plan şerit bitiminde bir kez kuruluyordu. Şimdi bu adımın başında durum yeniden okunur.
         val (targets, skippedFs) = ForceStop.select(
-            prefs.martiPackage, martiBusy = available == false, carConnected = Car.connected == true,
+            // 16.12 kaydı (21:02): available=false perdenin doğrulanmamış basışından gelmişti; artık yalnız bu temizliğin
+            // Meşgul adımının ekranda gördüğü Meşgul sayılır
+            prefs.martiPackage, martiBusy = cleanBusySeen, carConnected = Car.connected == true,
             stillIdle = cleanPlanNow().mode == CleanPlan.Mode.FULL,
         )
         skippedFs.forEach { cleanLog("Durmaya zorla atlandı: $it") }
@@ -5797,7 +5894,7 @@ class MartiAccessibilityService : AccessibilityService() {
         fun step(i: Int) {
             if (g != cleanGen || !cleaning) return
             val t = targets.getOrNull(i) ?: run {
-                cleanLog("Durmaya zorla bitti: ${results.joinToString(" · ")}")
+                cleanLog(ForceStopLog.done(results))   // 16.12 kaydı: boşsa "hedef yok (hepsi atlandı)"
                 next(); return
             }
             val (pkg, name) = t
@@ -5895,6 +5992,17 @@ class MartiAccessibilityService : AccessibilityService() {
             next(); return
         }
         shadeCheck(g) { names, clearable ->
+            // 16.12 kaydı (20:58:18.9 → 20:58:20.1): son uygulamalar az önce doğrulandıysa yeniden açılmaz
+            val recentAt = cleanRecentsOkAt
+            if (FinalRecents.skip(recentAt, System.currentTimeMillis())) {
+                val v = CleanVerdict.line(names, clearable, RecentsRead.Result(empty = true, closeAll = false, cards = 0, names = emptyList()))
+                cleanVerdict = v
+                cleanLog("Son kontrol: bildirim paneli: ${if (names.isEmpty()) "bildirim yok" else names.joinToString(", ")}" +
+                    (if (clearable) " (silinebilir var)" else "") + " · son uygulamalar: ${System.currentTimeMillis() - recentAt} ms önce doğrulandı, " +
+                    "yeniden açılmadı · $v")
+                next()
+                return@shadeCheck
+            }
             recentsRun(g, 1, "Son kontrol") { r ->
                 val v = CleanVerdict.line(names, clearable, r)
                 cleanVerdict = v

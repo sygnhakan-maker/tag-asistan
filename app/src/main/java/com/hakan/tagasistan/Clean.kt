@@ -85,7 +85,11 @@ object CleanPlan {
         /** Akışlar durur (onFail'leri konuşmaz, perdeyi kaldırmaz), sesler kesilir. */
         STOP_FLOWS_AND_SOUND("akışlar ve sesler"),
         HIDE_OVERLAYS("perde, baloncuk, kart"),
-        /** Martı'da Meşgul: ayrı, sessiz, basışı doğrulayan, en çok 5 sn'lik adım. */
+        /**
+         * Martı'da Meşgul: ayrı, sessiz, basışı doğrulayan, en çok 5 sn'lik adım. 16.12 kaydı (20:58:14, 21:02:35): tam
+         * temizlikte durum ne olursa olsun çalışır ve durumu EKRANDAN okur ("zaten Meşgul" de ekrandan); Martı yalnız bu
+         * adım Meşgul'ü ekranda gördüyse durmaya zorlanır.
+         */
         SET_BUSY("Martı'da Meşgul"),
         MEDIA_PAUSE("medya duraklat"),
         CLOSE_MAPS_NAV("Haritalar navigasyonu"),
@@ -136,7 +140,8 @@ object CleanPlan {
     const val FINAL_SKIP_AFTER_MS = 14_000L
 
     /**
-     * [available]: true = Müsait, false = Meşgul, null = bilinmiyor (bilinmiyorken Martı'ya dokunulmaz).
+     * [available]: true = Müsait, false = Meşgul, null = bilinmiyor. 16.12 kaydı: tam temizlikte artık plana etki etmez
+     * (null iken Meşgul adımı atlanıyor, Martı belirsiz kalıyordu; false perdenin doğrulanmamış basışından gelebiliyordu).
      * [inCall]: görüşme sürüyor. [photoRunning]: selfie / araç fotoğrafı akışı sürüyor.
      * [mapsNavRecent]: son 10 dk'da Haritalar'da navigasyon görüldü. [carConnected]: Android Auto kesin bağlı.
      */
@@ -167,8 +172,8 @@ object CleanPlan {
         steps += Step.COUNTDOWN
         steps += Step.STOP_FLOWS_AND_SOUND
         steps += Step.HIDE_OVERLAYS
-        if (available == true) steps += Step.SET_BUSY
-        else skipped += "Meşgul (durum: ${if (available == false) "zaten Meşgul" else "bilinmiyor"})"
+        // 16.12 kaydı: Meşgul adımı durum ne olursa olsun çalışır, Martı'nın durumunu ekrandan okur / doğrular
+        steps += Step.SET_BUSY
         if (!carConnected) steps += Step.MEDIA_PAUSE else skipped += "medya duraklatma (araç bağlı)"
         when {
             mapsNavRecent && !carConnected -> steps += Step.CLOSE_MAPS_NAV
@@ -182,7 +187,6 @@ object CleanPlan {
         steps += Step.FORCE_STOP
         // 16.12 kaydı: durmaya zorla hedefleri adımın başında yeniden seçilir ([ForceStop.select])
         if (carConnected) skipped += "durmaya zorla: Haritalar ve YouTube Music (araç bağlı)"
-        if (available != false) skipped += "durmaya zorla: Martı (yalnız Meşgul doğrulanırsa durur)"
         if (hasNotifAccess) steps += Step.CANCEL_ALL_NOTIFS
         steps += Step.CLEAR_SHADE
         steps += Step.RECENTS_CLOSE_ALL

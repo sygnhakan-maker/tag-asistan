@@ -103,7 +103,8 @@ class Settle(private val t0: Long, private val maxMs: Long = MAX_MS) {
         return false
     }
 
-    companion object { const val MAX_MS = 600L }
+    // 16.12 kaydı (20:58:18, 21:02:41): son uygulamalar 600 ms'de oturmadı; 900 ms
+    companion object { const val MAX_MS = 900L }
 }
 
 /** Son uygulamalar ekranının okunuşu. */
