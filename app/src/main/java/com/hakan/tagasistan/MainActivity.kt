@@ -1308,9 +1308,12 @@ class MainActivity : Activity() {
             col.addView(sw("Perde modu", prefs.cover) {
                 prefs.cover = it; MartiAccessibilityService.instance?.applyPrefs()
             })
-            // v0.9.52 görünüm: Klasik / Gizlilik (kilit ekranı gibi)
+            // v0.9.53 görünüm: Karışım (varsayılan) / Ayrıntılı (eski perde) / Gizlilik (kilit ekranı gibi)
             col.addView(section("Görünüm"))
             col.addView(styleChooser())
+            if (prefs.coverStyle == "karisim") {
+                col.addView(tv("Karışımda her durum aynı düzende: sol üstte Acil, sağ üstte Geri; ortada tek büyük bilgi (beklerken hedef halkası, teklifte net kazanç, yolculukta kalan dakika); altında tek kart; en altta hep aynı yerde büyük ana düğme. Seyrek eylemler (iptal, geri al) \"Diğer\" düğmesinde; iptal sebebi, kod ve selfie ayrıntılı perdede açılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+            }
             if (prefs.coverStyle == "gizli") {
                 col.addView(tv("Gizlilikte perde telefonun kilit ekranı gibi durur. Yanındaki yolcu sıradan araçlar ve bildirimler görür; sen aynı bilgiyi okursun. Teklif \"fiyat alarmı\" olarak gelir: AL = Kabul et, GEÇ = Reddet. Acil sol üstte, Geri sağ üstte. İptal sebebi, kod ve selfie klasik perdede açılır; \"Klasik\" düğmesi o an için klasik perdeyi gösterir.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
                 col.addView(label("Gizlilikte ne görünsün"))
@@ -1346,13 +1349,13 @@ class MainActivity : Activity() {
         col.addView(tv("İş yokken: 1,5 sn \"Temizleniyor · vazgeçmek için dokun\" şeridi çıkar; sonra sesler kesilir, perde ve baloncuk gizlenir, Martı Meşgul'e alınır, müzik duraklar, navigasyon kapanır, bildirimler silinir, son uygulamalar kapatılır, ana ekrana dönülür ve vardiya Mola'ya geçer. Asistan \"temizlik modu\"nda bekler; vardiyayı başlatınca döner.\n\nİş sürerken: yalnız perde ve baloncuk gizlenir, sesler kesilir, bildirimler silinir, ana ekrana dönülür. Martı kapatılmaz; Martı, Haritalar ve vardiya açık kalır. Co-Pilot'u açınca ya da yeni mesaj / iptal / kod gelince perde geri gelir.\n\nTeklif ekrandayken üç dokunuş hiçbir şey yapmaz.\n\nYapılamayanlar: süren (kalıcı) bildirimler — Martı'nın, Haritalar'ın, çalan müziğin — silinemez; uygulamalar zorla durdurulamaz (yalnız son uygulamalardan kapatılır). Bildirim silmek için Kurulum'dan bildirim erişimi ver. Kapalıyken baloncuk eskisi gibi çalışır (tek dokunuş perde, çift dokunuş uygulama).", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
     }
 
-    /** Perde görünümü seçimi: iki küçük önizleme kutusu (Klasik / Gizlilik); seçili olan yeşil çerçeveli. */
+    /** Perde görünümü seçimi: üç küçük önizleme kutusu (Karışım / Ayrıntılı / Gizlilik); seçili olan yeşil çerçeveli. */
     private fun styleChooser(): View = Kit.hbox(this).apply {
-        listOf("klasik" to "Klasik", "gizli" to "Gizlilik").forEachIndexed { i, (key, name) ->
+        listOf("karisim" to "Karışım", "klasik" to "Ayrıntılı", "gizli" to "Gizlilik").forEachIndexed { i, (key, name) ->
             val on = prefs.coverStyle == key
             val tile = Kit.vbox(this@MainActivity).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(dp(10), dp(10), dp(10), dp(12))
+                setPadding(dp(8), dp(8), dp(8), dp(10))
                 background = Ui.pressable(this@MainActivity, Ui.SURFACE, Ui.R_CARD, if (on) Ui.SUCCESS else Ui.BORDER, strokeDp = if (on) 2f else 1f)
                 addView(stylePreview(key), Kit.lp(Kit.MATCH, dp(120)))
                 addView(Kit.text(this@MainActivity, (if (on) "✓ " else "") + name, Ui.Type.STRONG, if (on) Ui.SUCCESS else Ui.FG).apply {
@@ -1382,7 +1385,24 @@ class MainActivity : Activity() {
         override fun onDraw(c: android.graphics.Canvas) {
             val w = width.toFloat(); val h = height.toFloat(); val d = resources.displayMetrics.density
             fun rr(l: Float, t: Float, rt: Float, b: Float, col: Int, rad: Float = 6f * d) { p.shader = null; p.color = col; r.set(l, t, rt, b); c.drawRoundRect(r, rad, rad, p) }
-            if (key == "gizli") {
+            if (key == "karisim") {
+                rr(0f, 0f, w, h, Color.BLACK, 12 * d)
+                p.shader = android.graphics.RadialGradient(w / 2, h * 0.38f, w * 0.75f, Ui.withAlpha(Ui.SUCCESS, 60), Color.TRANSPARENT, android.graphics.Shader.TileMode.CLAMP)
+                r.set(0f, 0f, w, h); c.drawRoundRect(r, 12 * d, 12 * d, p)
+                p.shader = null
+                rr(w * 0.06f, h * 0.05f, w * 0.24f, h * 0.17f, Ui.withAlpha(Ui.DANGER, 110))
+                rr(w * 0.76f, h * 0.05f, w * 0.94f, h * 0.17f, Ui.SURFACE3)
+                rr(w * 0.34f, h * 0.07f, w * 0.66f, h * 0.15f, Color.argb(220, 255, 255, 255), 3 * d)
+                p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 3 * d
+                p.color = Ui.SURFACE3; c.drawCircle(w / 2, h * 0.36f, h * 0.11f, p)
+                p.color = Ui.SUCCESS; r.set(w / 2 - h * 0.11f, h * 0.25f, w / 2 + h * 0.11f, h * 0.47f); c.drawArc(r, -90f, 220f, false, p)
+                p.style = android.graphics.Paint.Style.FILL
+                rr(w * 0.3f, h * 0.52f, w * 0.7f, h * 0.57f, Ui.withAlpha(Ui.SUCCESS, 200), 2 * d)
+                rr(w * 0.06f, h * 0.62f, w * 0.94f, h * 0.74f, Ui.SURFACE)
+                rr(w * 0.06f, h * 0.78f, w * 0.94f, h * 0.88f, Ui.withAlpha(Ui.WARNING, 120))
+                rr(w * 0.06f, h * 0.9f, w * 0.48f, h * 0.97f, Ui.SURFACE3)
+                rr(w * 0.52f, h * 0.9f, w * 0.94f, h * 0.97f, Ui.SURFACE3)
+            } else if (key == "gizli") {
                 p.shader = android.graphics.LinearGradient(0f, 0f, w, h, intArrayOf(Color.rgb(0x3A, 0x35, 0x50), Color.rgb(0x1F, 0x3A, 0x44), Color.rgb(0x15, 0x16, 0x1D)), null, android.graphics.Shader.TileMode.CLAMP)
                 r.set(0f, 0f, w, h); c.drawRoundRect(r, 12 * d, 12 * d, p)
                 rr(w * 0.3f, h * 0.1f, w * 0.7f, h * 0.24f, Color.argb(220, 255, 255, 255), 3 * d)

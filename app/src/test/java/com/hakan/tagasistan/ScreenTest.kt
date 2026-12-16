@@ -33,6 +33,8 @@ class ScreenTest {
         ctx = RuntimeEnvironment.getApplication()
         Ui.init(ctx)
         Weather.now = null
+        // Yerleşim testleri ayrıntılı perdeyi ölçer; Karışım kendi testinde ([perdeKarisim]) açılır
+        Prefs(ctx).coverStyle = "klasik"
     }
 
     @After fun tearDown() {
@@ -527,6 +529,37 @@ class ScreenTest {
             // İptal sebebi seçimi klasik perdede açılır
             c.render(pickupState.copy(cancelPicking = true))
             assertTrue("iptal seçimi gizlilikte kaldı", c.privacyForTest.visibility != View.VISIBLE)
+            assertTrue(!accepted)
+        } finally { Prefs(ctx).coverStyle = "klasik" }
+    }
+
+    /** v0.9.53 Karışım: bekleme, teklif, yolcuya, yolcu araçta aynı iskelette; iptal sebebi seçimi ayrıntılı perdede. */
+    @Test fun perdeKarisim() {
+        Prefs(ctx).coverStyle = "karisim"
+        try {
+            var accepted = false
+            val c = cover()
+            c.render(idleState.copy(big = "Müsait", lines = listOf("Teklif bekleniyor"), shortcuts = listOf(
+                Cover.Btn("Mola ver", Ico.Kind.CUP, Cover.YELLOW) {}, Cover.Btn("Harita", Ico.Kind.PIN) {})))
+            assertPainted(draw(c.rootForTest, "perde_karisim_bekleme", 786, 1704))
+            assertTrue("karışım katmanı görünmüyor", c.mixForTest.visibility == View.VISIBLE)
+            val st = offerState(Verdict.Level.GOOD, 231.0, 16.3, 0.7f).let {
+                it.copy(cardButtons = listOf(Cover.Btn("Kabul et", Ico.Kind.CHECK, Cover.GREEN) { accepted = true }, it.cardButtons[1]))
+            }
+            c.render(st)
+            assertPainted(draw(c.rootForTest, "perde_karisim_teklif", 786, 1704))
+            c.render(pickupState)
+            assertPainted(draw(c.rootForTest, "perde_karisim_yolcuya", 786, 1704))
+            c.render(Cover.State(caption = "Yolcu araçta", headNote = "12 dk · 6,4 km", big = "Nakit",
+                lines = listOf("Tutar: ₺240", "Varış: Kadıköy, Moda Cd."),
+                chat = listOf("Yolcu: Sahil yolundan gidelim lütfen"),
+                cardButtons = listOf(Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) {}),
+                shortcuts = listOf(Cover.Btn("Yol tarifi", Ico.Kind.NAV) {}, Cover.Btn("Ara", Ico.Kind.PHONE) {}, Cover.Btn("Harita", Ico.Kind.PIN) {})))
+            assertPainted(draw(c.rootForTest, "perde_karisim_aracta", 786, 1704))
+            // Küçük ekranda da hepsi sığar
+            assertPainted(draw(c.rootForTest, "perde_karisim_kucuk", 720, 1280))
+            c.render(pickupState.copy(cancelPicking = true))
+            assertTrue("iptal seçimi karışımda kaldı", c.mixForTest.visibility != View.VISIBLE)
             assertTrue(!accepted)
         } finally { Prefs(ctx).coverStyle = "klasik" }
     }

@@ -242,6 +242,7 @@ class Cover(
         fbTv.visibility = View.VISIBLE
         h.removeCallbacks(fbHide)
         h.postDelayed(fbHide, holdMs)
+        if (mixOn) mix.feedback(text, kind, holdMs)
     }
 
     /** Yazı rolü temadan ([Ui.Type]); perdede her yazı gölgeli (duvar kâğıdı üstünde de okunsun). */
@@ -1116,6 +1117,7 @@ class Cover(
         content.setPadding(maxOf(dp(16), left + dp(8)), maxOf(dp(44), top + dp(8)),
             maxOf(dp(16), right + dp(8)), maxOf(dp(8), bottom + dp(8)))
         privacy.setInsets(maxOf(dp(32), top), maxOf(0, bottom), maxOf(left, right))
+        mix.setInsets(maxOf(dp(28), top), maxOf(0, bottom), maxOf(left, right))
         val sig = "$top|$bottom|$left|$right|$gl|$gr|$gb"
         if (sig != insetsSig) {
             insetsSig = sig
@@ -1207,6 +1209,7 @@ class Cover(
     internal val headerForTest: View get() = header
     internal val clockForTest: View get() = clockTv
     internal val privacyForTest: View get() = privacy.view
+    internal val mixForTest: View get() = mix.view
     internal val dateForTest: TextView get() = dateTv
     internal val weatherForTest: TextView get() = weatherTv
     internal val clockLevelForTest: Int get() = clockLevel
@@ -1609,8 +1612,45 @@ class Cover(
         })
     private var privacyOn = false
 
+    /**
+     * v0.9.53 Karışım perdesi (varsayılan görünüm): her durumda aynı iskelet; Acil sol üst, Geri sağ üst, ortada tek büyük
+     * bilgi, altında tek kart, en altta 80 dp ana düğme. İptal sebebi, kod ve selfie eski (ayrıntılı) perdede açılır;
+     * "Diğer" o durum için eski perdeyi gösterir (seyrek eylemler orada).
+     */
+    private val mix = CoverMix(ctx,
+        run = { v, b -> press(v, b.label) { b.action() } },
+        onBack = { v -> guarded { openMarti(v) } },
+        onAcil = { v -> guarded { quickClean(v) } },
+        onClassic = {
+            classicKind = lastKind
+            Recorder.log(ctx, "PERDE", "Karışım: bu durum için ayrıntılı perdeye geçildi")
+            lastState?.let { syncPrivacy(it) }
+        })
+    private var mixOn = false
+    private var lastTone = Ui.SUCCESS
+
+    private fun syncMix(s: State, style: String) {
+        val want = style == "karisim" && !codeOpen && !selfieOpen && mix.supports(s) && classicKind != lastKind
+        if (want) {
+            mix.setAcil(quickWanted)
+            mix.render(s, totals, target, lastTone)
+        }
+        if (want == mixOn) return
+        mixOn = want
+        val v = mix.view
+        v.animate().cancel()
+        content.importantForAccessibility = if (want) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if (want) {
+            v.alpha = 0f; v.visibility = View.VISIBLE
+            v.animate().alpha(1f).setDuration(Ui.Motion.BASE).setInterpolator(Ui.Motion.ease()).start()
+        } else v.visibility = View.GONE
+        Recorder.log(ctx, "PERDE", "Karışım görünümü " + (if (want) "açık" else "kapalı") +
+            (if (!want && style == "karisim") " (bu durum ayrıntılı perdede)" else ""))
+    }
+
     private fun syncPrivacy(s: State) {
         val p = Prefs(ctx)
+        syncMix(s, p.coverStyle)
         val want = p.coverStyle == "gizli" && !codeOpen && !selfieOpen && privacy.supports(s) && classicKind != lastKind
         if (want) {
             privacy.setAcil(quickWanted)
@@ -1664,6 +1704,7 @@ class Cover(
         addView(scrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(glow, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(content, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(mix.view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(privacy.view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(selfieLayer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         isClickable = true   // altına dokunuş geçmesin
@@ -1732,6 +1773,7 @@ class Cover(
         }
         setHeadTexts()
         privacy.setClock(clockTv.text, dateFull, weatherFull)
+        mix.setClock(clockTv.text, dateFull, weatherFull)
     }
 
     /**
@@ -1748,6 +1790,7 @@ class Cover(
             val bmp: Bitmap? = if (key.isEmpty()) null else decodeWallpaper(f)
             hasWallpaper = bmp != null
             bgImage.setImageBitmap(bmp)
+            mix.setWallpaper(bmp)
         } catch (_: Throwable) {
             hasWallpaper = false
             try { bgImage.setImageBitmap(null) } catch (_: Throwable) {}
@@ -1978,6 +2021,7 @@ class Cover(
         if (newButtons != lastButtonsSig) { lastButtonsSig = newButtons; rebuildButtons(s, offer) }
         setHeroCount(if (offer) g?.countdown else null)
         glow.setTone(tone, hasWallpaper)
+        lastTone = tone
         syncPrivacy(s)
         regroup()
         // Kartın kenarı durumun renginde (göz ucuyla da görülür); teklifte kalın
@@ -1991,6 +2035,7 @@ class Cover(
             val first = lastKind.isEmpty()
             lastKind = kind
             classicKind = null
+            syncPrivacy(s)
             // Liste başa döner: ana kartın üstü (para / karar) hep görünür. Bugün ve yazışma canlandırılmaz, anında oturur.
             scroll.scrollTo(0, 0)
             if (!first && isShown) listOf(mainCard, dock).forEachIndexed { i, v ->
