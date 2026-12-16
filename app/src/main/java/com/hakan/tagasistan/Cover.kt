@@ -937,6 +937,7 @@ class Cover(
         viewfinder.invalidate()
         if (!selfieOpen) {
             selfieOpen = true
+            Recorder.log(ctx, "PERDE", "Selfie katmanı açıldı" + if (isShown) "" else " (perde henüz gösterilmedi)")
             selfieBtns.removeAllViews()
             buttons.forEachIndexed { i, b ->
                 val v = roundButton(b.label, b.color == GREEN, b.icon, b.color, 18) { selfieActions.getOrNull(i)?.action?.invoke() }
@@ -1671,7 +1672,8 @@ class Cover(
             shownAt = System.currentTimeMillis()
             todayFit = null
             root.requestApplyInsets()
-            Recorder.log(ctx, "PERDE", "Gösterildi · Geri düğmesi üstte · yazışma ${if (chatBox.visibility == View.VISIBLE) "görünür" else "yok"}")
+            // 16.12 kaydı: kayıtta perdenin hangi görünümle geldiği (selfie katmanı / tam perde) görünmüyordu
+            Recorder.log(ctx, "PERDE", "Gösterildi · Geri düğmesi üstte · yazışma ${if (chatBox.visibility == View.VISIBLE) "görünür" else "yok"} · ${SelfieCover.kind(selfieOpen)}")
             h.removeCallbacks(clockTick)
             h.post(clockTick)
         } catch (e: Exception) {

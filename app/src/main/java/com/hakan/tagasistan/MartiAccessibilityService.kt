@@ -216,6 +216,26 @@ class MartiAccessibilityService : AccessibilityService() {
     private var busyWarnAt = 0L
     private var selfieFailedAt = 0L
     private var selfieShootReady = false
+    // 16.12 kaydı: kamera fotoğrafsız kapandı, ana ekran başarı sayıldı. Kanıt bayrakları (bkz. [SelfieProof]).
+    /** Deklanşöre basıldı ya da Martı'nın Kullan / onay ekranı görüldü. */
+    private var photoTaken = false
+    /** Martı'nın Kullan / onay ekranı görüldü (fotoğraf gerçekten var). */
+    private var photoSeen = false
+    /** Bu akışta kamera fotoğrafsız kapanınca kaç kez yeniden açıldı. */
+    private var photoReopens = 0
+    private var camLostPending = false
+    private var camSwitchAt = 0L
+    /** Son başarısız selfie akışları (döngü freni, bkz. [SelfieLoop]). */
+    private var selfieFails: List<Long> = emptyList()
+    /** Döngü freni ne zaman çekildi (0: yok). Martı'da Müsait okununca kalkar. */
+    private var selfieBrakeAt = 0L
+    /** Sürücü fotoğraf akışı sürerken perdeyi kaldırdı: kaldırma yalnız akış süresince geçerli. */
+    private var peekForPhoto = false
+    /** Akış sonrası Müsait yoklaması sürüyor (null: yok; true: araç fotoğrafı). Bkz. [SelfieAccept.verify]. */
+    private var photoVerifyCar: Boolean? = null
+    private var photoVerifyGen = 0
+    /** Fotoğraf akışının sonu: Martı kabul etti, "tamam" denebilir. */
+    private var photoDoneOk = false
     private var carPhotoSaidAt = 0L
     private var carStartedAt = 0L
     private var carFailedAt = 0L
@@ -316,6 +336,15 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun onFlowEnd(name: String, ok: Boolean, why: String) {
         onQueueFlowEnd(name, ok, why)
+        // 16.12 kaydı: fotoğraf akışında Geri'ye basıldıysa kaldırma akış bitince kalkar (yeni akış başladıysa sürer)
+        if (name == FLOW_SELFIE || name == FLOW_CAR) h.post {
+            if (SelfieCover.endPeek(peekForPhoto, photoRunning())) {
+                peekForPhoto = false
+                peekUntil = 0L
+                Recorder.log(this, "PERDE", "Fotoğraf akışı bitti: Geri ile kaldırma sona erdi")
+                scheduleCover()
+            }
+        }
         h.postDelayed({ pump() }, 700)
         if (tapLabel.isBlank() || name != tapFlow) return
         val label = tapLabel
@@ -389,6 +418,8 @@ class MartiAccessibilityService : AccessibilityService() {
     fun onShiftStarted() {
         h.postDelayed({
             busyByDriverAt = 0L
+            // 16.12 kaydı: döngü freni önceki vardiyadan taşınıyordu: yeni vardiya frensiz başlar
+            clearSelfieBrake("vardiya başladı")
             // 15.12 22:21 kaydı: iş sürerken vardiya başlatılınca Martı öne alındı (Haritalar'ın önüne geçti).
             // İş varken Martı'ya dokunulmaz, durum da değiştirilmez; yalnız kayda yazılır.
             if (phase != Tracker.Phase.NONE) {
@@ -1069,7 +1100,24 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun selfieAutoOk(): Boolean =
         Features.MARTI_AUTOMATION && prefs.autoSelfie && KeepAwakeService.running &&
-            System.currentTimeMillis() - selfieFailedAt > 120_000
+            System.currentTimeMillis() - selfieFailedAt > 120_000 &&
+            !selfieBrakeOn()   // 16.12 kaydı: döngü freni çekildiyse otomatik yeniden başlatma yok
+
+    /** Döngü freni çekili mi; [SelfieLoop.BRAKE_MS] dolduysa kaldırır. */
+    private fun selfieBrakeOn(): Boolean {
+        // 16.12 kaydı: fren süresizdi, 10 dk pencereden sonra da kalıyordu
+        if (SelfieLoop.brakeExpired(selfieBrakeAt, System.currentTimeMillis())) clearSelfieBrake("${SelfieLoop.BRAKE_MS / 60_000} dk doldu")
+        return selfieBrakeAt > 0L
+    }
+
+    /** Döngü frenini ve başarısız akış sayımını sıfırlar. */
+    private fun clearSelfieBrake(why: String) {
+        val was = selfieBrakeAt > 0L
+        selfieBrakeAt = 0L; selfieFails = emptyList()
+        if (!was) return
+        Recorder.log(this, "SELFIE", "Döngü freni kalktı: $why")
+        if (statusNote == SelfieLoop.NOTE) sayStatus("")
+    }
 
     private fun isSelfieish(t: List<String>) = MartiScreen.isSelfieRequest(t) || MartiScreen.isCamera(t) ||
         MartiScreen.isPhotoConfirm(t) || MartiScreen.isSelfieReady(t) || t.any { it.contains("Yeniden çek", true) }
@@ -1202,6 +1250,8 @@ class MartiAccessibilityService : AccessibilityService() {
         val screenStatus = if (phase == Tracker.Phase.NONE && !runner.isRunning(FLOW_STATUS)) MartiScreen.statusOf(texts) else null
         if (screenStatus != null) {
             val card = !MartiScreen.isHome(texts)
+            // 16.12 kaydı: Müsait okundu, selfie sürücü tarafından tamamlandı: döngü freni kalkar
+            if (screenStatus && selfieBrakeAt > 0L) clearSelfieBrake("Martı'da Müsait okundu")
             if (screenStatus && available != true) {
                 available = true
                 Recorder.log(this, "ASISTAN", "Durum Martı ekranından okundu: Müsait" + if (card) " (değerlendirme kartı açık)" else "")
@@ -4086,6 +4136,8 @@ class MartiAccessibilityService : AccessibilityService() {
         val v = PhotoCheck.verdict(car, photoFaces)
         val tag = if (car) "ARAÇ FOTO" else "SELFIE"
         cover?.closeSelfie()
+        // 16.12 kaydı: Geri ile kaldırılmış perde onay paneline engel olmasın
+        if (peekForPhoto) { peekForPhoto = false; peekUntil = 0L }
         val retake = Cover.Btn("Yeniden çek", null, Cover.GREEN) { photoRetake(car) }
         val mine = Cover.Btn("Kendim hallederim", null, Cover.GRAY) { photoGiveUp(car, "sen istedin") }
         if (v == PhotoCheck.Verdict.WRONG) {
@@ -4134,11 +4186,19 @@ class MartiAccessibilityService : AccessibilityService() {
     private val camSwitchTried = ArrayList<String>()
     private var camTreeSaved = 0L
 
-    private fun switchCamera(wantFront: Boolean, tag: String) {
+    /** Kamera ağacı: her fotoğraf akışında en az bir kez (16.12 kaydı: 2. ve 3. denemede ağaç yoktu), sonra dakikada bir. */
+    private fun saveCamTree() {
         val top = topPackage()
         val root = rootOf(top) ?: return
         val now = System.currentTimeMillis()
-        if (now - camTreeSaved > 60_000) { camTreeSaved = now; Recorder.tree(this, root, top ?: "kamera", "kamera") }
+        if (!MartiScreen.isCamera(textsOf(root))) return
+        if (camTreeSaved == 0L || now - camTreeSaved > 60_000) { camTreeSaved = now; Recorder.tree(this, root, top ?: "kamera", "kamera") }
+    }
+
+    private fun switchCamera(wantFront: Boolean, tag: String) {
+        val top = topPackage()
+        val root = rootOf(top) ?: return
+        saveCamTree()
         val t = textsOf(root)
         val facing = MartiScreen.cameraFacing(t)
         if (facing == wantFront) return
@@ -4152,15 +4212,17 @@ class MartiAccessibilityService : AccessibilityService() {
             MartiScreen.isCameraSwitch(txt, n.viewIdResourceName, wantFront)
         }
         val step = camSwitchTried.size
+        camSwitchAt = System.currentTimeMillis()
+        // 16.12 kaydı (12:20:50): Samsung geçiş düğmesi erişilebilirlik tıklamasıyla çevirmedi, koordinat dokunuşu çevirdi.
+        // Önce doğrudan dokunuş, sonra tıklama, en son kaydırma.
         when {
             node != null && step == 0 -> {
-                val ok = clickNode(node)
-                camSwitchTried += "düğme(${node.contentDescription ?: node.text ?: node.viewIdResourceName})" + if (ok) "" else " basılamadı"
-                if (!ok) { val b = Rect(); node.getBoundsInScreen(b); tapAt(b, "kamera geçiş düğmesi") }
+                val b = Rect(); node.getBoundsInScreen(b); tapAt(b, "kamera geçiş düğmesi")
+                camSwitchTried += "dokunuş(${node.contentDescription ?: node.text ?: node.viewIdResourceName})"
             }
             node != null && step == 1 -> {
-                val b = Rect(); node.getBoundsInScreen(b); tapAt(b, "kamera geçiş düğmesi")
-                camSwitchTried += "dokunuş"
+                val ok = clickNode(node)
+                camSwitchTried += "düğme(${node.contentDescription ?: node.text ?: node.viewIdResourceName})" + if (ok) "" else " basılamadı"
             }
             else -> {
                 // Samsung kamerasında önizlemede dikey kaydırma kamerayı çevirir
@@ -4193,17 +4255,35 @@ class MartiAccessibilityService : AccessibilityService() {
      * selfie'de "Üç, iki, bir" ile kendiliğinden, araçta sen "Çek"e basınca → çekim →
      * Kullan → Devam Et / Yolculuğa Hazırım → (selfie'den sonra araç fotoğrafı istenirse o başlar) → Müsait.
      */
-    private fun startPhoto(car: Boolean) {
+    private fun startPhoto(car: Boolean, reopen: Boolean = false) {
         val flowName = if (car) FLOW_CAR else FLOW_SELFIE
         val tag = if (car) "ARAÇ FOTO" else "SELFIE"
+        // 16.12 kaydı: önceki selfie'nin Müsait yoklaması sürerken selfie yeniden istendi: Martı onu kabul etmedi
+        if (!reopen && photoVerifyCar != null) {
+            val prevCar = photoVerifyCar == true
+            photoVerifyCar = null; photoVerifyGen++
+            if (!car && !prevCar) {
+                photoRejected("SELFIE")
+                if (selfieBrakeAt > 0L) return   // döngü freni çekildi: yeni akış başlamaz
+            }
+        }
+        // 16.12 kaydı: Geri akıştan hemen önce basıldı, 12 saatlik kaldırma yeni akışta selfie katmanını gizledi
+        if (SelfieCover.clearPeekOnStart(System.currentTimeMillis() < peekUntil, reopen)) {
+            peekUntil = 0L; peekForPhoto = false
+            Recorder.log(this, "PERDE", "Fotoğraf akışı başladı: Geri ile kaldırma sona erdi")
+        }
         if (car) carStartedAt = System.currentTimeMillis() else selfieStartedAt = System.currentTimeMillis()
         selfieShootReady = false
         martiNeedsUser = false
         photoFaces = null; photoChecked = false; photoAsked = false
+        // 16.12 kaydı: kanıt bayrakları her akışta sıfırlanır; kamera ağacı her akışta en az bir kez kaydedilir
+        photoTaken = false; photoSeen = false; photoDoneOk = false; camLostPending = false; camSwitchAt = 0L
+        camTreeSaved = 0L
+        if (!reopen) photoReopens = 0
         camSwitchTried.clear()
         // 15.12 02:55 kaydı: araç fotoğrafı uyarısı gizli modda sessiz kaldı, sürücü selfie sandı. Araç fotoğrafı
         // isteği her zaman sesli söylenir, araç ekranına da gider ve tekrarlanır.
-        if (car) carPhotoAlert() else speaker?.say("Martı selfie istiyor. Ben hallediyorum, telefona bak.")
+        if (car) carPhotoAlert() else if (!reopen) speaker?.say("Martı selfie istiyor. Ben hallediyorum, telefona bak.")
         val isRequest: (List<String>) -> Boolean =
             if (car) { t -> MartiScreen.isCarPhotoRequest(t) } else { t -> MartiScreen.isSelfieRequest(t) }
         val wantFront = !car
@@ -4218,10 +4298,48 @@ class MartiAccessibilityService : AccessibilityService() {
             }
             h.post(tick)
         }
+        val selfieButtons = {
+            listOf(
+                Cover.Btn("Şimdi çek", null, Cover.GREEN) { selfieShootReady = true },
+                Cover.Btn("Kendim çekerim", null, Cover.GRAY) { photoGiveUp(false, SelfieProof.WHY_DRIVER) },
+            )
+        }
+        /** Martı'nın onay ekranı görüldüyse kanıt bayrağı kalkar. */
+        fun proof(t: List<String>): List<String> {
+            if (SelfieProof.isEvidence(t)) { photoSeen = true; photoTaken = true }
+            return t
+        }
+        /**
+         * 16.12 kaydı: kamera fotoğrafsız kapandı, akış bunu başarı saydı. Kapanma kaydedilir; selfie'de bir kez
+         * "Fotoğraf Çek"e yeniden basılır (akış baştan), yoksa bırakılır. Fotoğrafsız bitişte "tamam" denmez.
+         */
+        fun lost(step: String): Boolean {
+            val m = proof(mt())
+            if (!SelfieProof.cameraLost(MartiScreen.isCamera(camTexts()), martiTop(), photoTaken, m)) return false
+            if (camLostPending) return true
+            camLostPending = true
+            val now = System.currentTimeMillis()
+            Recorder.log(this, tag, SelfieProof.lostNote(step, if (camSwitchAt > 0L) now - camSwitchAt else null, topPackage()))
+            val canShoot = MartiScreen.isSelfieIntroShoot(m) || (martiRoot()?.let { selfieCameraButton(it) } != null && isRequest(m))
+            h.post {
+                if (!runner.isRunning(flowName)) return@post
+                when (SelfieProof.onLost(car, photoReopens, canShoot)) {
+                    SelfieProof.Lost.REOPEN -> {
+                        photoReopens++
+                        Recorder.log(this, tag, "Kamera yeniden açılıyor (Fotoğraf Çek)")
+                        startPhoto(car, reopen = true)
+                    }
+                    SelfieProof.Lost.GIVE_UP -> photoGiveUp(car, "kamera fotoğrafsız kapandı ($step)")
+                }
+            }
+            return true
+        }
         val steps = listOf(
             Step("Kamerayı aç",
                 ready = { val t = camTexts(); isRequest(t) || MartiScreen.isCamera(t) },
                 act = {
+                    // 16.12 kaydı: selfie katmanı ancak "Hazırlan"da açılıyordu; akış başlar başlamaz açılır
+                    if (!car) { cover?.openSelfie("Selfie", "Kamera açılıyor…", selfieButtons()); refreshCover() }
                     val r = martiRoot()
                     val t = textsOf(r)
                     if (r != null && !MartiScreen.isCamera(t)) {
@@ -4238,13 +4356,18 @@ class MartiAccessibilityService : AccessibilityService() {
                             (if (ok) "basıldı" else if (viaStatus) "Müsait'e basıldı (selfie ekranı için)" else "düğme yok"))
                     }
                 },
-                done = { MartiScreen.isCamera(camTexts()) },
+                done = { MartiScreen.isCamera(camTexts()).also { if (it) saveCamTree() } },
                 readyMs = 6000, doneMs = 5000, tries = 3),
             // Sürücü: otomatik selfie'de kamera arka kamerayla açılıyordu, elle ön kameraya geçiyordu. Kamera ağacı kayda
-            // alınır; geçiş düğmesi geniş eşleşmeyle bulunur, olmazsa dokunuş, o da olmazsa önizlemede dikey kaydırma.
+            // alınır; geçiş düğmesine önce doğrudan dokunulur, olmazsa tıklama, o da olmazsa önizlemede dikey kaydırma.
             Step(if (car) "Arka kamera" else "Ön kamera",
                 act = { switchCamera(wantFront, tag) },
-                done = { MartiScreen.cameraFacing(camTexts()).let { it == null || it == wantFront } },
+                // 16.12 kaydı: kamera kapanınca yön "okunamadı" (null) sayılıp geçiliyordu; kamera yoksa geçilmez
+                done = {
+                    val t = camTexts()
+                    if (lost(if (car) "Arka kamera" else "Ön kamera")) false
+                    else SelfieProof.facingDone(MartiScreen.isCamera(t), MartiScreen.cameraFacing(t), wantFront)
+                },
                 doneMs = 2500, tries = 3, optional = true,
                 onSkip = { Recorder.log(this, tag, "Kamera ${if (wantFront) "ön" else "arka"} yöne çevrilemedi (${camSwitchTried.joinToString(", ")})") }),
             Step("Kamera yönü", quick = true, act = {
@@ -4257,29 +4380,39 @@ class MartiAccessibilityService : AccessibilityService() {
                     if (car) {
                         cover?.openSelfie("ARAÇ fotoğrafı · selfie değil", "Arka kamera · plaka net, aracın tamamı kadrajda olsun", listOf(
                             Cover.Btn("Çek", null, Cover.GREEN) { countdown() },
-                            Cover.Btn("Kendim çekerim", null, Cover.GRAY) { photoGiveUp(true, "sen istedin") },
+                            Cover.Btn("Kendim çekerim", null, Cover.GRAY) { photoGiveUp(true, SelfieProof.WHY_DRIVER) },
                         ))
                     } else {
-                        cover?.openSelfie("Selfie", "Telefona bak, yüzün ortada olsun", listOf(
-                            Cover.Btn("Şimdi çek", null, Cover.GREEN) { selfieShootReady = true },
-                            Cover.Btn("Kendim çekerim", null, Cover.GRAY) { photoGiveUp(false, "sen istedin") },
-                        ))
+                        cover?.openSelfie("Selfie", "Telefona bak, yüzün ortada olsun", selfieButtons())
                         h.postDelayed({ if (runner.isRunning(flowName)) countdown() }, 1500)
                     }
                     refreshCover()
                 },
                 // Araçta kameranın kendi deklanşörüne basarsan da olur: onay ekranı gelince geçer
-                done = { selfieShootReady || (car && mt().let { MartiScreen.isPhotoConfirm(it) || MartiScreen.isPhotoContinue(it) }) },
+                done = {
+                    val m = proof(mt())
+                    if (car && (MartiScreen.isPhotoConfirm(m) || MartiScreen.isPhotoContinue(m))) true
+                    else if (lost("Hazırlan")) false
+                    else selfieShootReady
+                },
                 doneMs = if (car) 240_000 else 15_000, tries = 1),
             Step("Çek",
                 act = {
                     if (MartiScreen.isCamera(camTexts())) {
                         val n = cameraShutter()
-                        if (n != null && clickNode(n)) Recorder.log(this, tag, "Deklanşöre basıldı")
+                        if (n != null && clickNode(n)) { photoTaken = true; Recorder.log(this, tag, "Deklanşöre basıldı") }
                         else Recorder.log(this, tag, "Deklanşör bulunamadı")
                     }
                 },
-                done = { val t = camTexts(); MartiScreen.isPhotoConfirm(t) || MartiScreen.isPhotoContinue(t) || !MartiScreen.isCamera(t) },
+                // 16.12 kaydı: '|| !isCamera' deklanşörsüz geçiyordu. Kamera yoksa yalnız fotoğraf çekildiyse geçilir.
+                done = {
+                    val t = proof(camTexts())
+                    when {
+                        MartiScreen.isPhotoConfirm(t) || MartiScreen.isPhotoContinue(t) || photoSeen -> true
+                        lost("Çek") -> false
+                        else -> photoTaken && !MartiScreen.isCamera(t)
+                    }
+                },
                 doneMs = 6000, tries = 2),
             // Kamera çekimden sonra kendi onayını sorabilir ("Tamam" / "Yeniden dene"): Tamam'a basılır
             Step("Kamera onayı",
@@ -4298,8 +4431,9 @@ class MartiAccessibilityService : AccessibilityService() {
                 ready = {
                     cover?.closeSelfie()
                     val r = martiRoot()
-                    val t = textsOf(r)
-                    MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) ||
+                    val t = proof(textsOf(r))
+                    // 16.12 kaydı: ana ekran yalnız fotoğraf çekildiyse sayılır
+                    SelfieProof.advanced(t, photoTaken) ||
                         (MartiScreen.isPhotoConfirm(t) && r?.let { findNode(it, "Kullan", exact = true) }?.isEnabled == true)
                 },
                 act = {
@@ -4309,22 +4443,23 @@ class MartiAccessibilityService : AccessibilityService() {
                     }
                 },
                 // Boş ya da ara ekran "bitti" sayılmaz (13.12 19:44 kaydı: akış hiçbir düğmeye basmadan geçti)
-                done = { val t = mt(); MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t) },
+                done = { SelfieProof.advanced(proof(mt()), photoTaken) },
                 readyMs = 30_000, doneMs = 5000, tries = 4),
             // 15.12 02:56 kaydı: araç fotoğrafı yerine selfie çekildi, asistan "Yolculuğa Hazırım"a kendisi bastı.
             // Önizlemede yüz aranır ([PhotoCheck]); araç fotoğrafı asla kendiliğinden gönderilmez.
             Step("Fotoğraf kontrolü",
-                ready = { val t = mt(); MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t) },
+                ready = { SelfieProof.advanced(proof(mt()), photoTaken) },
                 act = {
                     if (MartiScreen.isPhotoContinue(mt())) checkPhoto(car) { f -> photoFaces = f; photoChecked = true }
-                    else photoChecked = true
+                    // 16.12 kaydı: ana ekranda kontrol yalnız fotoğraf çekildiyse tamam sayılır
+                    else photoChecked = photoTaken
                 },
                 done = { photoChecked },
                 readyMs = 10_000, doneMs = 8000, tries = 1, optional = true,
                 onSkip = { photoChecked = true; Recorder.log(this, "FOTO-KONTROL", "Kontrol zamanında bitmedi: sürücü onaylayacak") }),
             // Selfie'den sonra "Devam Et" gelir: yalnız yüz bulunduysa kendiliğinden basılır
             Step("Devam Et",
-                ready = { val t = mt(); MartiScreen.isPhotoContinue(t) || MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t) },
+                ready = { SelfieProof.advanced(proof(mt()), photoTaken) },
                 act = { if (PhotoCheck.verdict(car, photoFaces) == PhotoCheck.Verdict.SEND) clickPhotoContinue() },
                 // Düğme yükleme sürerken pasif olabilir: kısa aralıklarla yeniden denenir
                 done = { val t = mt(); PhotoCheck.verdict(car, photoFaces) != PhotoCheck.Verdict.SEND || (t.isNotEmpty() && !MartiScreen.isPhotoContinue(t)) },
@@ -4336,19 +4471,34 @@ class MartiAccessibilityService : AccessibilityService() {
                 done = { val t = mt(); !MartiScreen.isPhotoContinue(t) && (t.isNotEmpty() || !photoAsked) },
                 doneMs = 300_000, tries = 1, optional = true,
                 onSkip = { photoGiveUp(car, "onay gelmedi") }),
+            // 16.12 kaydı: "Selfie tamam" yalnız fotoğraf çekildiyse ve Martı onu kabul ettiyse: Yolculuğa Hazırım'dan sonra
+            // ana ekran ~3 sn kesintisiz kalmalı (selfie penceresi geri açılmamalı). Müsait yalnız ekrandan okununca yazılır.
             Step("Müsait",
-                ready = { val t = mt(); MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t) },
+                ready = { val t = mt(); photoTaken && (MartiScreen.isHome(t) || MartiScreen.isCarPhotoRequest(t)) },
+                settleMs = if (car) 0L else SelfieAccept.SETTLE_MS,
                 readyMs = 8000, optional = true,
                 act = {
                     val t = mt()
                     if (!car && MartiScreen.isCarPhotoRequest(t)) {
                         Recorder.log(this, tag, "Selfie tamam, sırada araç fotoğrafı")
                     } else {
-                        martiRoot()?.let { r -> if (clickByText(r, "Müsait", exact = true)) { available = true; statusSetAt = System.currentTimeMillis() } }
-                        Recorder.log(this, tag, if (car) "Araç fotoğrafı tamam" else "Selfie tamam")
-                        speaker?.say((if (car) "Araç fotoğrafı tamam." else "Selfie tamam.") + if (available == true) " Müsaitsin." else "")
+                        if (MartiScreen.statusOf(t) != true) martiRoot()?.let { r ->
+                            if (clickByText(r, "Müsait", exact = true)) {
+                                statusSetAt = System.currentTimeMillis()
+                                Recorder.log(this, tag, "Fotoğraf sonrası Müsait'e basıldı")
+                            }
+                        }
+                        photoDoneOk = true
                     }
+                },
+                onSkip = {
+                    val t = mt()
+                    if (!car && SelfieAccept.rejected(t)) photoRejected(tag)
+                    else Recorder.log(this, tag, "Fotoğraf sonrası ana ekran oturmadı: tamam denmedi")
                 }),
+            // 16.12 kaydı: "Müsait okundu" adımı akışı 8 sn açık tutuyordu (teklif tam perdede, teklif takibi bekliyordu).
+            // Akış burada biter; Müsait'in ekrandan okunması ve "tamam" sesi akış dışı yoklamadadır (bkz. [verifyAfterPhoto]).
+            Step("Bildir", quick = true, act = { if (photoDoneOk) verifyAfterPhoto(car) }),
         )
         runner.start(Flow(flowName, 5, steps,
             onFail = { st -> photoGiveUp(car, st) },
@@ -4363,13 +4513,76 @@ class MartiAccessibilityService : AccessibilityService() {
             }), force = true)
     }
 
+    /**
+     * Fotoğraf akışı bittikten sonra Müsait yalnız ekrandan okununca yazılır; selfie penceresi geri açılırsa Martı kabul
+     * etmemiştir. Akış açık kalmadığı için gelen teklif normal yoldan (yan kart, otomatik kabul) işlenir.
+     */
+    private fun verifyAfterPhoto(car: Boolean) {
+        photoVerifyCar = car
+        val g = ++photoVerifyGen
+        fun tick(n: Int) {
+            if (g != photoVerifyGen) return
+            val tag = if (car) "ARAÇ FOTO" else "SELFIE"
+            val t = mt()
+            when (SelfieAccept.verify(car, t, n)) {
+                SelfieAccept.Verify.WAIT -> h.postDelayed({ tick(n + 1) }, SelfieAccept.VERIFY_EVERY_MS)
+                SelfieAccept.Verify.REJECTED -> { photoVerifyCar = null; photoRejected(tag) }
+                SelfieAccept.Verify.AVAILABLE -> {
+                    photoVerifyCar = null
+                    Recorder.log(this, tag, if (car) "Araç fotoğrafı tamam" else "Selfie tamam")
+                    available = true; statusSetAt = System.currentTimeMillis()
+                    speaker?.say(SelfieAccept.speech(car, true))
+                }
+                SelfieAccept.Verify.UNREAD -> {
+                    photoVerifyCar = null
+                    Recorder.log(this, tag, "Müsait ekranda okunamadı")
+                    Recorder.log(this, tag, (if (car) "Araç fotoğrafı tamam" else "Selfie tamam") + " · Müsait ekranda okunmadı")
+                    speaker?.say(SelfieAccept.speech(car, null))
+                }
+            }
+        }
+        h.postDelayed({ tick(1) }, SelfieAccept.VERIFY_EVERY_MS)
+    }
+
+    /** 16.12 kaydı: Martı selfie'yi kabul etmedi (pencere geri açıldı): kayıt + başarısız deneme. */
+    private fun photoRejected(tag: String) {
+        Recorder.log(this, tag, "Martı selfie'yi kabul etmedi: selfie penceresi geri açıldı")
+        if (noteSelfieFail()) selfieBrake(alreadySaid = false)
+    }
+
+    /** Başarısız selfie akışını sayar; döngü freni çekilmeliyse true. */
+    private fun noteSelfieFail(): Boolean {
+        val now = System.currentTimeMillis()
+        selfieFails = SelfieLoop.add(selfieFails, now)
+        return SelfieLoop.brake(selfieFails, now)
+    }
+
+    /**
+     * 16.12 kaydı: Martı selfie'yi üç kez açtı, akış her seferinde yeniden başladı. 10 dk'da 2 başarısız akıştan sonra
+     * otomatik selfie durur; sürücüye söylenir (gizli/sessiz modda da araç kartı ve perde notu).
+     */
+    private fun selfieBrake(alreadySaid: Boolean) {
+        val now = System.currentTimeMillis()
+        selfieBrakeAt = now
+        selfieFailedAt = now
+        martiNeedsUser = true
+        Recorder.log(this, "SELFIE", "Döngü freni: ${SelfieLoop.WINDOW_MS / 60_000} dk içinde ${selfieFails.size} başarısız selfie, otomatik selfie durdu")
+        if (!alreadySaid) speaker?.say(SelfieLoop.SPEECH)
+        CarNotify.post(this, CarNotify.ID_JOB, SelfieLoop.CARD, important = true)
+        sayStatus(SelfieLoop.NOTE)
+        refreshCover()
+    }
+
     private fun photoGiveUp(car: Boolean, why: String) {
+        val seen = photoSeen
         runner.stop("${if (car) "araç fotoğrafı" else "selfie"}: $why")
         cover?.closeSelfie()
         if (car) carFailedAt = System.currentTimeMillis() else selfieFailedAt = System.currentTimeMillis()
         Recorder.log(this, if (car) "ARAÇ FOTO" else "SELFIE", "Otomatik çekim bırakıldı: $why")
         speaker?.say(if (car) "Araç fotoğrafını kendin çek. Martı'yı gösteriyorum." else "Selfie'yi kendin çek. Martı'yı gösteriyorum.")
         martiNeedsUser = true
+        // 16.12 kaydı: fotoğrafsız biten selfie akışı döngü freninde sayılır
+        if (SelfieProof.countsAsFail(car, seen, why) && noteSelfieFail()) selfieBrake(alreadySaid = true)
         refreshCover()
     }
 
@@ -4734,6 +4947,9 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Perdeyi kaldırır; baloncuğa basınca geri gelir. */
     private fun peek() {
         peekUntil = System.currentTimeMillis() + PEEK_MS
+        // 16.12 kaydı: selfie sırasında Geri'ye basıldı, 12 saatlik kaldırma yüzünden selfie paneli hiç görünmedi.
+        // Akış sürerken kaldırma yalnız akış süresince geçerli (bkz. [onFlowEnd]).
+        if (photoRunning()) peekForPhoto = true
         Recorder.log(this, "PERDE", "Alttaki uygulama gösteriliyor")
         refreshCover()
     }
@@ -4773,6 +4989,8 @@ class MartiAccessibilityService : AccessibilityService() {
             (top == MAPS && userMapsAt == 0L) ||
             (isCallScreen(top) && !ringing()) ||
             (selfieOn && top != null && top.contains("camera", true))
+        // 16.12 kaydı: kamera açıkken tam (opak) perde 3-4 sn kameranın üstünde kaldı. Kamera üstteyken yalnız selfie katmanı.
+        val camBlock = SelfieCover.blocksFullCover(selfieOn, top != null && top.contains("camera", true), c.selfieOpen)
         // v0.9.33: iş yokken gelen teklifte perde açılmaz, teklif yan kartta (KABUL ET / REDDET); perde iş kabul edilince
         // açılır. İş yokken perdeyi baloncuk getirir. Kart kapalıysa (baloncuk ayarı) eskisi gibi perde açılır.
         val offerOnCard = prefs.bubble && phase == Tracker.Phase.NONE && offerVisible && skippedKey != lastOfferKey
@@ -4780,7 +4998,7 @@ class MartiAccessibilityService : AccessibilityService() {
         // v0.9.43 hızlı temizlik: temizlik sürerken, uykuda ve hafif temizlikten sonra perde / baloncuk gizli kalır
         val hiddenByClean = cleaning || lightHidden || prefs.sleeping
         val want = Features.MARTI_AUTOMATION && prefs.cover && shift && !hiddenByClean &&
-            now >= peekUntil && now >= coverSuppressUntil && !martiNeedsUser && topOk && !idleBlocked
+            now >= peekUntil && now >= coverSuppressUntil && !martiNeedsUser && topOk && !idleBlocked && !camBlock
         if (!selfieOn && c.selfieOpen) c.closeSelfie()
         if (want) {
             c.show()
@@ -5538,6 +5756,9 @@ class MartiAccessibilityService : AccessibilityService() {
         h.removeCallbacks(idleReset)
         availableRetryUntil = 0L
         peekUntil = 0L
+        // 16.12 kaydı: Mola/temizlik döngü frenini ve akış sonrası Müsait yoklamasını da sıfırlar
+        clearSelfieBrake("temizlik")
+        photoVerifyCar = null; photoVerifyGen++
         tapLabel = ""; tapFlow = null
         runner.current?.let { cur -> runner.stop("temizlik"); cleanLog("Süren akış durduruldu: $cur") }
         voice?.cancel()
