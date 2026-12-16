@@ -136,6 +136,27 @@ class Bubble(
     /** Kart içeriği kendi hareketinde (reddedince kayış): morph içeriğin saydamlığına dokunmaz. */
     private var contentHidden = false
     private val ease = Ui.Motion.ease()
+    /** v0.9.52 zemin teması (Ayarlar → Perde ve baloncuk). */
+    private var skin = BubbleSkin.Theme.KARBON
+    /** Sekmede halkanın içinde günün neti (gizlilik görünümünde gösterilmez; boşsa "Co-Pilot"). */
+    private var netText = ""
+    private val tabCircle = RectF()
+
+    /** Temayı uygular (gösterilirken ayardan okunur). */
+    fun setTheme(key: String) {
+        val t = BubbleSkin.Theme.of(key)
+        if (t == skin && card.background is BubbleSkin.Bg) return
+        skin = t
+        card.background = BubbleSkin.Bg(t, cardR, density)
+        tab.invalidate(); frame.invalidate()
+    }
+
+    /** Sekmede gösterilecek kısa tutar ("₺1.240"); boş: "Co-Pilot". */
+    fun setNet(text: String) {
+        if (text == netText) return
+        netText = text
+        tab.invalidate()
+    }
 
     // ------------------------------------------------------------ sekme
 
@@ -153,8 +174,8 @@ class Bubble(
             val w = width.toFloat(); val h = height.toFloat()
             val inset = tabInset
             val decided = isDecided()
-            fill.color = Ui.withAlpha(Ui.SURFACE, 235)
-            c.drawCircle(w / 2, h / 2, w / 2 - inset, fill)
+            tabCircle.set(inset, inset, w - inset, h - inset)
+            BubbleSkin.draw(c, tabCircle, tabCircle.width() / 2, skin, density, 240)
             if (decided) {
                 fill.color = Ui.withAlpha(mode.color, 70)
                 c.drawCircle(w / 2, h / 2, w / 2 - inset, fill)
@@ -176,6 +197,20 @@ class Bubble(
                 val d = Ico(kind, Ui.FG, 2.8f)
                 d.setBounds(((w - s) / 2).toInt(), ((h - s) / 2).toInt(), ((w + s) / 2).toInt(), ((h + s) / 2).toInt())
                 d.draw(c)
+            } else if (netText.isNotBlank()) {
+                // Günün neti büyük, altında hedefin yüzdesi (hedef varsa)
+                val p0 = progress
+                text.typeface = Ui.Type.FIGURE_S.face
+                text.textSize = (if (netText.length > 6) 12f else 13.5f) * density
+                val big = if (p0 != null) h / 2 - dpf(1f) else h / 2 - (text.descent() + text.ascent()) / 2
+                c.drawText(netText, w / 2, big, text)
+                if (p0 != null) {
+                    text.typeface = Ui.Type.NAV.face; text.textSize = 10f * density
+                    val col = text.color; text.color = Ui.MUTED
+                    c.drawText("%${(p0 * 100).toInt()}", w / 2, h / 2 + dpf(11f), text)
+                    text.color = col
+                }
+                text.typeface = Ui.Type.NAV.face; text.textSize = 11f * density
             } else {
                 val y = h / 2 - (text.descent() + text.ascent()) / 2
                 c.drawText("Co-Pilot", w / 2, y, text)
@@ -239,7 +274,7 @@ class Bubble(
 
     private val card = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        background = Ui.card(ctx, Ui.R_CARD)
+        background = BubbleSkin.Bg(BubbleSkin.Theme.KARBON, dpf(Ui.R_CARD), ctx.resources.displayMetrics.density)
         val p = dp(18f)
         setPadding(p, dp(16f), p, p)
         val head = LinearLayout(ctx).apply {
@@ -297,9 +332,7 @@ class Bubble(
             shapeRect.set(lerp(from.left, full.left, t), lerp(from.top, full.top, t),
                 lerp(from.right, full.right, t), lerp(from.bottom, full.bottom, t))
             val r = lerp(from.width() / 2f, cardR, t)
-            shapePaint.style = Paint.Style.FILL
-            shapePaint.color = Ui.withAlpha(Ui.SURFACE, lerp(235f, 255f, t).toInt())
-            c.drawRoundRect(shapeRect, r, r, shapePaint)
+            BubbleSkin.draw(c, shapeRect, r, skin, density, lerp(240f, 255f, t).toInt())
             // Sekmenin halkası şekilde sönerek kalır: göz dairenin karta dönüştüğünü izler
             edgePaint.strokeWidth = dpf(lerp(3.5f, 1f, t))
             edgePaint.color = Ui.withAlpha(if (isDecided()) mode.color else Ui.FG, (200 * (1f - t)).toInt().coerceAtLeast(18))

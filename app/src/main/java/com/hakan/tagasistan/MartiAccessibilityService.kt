@@ -468,6 +468,7 @@ class MartiAccessibilityService : AccessibilityService() {
     fun applyPrefs() {
         h.post {
             cover?.loadBackground()
+            bubble?.setTheme(prefs.bubbleTheme)
             refreshCover()
         }
     }
@@ -4693,6 +4694,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val halfOffer = !shift && offerVisible && skippedKey != lastOfferKey &&
             ShiftResume.cardShift(Tracker.shiftActive, KeepAwakeService.running, prefs.sleeping)
         if (prefs.bubble && (shift || halfOffer) && !c.isShown && !hiddenByClean) {
+            bubble?.setTheme(prefs.bubbleTheme)
             bubble?.show()
             val card = if (offerVisible && skippedKey != lastOfferKey) offerCard(now) else null
             if (card != null) bubble?.showOffer(card) else bubble?.collapse()
@@ -4959,9 +4961,10 @@ class MartiAccessibilityService : AccessibilityService() {
                     // Tek düğme: şu anki durumu gösterir, basınca diğerine geçer
                     when (available) {
                         // Simge şimdiki durumu gösterir: yeşil direksiyon = çalışıyorsun, sarı fincan = dinleniyorsun
-                        true -> Cover.Btn("Meşgul ol", Ico.Kind.WHEEL, Cover.GREEN) { startSetAvailable(false) }
-                        false -> Cover.Btn("Müsait ol", Ico.Kind.CUP, Cover.YELLOW) { startSetAvailable(true) }
-                        null -> Cover.Btn("Müsait ol", Ico.Kind.CUP) { startSetAvailable(true) }
+                        // v0.9.52: "Meşgul ol" → "Mola ver" (aynı eylem: Martı'da Meşgul); perdede asıl düğme, amber
+                        true -> Cover.Btn("Mola ver", Ico.Kind.CUP, Cover.YELLOW) { startSetAvailable(false) }
+                        false -> Cover.Btn("Müsait ol", Ico.Kind.WHEEL, Cover.GREEN) { startSetAvailable(true) }
+                        null -> Cover.Btn("Müsait ol", Ico.Kind.WHEEL, Cover.GREEN) { startSetAvailable(true) }
                     },
                     mapsBtn,
                 ),
@@ -5042,6 +5045,7 @@ class MartiAccessibilityService : AccessibilityService() {
                     Reports.daily(this, ws, 7).mapIndexed { i, t -> if (ws + i * 86_400_000L > now2) null else t.net }
                 } catch (_: Exception) { emptyList() }
                 bubble?.setProgress(if (target > 0f) (d.net / target).toFloat() else null)
+                bubble?.setNet(if (prefs.coverStyle == "gizli") "" else Earnings.money(d.net))
                 "Bugün ${Earnings.money(d.net)} net · ${d.jobsDone} iş"
             } catch (_: Exception) { "" }
         }

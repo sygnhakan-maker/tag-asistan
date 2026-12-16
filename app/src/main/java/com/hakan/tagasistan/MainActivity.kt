@@ -32,6 +32,7 @@ import android.widget.TextView
 import android.widget.Toast
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -67,6 +68,12 @@ class MainActivity : Activity() {
     private var liveNet: TextView? = null
     private var liveLine: TextView? = null
     private var dayNet: TextView? = null
+    // v0.9.52 ana sayfa üst kartı: hedef halkası + günün neti + haftanın çubukları
+    private var heroRing: Charts.Ring? = null
+    private var heroPct: TextView? = null
+    private var heroNet: TextView? = null
+    private var heroLine: TextView? = null
+    private var heroBars: Charts.Bars? = null
     private var dayLine: TextView? = null
     private var dayCap: TextView? = null
     private var dayEndBtn: Button? = null
@@ -215,6 +222,30 @@ class MainActivity : Activity() {
             visibility = if (prefs.sleeping) View.VISIBLE else View.GONE
         }
         col.addView(sleepNote)
+        // v0.9.52 üst kart: bir bakışta günün neti ve hedefe ne kadar kaldı (perdedeki Bugün ile aynı dil)
+        val hero = Kit.card(this).apply {
+            background = android.graphics.drawable.LayerDrawable(arrayOf(
+                Ui.card(this@MainActivity, Ui.R_CARD),
+                android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Ui.withAlpha(Ui.SUCCESS, 34), Color.TRANSPARENT)).apply { cornerRadius = Ui.dp(this@MainActivity, Ui.R_CARD) },
+            ))
+        }
+        col.addView(hero)
+        val heroRow = Kit.hbox(this)
+        val ringBox = android.widget.FrameLayout(this)
+        heroRing = Charts.Ring(this, 88f, 8f).also { ringBox.addView(it, android.widget.FrameLayout.LayoutParams(Kit.WRAP, Kit.WRAP, Gravity.CENTER)) }
+        heroPct = Kit.text(this, "", Ui.Type.FIGURE_S).also {
+            it.gravity = Gravity.CENTER
+            ringBox.addView(it, android.widget.FrameLayout.LayoutParams(Kit.WRAP, Kit.WRAP, Gravity.CENTER))
+        }
+        heroRow.addView(ringBox, Kit.lp(Kit.WRAP, Kit.WRAP).apply { marginEnd = dp(16) })
+        val heroCol = Kit.vbox(this)
+        heroCol.addView(Kit.text(this, "BUGÜN NET", Ui.Type.CAPTION, Ui.MUTED))
+        heroNet = Kit.text(this, "—", Ui.Type.FIGURE_L).also { heroCol.addView(it) }
+        heroLine = Kit.text(this, "", Ui.Type.CAPTION, Ui.MUTED).also { heroCol.addView(it) }
+        heroRow.addView(heroCol, Kit.lp(0, Kit.WRAP, 1f))
+        hero.addView(heroRow)
+        heroBars = Charts.Bars(this, 64f).also { hero.addView(it, Kit.lp().apply { topMargin = dp(14) }) }
         // Vardiya kartı: tek büyük rakam (vardiya kârı), altında üç küçük gösterge, en altta sayfanın tek ana düğmesi
         shiftChip = Kit.chip(this, "Kapalı", Ui.MUTED, dot = true)
         val c1 = Kit.card(this, "Bu vardiya", shiftChip); col.addView(c1)
@@ -357,6 +388,20 @@ class MainActivity : Activity() {
             dayLines.getOrNull(3)?.set("−" + money(d.other))
             val w = Reports.week(this)
             weekLine?.set(money(w.net), if (w.net >= 0) Ui.FG else Ui.DANGER)
+            // Üst kart
+            val tgt = prefs.effectiveDailyTarget.toDouble()
+            heroNet?.text = money(d.net); heroNet?.setTextColor(if (d.net >= 0) Ui.FG else Ui.DANGER)
+            heroLine?.text = listOfNotNull("${d.jobsDone} iş", if (d.onlineMin > 0) "${money(d.netPerHour)}/sa" else null,
+                if (tgt > 0) "hedef ${money(tgt)}" else null).joinToString(" · ")
+            val p = if (tgt > 0) (d.net / tgt).toFloat() else 0f
+            heroRing?.set(p, if (p >= 1f) Ui.SUCCESS else Ui.withAlpha(Ui.SUCCESS, 220))
+            heroPct?.text = if (tgt > 0) "%${(p * 100).toInt().coerceIn(0, 999)}" else "—"
+            try {
+                val ws = Reports.weekStart(); val now = System.currentTimeMillis()
+                val days = Reports.daily(this, ws, 7).mapIndexed { i, t -> if (ws + i * 86_400_000L > now) 0.0 else t.net }
+                val todayIdx = (Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7
+                heroBars?.set(days, listOf("P", "S", "Ç", "P", "C", "C", "P"), todayIdx)
+            } catch (_: Exception) {}
         }
         lastOfferTv?.text = prefs.lastOffer.ifBlank { "Henüz teklif yok" }
     }
@@ -838,8 +883,9 @@ class MainActivity : Activity() {
             "Otomatik cevap ${onOff(prefs.aiReplies)} · " + (if (prefs.geminiKey.isNotBlank()) "anahtar kayıtlı" else "anahtar yok") },
 
         SetPage(P.COVER, "Ekran ve ses", "Perde ve baloncuk", Ico.Kind.LOCK,
-            "perde kilit ekranı arka plan resim baloncuk balon hızlı temizlik üç dokunuş temizle gizle") {
-            "Perde ${onOff(prefs.cover)} · baloncuk ${onOff(prefs.bubble)}" },
+            "perde kilit ekranı arka plan resim baloncuk balon hızlı temizlik üç dokunuş temizle gizle gizlilik tema görünüm karbon metal cam asfalt widget") {
+            "Perde ${onOff(prefs.cover)}" + (if (prefs.coverStyle == "gizli") " · Gizlilik" else "") +
+                " · baloncuk ${onOff(prefs.bubble)} · ${BubbleSkin.Theme.of(prefs.bubbleTheme).label}" },
         SetPage(P.SOUND, "Ekran ve ses", "Ses ve gizli mod", Ico.Kind.SPEAKER,
             "ses konuşma hız sesli oku motor teklif mesaj gizli bildirim sesi yolcu duymasın") {
             if (prefs.discreet) "Gizli mod açık · konuşma yerine bildirim sesi"
@@ -1181,6 +1227,16 @@ class MainActivity : Activity() {
             col.addView(sw("Perde modu", prefs.cover) {
                 prefs.cover = it; MartiAccessibilityService.instance?.applyPrefs()
             })
+            // v0.9.52 görünüm: Klasik / Gizlilik (kilit ekranı gibi)
+            col.addView(section("Görünüm"))
+            col.addView(styleChooser())
+            if (prefs.coverStyle == "gizli") {
+                col.addView(tv("Gizlilikte perde telefonun kilit ekranı gibi durur. Yanındaki yolcu sıradan araçlar ve bildirimler görür; sen aynı bilgiyi okursun. Teklif \"fiyat alarmı\" olarak gelir: AL = Kabul et, GEÇ = Reddet. Acil sol üstte, Geri sağ üstte. İptal sebebi, kod ve selfie klasik perdede açılır; \"Klasik\" düğmesi o an için klasik perdeyi gösterir.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+                col.addView(label("Gizlilikte ne görünsün"))
+                col.addView(sw("Portföy = günün neti", prefs.privPortfolio) { prefs.privPortfolio = it })
+                col.addView(sw("Adımlar = günlük hedefin yüzdesi", prefs.privSteps) { prefs.privSteps = it })
+                col.addView(sw("Antrenman = süren yolculuk (kapalıyken \"Zamanlayıcı\")", prefs.privWorkout) { prefs.privWorkout = it })
+            }
             col.addView(button("Perde arka plan resmi seç", card) {
                 try {
                     startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
@@ -1200,10 +1256,110 @@ class MainActivity : Activity() {
         col.addView(sw("Yüzen 'Co-Pilot' baloncuğu (sadece vardiya açıkken)", prefs.bubble) {
             prefs.bubble = it; MartiAccessibilityService.instance?.applyPrefs()
         })
+        col.addView(label("Baloncuk teması"))
+        col.addView(themeChooser())
+        col.addView(tv("Halka, yazı ve düğme renkleri her temada aynıdır (yeşil kârlı, amber makul, kırmızı zarar); yalnız zemin değişir. Gizlilik görünümünde baloncukta tutar yazmaz.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
         // v0.9.43 hızlı temizlik
         col.addView(section("Hızlı temizlik"))
         col.addView(sw("Üç dokunuşla hızlı temizlik (baloncuk ya da perdedeki saat)", prefs.quickClean) { prefs.quickClean = it })
         col.addView(tv("İş yokken: 1,5 sn \"Temizleniyor · vazgeçmek için dokun\" şeridi çıkar; sonra sesler kesilir, perde ve baloncuk gizlenir, Martı Meşgul'e alınır, müzik duraklar, navigasyon kapanır, bildirimler silinir, son uygulamalar kapatılır, ana ekrana dönülür ve vardiya Mola'ya geçer. Asistan \"temizlik modu\"nda bekler; vardiyayı başlatınca döner.\n\nİş sürerken: yalnız perde ve baloncuk gizlenir, sesler kesilir, bildirimler silinir, ana ekrana dönülür. Martı kapatılmaz; Martı, Haritalar ve vardiya açık kalır. Co-Pilot'u açınca ya da yeni mesaj / iptal / kod gelince perde geri gelir.\n\nTeklif ekrandayken üç dokunuş hiçbir şey yapmaz.\n\nYapılamayanlar: süren (kalıcı) bildirimler — Martı'nın, Haritalar'ın, çalan müziğin — silinemez; uygulamalar zorla durdurulamaz (yalnız son uygulamalardan kapatılır). Bildirim silmek için Kurulum'dan bildirim erişimi ver. Kapalıyken baloncuk eskisi gibi çalışır (tek dokunuş perde, çift dokunuş uygulama).", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+    }
+
+    /** Perde görünümü seçimi: iki küçük önizleme kutusu (Klasik / Gizlilik); seçili olan yeşil çerçeveli. */
+    private fun styleChooser(): View = Kit.hbox(this).apply {
+        listOf("klasik" to "Klasik", "gizli" to "Gizlilik").forEachIndexed { i, (key, name) ->
+            val on = prefs.coverStyle == key
+            val tile = Kit.vbox(this@MainActivity).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(10), dp(10), dp(10), dp(12))
+                background = Ui.pressable(this@MainActivity, Ui.SURFACE, Ui.R_CARD, if (on) Ui.SUCCESS else Ui.BORDER, strokeDp = if (on) 2f else 1f)
+                addView(stylePreview(key), Kit.lp(Kit.MATCH, dp(120)))
+                addView(Kit.text(this@MainActivity, (if (on) "✓ " else "") + name, Ui.Type.STRONG, if (on) Ui.SUCCESS else Ui.FG).apply {
+                    gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0)
+                })
+                isClickable = true
+                contentDescription = "Perde görünümü: $name"
+                setOnClickListener {
+                    if (prefs.coverStyle != key) {
+                        prefs.coverStyle = key
+                        Recorder.log(this@MainActivity, "PERDE", "Görünüm seçildi: $name")
+                        MartiAccessibilityService.instance?.applyPrefs()
+                        showTab(3)
+                    }
+                }
+            }
+            addView(tile, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                topMargin = dp(8); if (i > 0) marginStart = dp(12)
+            })
+        }
+    }
+
+    /** Görünüm önizlemesi: klasik perdenin ya da kilit ekranının küçük çizimi (gerçek veri yok). */
+    private fun stylePreview(key: String): View = object : View(this) {
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private val r = android.graphics.RectF()
+        override fun onDraw(c: android.graphics.Canvas) {
+            val w = width.toFloat(); val h = height.toFloat(); val d = resources.displayMetrics.density
+            fun rr(l: Float, t: Float, rt: Float, b: Float, col: Int, rad: Float = 6f * d) { p.shader = null; p.color = col; r.set(l, t, rt, b); c.drawRoundRect(r, rad, rad, p) }
+            if (key == "gizli") {
+                p.shader = android.graphics.LinearGradient(0f, 0f, w, h, intArrayOf(Color.rgb(0x3A, 0x35, 0x50), Color.rgb(0x1F, 0x3A, 0x44), Color.rgb(0x15, 0x16, 0x1D)), null, android.graphics.Shader.TileMode.CLAMP)
+                r.set(0f, 0f, w, h); c.drawRoundRect(r, 12 * d, 12 * d, p)
+                rr(w * 0.3f, h * 0.1f, w * 0.7f, h * 0.24f, Color.argb(220, 255, 255, 255), 3 * d)
+                rr(w * 0.08f, h * 0.34f, w * 0.48f, h * 0.6f, Color.argb(46, 255, 255, 255))
+                rr(w * 0.52f, h * 0.34f, w * 0.92f, h * 0.6f, Color.argb(46, 255, 255, 255))
+                rr(w * 0.08f, h * 0.66f, w * 0.92f, h * 0.8f, Color.argb(46, 255, 255, 255))
+                p.color = Ui.SUCCESS; c.drawCircle(w * 0.18f, h * 0.43f, 3 * d, p)
+                rr(w * 0.08f, h * 0.85f, w * 0.92f, h * 0.95f, Ui.withAlpha(Ui.WARNING, 120))
+            } else {
+                rr(0f, 0f, w, h, Color.BLACK, 12 * d)
+                p.shader = android.graphics.RadialGradient(w / 2, h * 0.15f, w * 0.8f, Ui.withAlpha(Ui.SUCCESS, 70), Color.TRANSPARENT, android.graphics.Shader.TileMode.CLAMP)
+                r.set(0f, 0f, w, h); c.drawRoundRect(r, 12 * d, 12 * d, p)
+                rr(w * 0.06f, h * 0.06f, w * 0.2f, h * 0.2f, Ui.withAlpha(Ui.DANGER, 120))
+                rr(w * 0.8f, h * 0.06f, w * 0.94f, h * 0.2f, Ui.withAlpha(Ui.ACCENT, 120))
+                rr(w * 0.26f, h * 0.08f, w * 0.56f, h * 0.18f, Color.argb(220, 255, 255, 255), 3 * d)
+                rr(w * 0.06f, h * 0.28f, w * 0.94f, h * 0.62f, Ui.SURFACE2)
+                rr(w * 0.06f, h * 0.68f, w * 0.94f, h * 0.82f, Ui.withAlpha(Ui.SUCCESS, 200))
+                rr(w * 0.06f, h * 0.86f, w * 0.94f, h * 0.96f, Ui.SURFACE3)
+            }
+        }
+    }
+
+    /** Baloncuk teması seçimi: dokulu yuvarlak örnekler, altında adı. */
+    private fun themeChooser(): View = Kit.hbox(this).apply {
+        val list = BubbleSkin.Theme.values().filter { it != BubbleSkin.Theme.DUZ } + BubbleSkin.Theme.DUZ
+        list.forEach { t ->
+            val on = BubbleSkin.Theme.of(prefs.bubbleTheme) == t
+            val item = Kit.vbox(this@MainActivity).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                val sw = object : View(this@MainActivity) {
+                    private val rr = android.graphics.RectF()
+                    private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE }
+                    override fun onDraw(c: android.graphics.Canvas) {
+                        val d = resources.displayMetrics.density
+                        rr.set(4 * d, 4 * d, width - 4 * d, height - 4 * d)
+                        BubbleSkin.draw(c, rr, rr.width() / 2, t, d)
+                        ring.strokeWidth = (if (on) 3f else 1f) * d
+                        ring.color = if (on) Ui.SUCCESS else Ui.BORDER
+                        c.drawOval(rr, ring)
+                    }
+                }
+                addView(sw, Kit.lp(dp(56), dp(56)))
+                addView(Kit.text(this@MainActivity, t.label, Ui.Type.CAPTION, if (on) Ui.SUCCESS else Ui.MUTED).apply {
+                    gravity = Gravity.CENTER; maxLines = 2; setPadding(0, dp(4), 0, 0)
+                })
+                minimumHeight = dp(Ui.TOUCH.toInt())
+                background = Ui.pressable(this@MainActivity, Color.TRANSPARENT, Ui.R_TILE)
+                isClickable = true
+                contentDescription = "Baloncuk teması: ${t.label}"
+                setOnClickListener {
+                    prefs.bubbleTheme = t.key
+                    Recorder.log(this@MainActivity, "BALONCUK", "Tema seçildi: ${t.label}")
+                    MartiAccessibilityService.instance?.applyPrefs()
+                    showTab(3)
+                }
+            }
+            addView(item, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { topMargin = dp(8) })
+        }
     }
 
     private fun pageSound(col: LinearLayout) {

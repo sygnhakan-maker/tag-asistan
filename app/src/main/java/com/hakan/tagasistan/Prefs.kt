@@ -235,6 +235,14 @@ class Prefs(private val context: Context) {
 
     // --- Ekran ---
     var bubble: Boolean get() = b("bubble", true); set(v) = putB("bubble", v)
+    /** v0.9.52 baloncuk teması ([BubbleSkin.Theme.key]): karbon, metal, cam, asfalt, duz. */
+    var bubbleTheme: String get() = str("bubbleTheme", "karbon"); set(v) = putS("bubbleTheme", v)
+    /** v0.9.52 perde görünümü: "klasik" ya da "gizli" (kilit ekranı gibi; bildirim ve araç görünümlü). */
+    var coverStyle: String get() = str("coverStyle", "klasik"); set(v) = putS("coverStyle", v)
+    /** Gizlilikte görünen araçlar: Portföy = günün neti, Adımlar = hedef, Antrenman = yolculuk. */
+    var privPortfolio: Boolean get() = b("privPortfolio", true); set(v) = putB("privPortfolio", v)
+    var privSteps: Boolean get() = b("privSteps", true); set(v) = putB("privSteps", v)
+    var privWorkout: Boolean get() = b("privWorkout", true); set(v) = putB("privWorkout", v)
 
     // --- Otomasyon ---
     var openOfferNotification: Boolean get() = b("openOfferNotif", true); set(v) = putB("openOfferNotif", v)

@@ -279,17 +279,16 @@ class ScreenTest {
     }
 
     /**
-     * 16.12: perdedeki acil (hızlı temizlik) düğmesi Geri'nin hemen solunda, Geri ile aynı boyda, ekranın içinde; Geri ile
-     * ve tarih / hava sütunuyla çakışmaz.
+     * v0.9.52: perdedeki acil (hızlı temizlik) düğmesi sol üst köşede, Geri'nin tam karşısında; Geri ile aynı boyda,
+     * hiç gizlenmez, ekranın içinde; saatle ve Geri ile çakışmaz.
      */
     private fun assertQuick(c: Cover, wPx: Int, hPx: Int) {
         val root = c.rootForTest
         val d = ctx.resources.displayMetrics.density
         val q = c.quickForTest
         val g = c.martiForTest
-        // Sürücünün telefonu (384 dp) ve daha genişinde görünür; daha dar ekranda / büyük yazıda başlığı alt alta
-        // itecekse ilk o düşer (başlık taşmaz)
         if (q.visibility != View.VISIBLE) {
+            // Yalnız sürücünün telefonundan (384 dp) dar ekranda, başlığı alt alta itecekse düşer
             assertTrue("acil düğmesi ${wPx / d} dp genişlikte gizlendi", wPx / d < 384f)
             assertTrue("acil düğmesi gizli ama başlık yine alt alta", !c.headFormForTest.stacked)
             return
@@ -301,13 +300,11 @@ class ScreenTest {
         val qy = topIn(q, root)
         assertTrue("acil düğmesi ekran dışında: x $qx..${qx + q.width} / $wPx", qx >= 0 && qx + q.width <= wPx)
         assertTrue("acil düğmesi ekran dışında: y $qy..${qy + q.height} / $hPx", qy >= 0 && qy + q.height <= hPx)
-        assertTrue("acil düğmesi Geri'nin solunda değil ya da çakışıyor: $qx+${q.width} > $gx", qx + q.width + (8 * d).toInt() <= gx)
-        val info = c.dateForTest.parent as View
-        if (info.parent === q.parent) {
-            val ix = topXIn(info, root)
-            assertTrue("tarih / hava sütunu acil düğmesiyle çakışıyor: ${ix + info.width} > $qx", ix + info.width <= qx)
-        }
-        assertEquals("Hızlı temizlik", q.contentDescription)
+        assertTrue("acil düğmesi sol yarıda değil: $qx", qx + q.width / 2 < wPx / 2)
+        assertTrue("acil düğmesi Geri'ye çok yakın: $qx+${q.width} > $gx", qx + q.width + (96 * d).toInt() <= gx)
+        val cx = topXIn(c.clockForTest, root)
+        assertTrue("saat acil düğmesiyle çakışıyor: ${qx + q.width} > $cx", qx + q.width <= cx)
+        assertEquals("Acil (hızlı temizlik)", q.contentDescription)
     }
 
     /**
@@ -508,6 +505,51 @@ class ScreenTest {
             row.addView(v, LinearLayout.LayoutParams(148, 148).apply { marginEnd = 16 })
         }
         assertPainted(draw(row, "baloncuk", 5 * 164 + 32, 180))
+    }
+
+    /** v0.9.52 gizlilik görünümü: kilit ekranı gibi; bekleme, teklif ve iş sürerken çizilir, düğmeler aynı eylemi çağırır. */
+    @Test fun perdeGizlilik() {
+        Prefs(ctx).coverStyle = "gizli"
+        try {
+            var accepted = false
+            val c = cover()
+            c.render(idleState.copy(big = "Müsait", shortcuts = listOf(
+                Cover.Btn("Mola ver", Ico.Kind.CUP, Cover.YELLOW) {}, Cover.Btn("Harita", Ico.Kind.PIN) {})))
+            assertPainted(draw(c.rootForTest, "perde_gizli_bekleme", 786, 1704))
+            assertTrue("gizlilik katmanı görünmüyor", c.privacyForTest.visibility == View.VISIBLE)
+            val st = offerState(Verdict.Level.GOOD, 231.0, 16.3, 0.7f).let {
+                it.copy(cardButtons = listOf(Cover.Btn("Kabul et", Ico.Kind.CHECK, Cover.GREEN) { accepted = true }, it.cardButtons[1]))
+            }
+            c.render(st)
+            assertPainted(draw(c.rootForTest, "perde_gizli_teklif", 786, 1704))
+            c.render(pickupState)
+            assertPainted(draw(c.rootForTest, "perde_gizli_yolda", 786, 1704))
+            // İptal sebebi seçimi klasik perdede açılır
+            c.render(pickupState.copy(cancelPicking = true))
+            assertTrue("iptal seçimi gizlilikte kaldı", c.privacyForTest.visibility != View.VISIBLE)
+            assertTrue(!accepted)
+        } finally { Prefs(ctx).coverStyle = "klasik" }
+    }
+
+    /** v0.9.52: dört dokulu tema (ve düz) sekmede ve kartta hatasız çizilir; halka ve yazılar her temada aynı. */
+    @Test fun baloncukTemalari() {
+        val row = LinearLayout(ctx).apply { setPadding(16, 16, 16, 16) }
+        val col = Kit.vbox(ctx).apply { setPadding(16, 16, 16, 16) }
+        BubbleSkin.Theme.values().forEach { t ->
+            val b = Bubble(ctx, {})
+            b.setTheme(t.key); b.setProgress(0.62f); b.setNet("₺1.240")
+            val v = b.viewForTest
+            (v.parent as? android.view.ViewGroup)?.removeView(v)
+            row.addView(v, LinearLayout.LayoutParams(148, 148).apply { marginEnd = 16 })
+            val k = Bubble(ctx, {})
+            k.setTheme(t.key)
+            k.showOffer(Bubble.Card("Yeni teklif", "₺231", "KÂRLI İŞ", Ui.SUCCESS, "14,2 km · 16,3 ₺/km net",
+                "Yolcu 1,8 km uzakta", false, "Otomatik kabul: 8 sn", false, 0.7f))
+            (k.cardForTest.parent as? android.view.ViewGroup)?.removeView(k.cardForTest)
+            col.addView(k.cardForTest, LinearLayout.LayoutParams(568, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 24 })
+        }
+        assertPainted(draw(row, "baloncuk_temalari", 5 * 164 + 32, 180))
+        assertPainted(draw(col, "baloncuk_tema_kartlari", 600))
     }
 
     @Test fun isKarti() {

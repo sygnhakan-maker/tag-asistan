@@ -365,11 +365,15 @@ class Cover(
      */
     var onQuickClean: (() -> Unit)? = null
     var quickCleanOn: () -> Boolean = { true }
-    private val quickBtn = android.widget.FrameLayout(ctx).apply {
-        background = Ui.pressable(ctx, Ui.withAlpha(Ui.SURFACE2, 235), Ui.R_ACTION, Ui.withAlpha(DIM, 90), strokeDp = 1f)
-        addView(ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.POWER, DIM, 2.2f)) },
-            android.widget.FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
-        contentDescription = "Hızlı temizlik"
+    private val quickBtn = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+        setPadding(dp(2), dp(6), dp(2), dp(6))
+        // v0.9.52: sol üst köşe, Geri'nin tam karşısı (yanlışlıkla basılmasın); kırmızı çerçeve + "Acil" yazısı
+        background = Ui.pressable(ctx, Ui.withAlpha(Ui.DANGER, 26), Ui.R_ACTION, Ui.withAlpha(Ui.DANGER, 150), strokeDp = 1.5f)
+        addView(ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.POWER, SOFT_RED, 2.2f)) },
+            LinearLayout.LayoutParams(dp(24), dp(24)).apply { bottomMargin = dp(3) })
+        addView(tv(Ui.Type.CAPTION, SOFT_RED).apply { text = "Acil"; gravity = Gravity.CENTER; maxLines = 1 })
+        contentDescription = "Acil (hızlı temizlik)"
         visibility = View.GONE
         isClickable = true
         setOnClickListener { v -> guarded { quickClean(v) } }
@@ -409,12 +413,12 @@ class Cover(
     }
     private val headRow = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        addView(quickBtn, LinearLayout.LayoutParams(dp(QUICK_W_DP), dp(Ui.TOUCH.toInt())).apply {
+            marginEnd = dp(Ui.TOUCH_GAP.toInt())
+        })
         addView(clockTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(CLOCK_H[0])))
         attachClockTaps()
         addView(headInfo, headInfoInline())
-        addView(quickBtn, LinearLayout.LayoutParams(dp(QUICK_W_DP), dp(Ui.TOUCH.toInt())).apply {
-            marginStart = dp(Ui.TOUCH_GAP.toInt())
-        })
         addView(martiBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(Ui.TOUCH.toInt())).apply {
             marginStart = dp(Ui.TOUCH_GAP.toInt())
         })
@@ -473,7 +477,8 @@ class Cover(
             return Triple(form, room, CoverPlan.CLOCK_FULL)
         }
         var c = choose(quickWanted)
-        // 16.12: acil düğmesi başlığı alt alta düzene itiyorsa (dar ekran / büyük yazı) ilk o düşer; başlık taşmaz
+        // 16.12: acil düğmesi başlığı alt alta düzene itiyorsa (384 dp'den dar ekran / büyük yazı) ilk o düşer; başlık
+        // taşmaz. Sürücünün telefonunda ve daha genişte hep görünür (sol üst köşede).
         val quickShown = quickWanted && !(c.first.stacked && !choose(false).first.stacked)
         if (quickWanted && !quickShown) c = choose(false)
         val qv = if (quickShown) View.VISIBLE else View.GONE
@@ -509,7 +514,7 @@ class Cover(
                 header.addView(headInfo, 1, mlp(top = 2))   // saatin altı, yağmur satırının üstü
                 cp.width = 0; cp.weight = 1f
             } else {
-                headRow.addView(headInfo, 1, headInfoInline())
+                headRow.addView(headInfo, headRow.indexOfChild(clockTv) + 1, headInfoInline())
                 cp.width = LinearLayout.LayoutParams.WRAP_CONTENT; cp.weight = 0f
             }
             clockTv.layoutParams = cp
@@ -594,7 +599,8 @@ class Cover(
     private val noteTv = tv(Ui.Type.LABEL, SOFT_AMBER).apply { setPadding(0, dp(8), 0, 0) }
     private val cardBtnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, 0) }
     // Teklif: bakışta okunan kısım. Net tutar perdenin en büyük yazısı (56 sp); iki oran (₺/km, ₺/sa) 26 sp, yan yana.
-    private val verdictMark = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER }
+    /** v0.9.52: kararın yanında yay gösterge (kırmızı / amber / yeşil bölge, net ₺/km'nin yeri, ortada karar simgesi). */
+    private val verdictMark = ArcGauge(ctx)
     private val heroTv = tv(Ui.Type.HERO, FG).apply { maxLines = 1 }
     private val verdictTv = tv(Ui.Type.STRONG, FG).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(2), 0, 0) }
     private val deltaTv = tv(Ui.Type.FIGURE_M, FG).apply { maxLines = 1; gravity = Gravity.END }
@@ -1109,6 +1115,7 @@ class Cover(
         edgeL = gl; edgeR = gr; edgeB = maxOf(gb, bottom)
         content.setPadding(maxOf(dp(16), left + dp(8)), maxOf(dp(44), top + dp(8)),
             maxOf(dp(16), right + dp(8)), maxOf(dp(8), bottom + dp(8)))
+        privacy.setInsets(maxOf(dp(32), top), maxOf(0, bottom), maxOf(left, right))
         val sig = "$top|$bottom|$left|$right|$gl|$gr|$gb"
         if (sig != insetsSig) {
             insetsSig = sig
@@ -1199,6 +1206,7 @@ class Cover(
     internal val cardsForTest: View get() = scroll
     internal val headerForTest: View get() = header
     internal val clockForTest: View get() = clockTv
+    internal val privacyForTest: View get() = privacy.view
     internal val dateForTest: TextView get() = dateTv
     internal val weatherForTest: TextView get() = weatherTv
     internal val clockLevelForTest: Int get() = clockLevel
@@ -1582,6 +1590,44 @@ class Cover(
         }
     }
 
+    /** v0.9.52: durumun renginde, ekranın üstünden yayılan yumuşak ışık (beklerken yeşil/amber, işte mavi). */
+    private val glow = StatusGlow(ctx)
+
+    /**
+     * v0.9.52 gizlilik görünümü (Ayarlar → Perde ve baloncuk → Gizlilik): klasik perdenin üstünde, kilit ekranı gibi.
+     * Aynı durum, aynı düğme eylemleri ve korumaları; iptal sebebi, kod ve selfie klasik perdede açılır.
+     */
+    private var classicKind: String? = null
+    private val privacy = CoverPrivacy(ctx,
+        run = { v, b -> press(v, b.label) { b.action() } },
+        onBack = { v -> guarded { openMarti(v) } },
+        onAcil = { v -> guarded { quickClean(v) } },
+        onClassic = {
+            classicKind = lastKind
+            Recorder.log(ctx, "PERDE", "Gizlilik: bu durum için klasik perdeye geçildi")
+            lastState?.let { syncPrivacy(it) }
+        })
+    private var privacyOn = false
+
+    private fun syncPrivacy(s: State) {
+        val p = Prefs(ctx)
+        val want = p.coverStyle == "gizli" && !codeOpen && !selfieOpen && privacy.supports(s) && classicKind != lastKind
+        if (want) {
+            privacy.setAcil(quickWanted)
+            privacy.render(s, totals, target, weekDays, CoverPrivacy.Opts(p.privPortfolio, p.privSteps, p.privWorkout))
+        }
+        if (want == privacyOn) return
+        privacyOn = want
+        val v = privacy.view
+        v.animate().cancel()
+        if (want) {
+            v.alpha = 0f; v.visibility = View.VISIBLE
+            v.animate().alpha(1f).setDuration(Ui.Motion.BASE).setInterpolator(Ui.Motion.ease()).start()
+        } else v.visibility = View.GONE
+        Recorder.log(ctx, "PERDE", "Gizlilik görünümü " + (if (want) "açık" else "kapalı") +
+            (if (!want && p.coverStyle == "gizli") " (bu durum klasik perdede)" else ""))
+    }
+
     private val root: FrameLayout = object : FrameLayout(ctx) {
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
@@ -1616,7 +1662,9 @@ class Cover(
         setBackgroundColor(BG_SOLID)
         addView(bgImage, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(scrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(glow, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(content, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(privacy.view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(selfieLayer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         isClickable = true   // altına dokunuş geçmesin
         setOnApplyWindowInsetsListener { _, ins -> applyInsets(ins); ins }
@@ -1683,6 +1731,7 @@ class Cover(
             rainTv.visibility = View.GONE
         }
         setHeadTexts()
+        privacy.setClock(clockTv.text, dateFull, weatherFull)
     }
 
     /**
@@ -1794,7 +1843,7 @@ class Cover(
 
         if (proj.isBlank()) deltaUp = null
         val sig = sigOf(s) + "|" + s.glance + "|" + weekDays + "|" + target + "|" + todayTitle + "|" + todayBody + "|" + todayNote + "|" + proj + "|" + planKey
-        if (sig == lastSig) return
+        if (sig == lastSig) { syncPrivacy(s); return }
         lastSig = sig
         if (dockFitTight || sideTodayOff) { dockFitTight = false; sideTodayOff = false; applyDockSize() }  // yeni durumda yeniden ölçülür
 
@@ -1927,6 +1976,9 @@ class Cover(
 
         val newButtons = btnSig(s.shortcuts) + "#" + btnSig(s.cardButtons) + "#" + offer
         if (newButtons != lastButtonsSig) { lastButtonsSig = newButtons; rebuildButtons(s, offer) }
+        setHeroCount(if (offer) g?.countdown else null)
+        glow.setTone(tone, hasWallpaper)
+        syncPrivacy(s)
         regroup()
         // Kartın kenarı durumun renginde (göz ucuyla da görülür); teklifte kalın
         mainCard.background = GradientDrawable().apply {
@@ -1938,6 +1990,7 @@ class Cover(
         if (kind != lastKind) {
             val first = lastKind.isEmpty()
             lastKind = kind
+            classicKind = null
             // Liste başa döner: ana kartın üstü (para / karar) hep görünür. Bugün ve yazışma canlandırılmaz, anında oturur.
             scroll.scrollTo(0, 0)
             if (!first && isShown) listOf(mainCard, dock).forEachIndexed { i, v ->
@@ -2047,8 +2100,7 @@ class Cover(
             Verdict.Level.OK -> Ico.Kind.ALERT
             Verdict.Level.BAD -> Ico.Kind.CLOSE
         }
-        verdictMark.setImageDrawable(Ui.icon(ctx, icon, tone, 34f, 2.6f))
-        verdictMark.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.withAlpha(col, 60)) }
+        verdictMark.set(g.netPerKm, g.minNetPerKm, g.goodNetPerKm, col, Ui.icon(ctx, icon, tone, 26f, 2.6f))
         verdictMark.contentDescription = s.verdict
         heroTv.text = money(g.netTl)
         heroTv.setTextColor(if (g.netTl < 0) SOFT_RED else FG)
@@ -2116,6 +2168,50 @@ class Cover(
         contentDescription = sl.btn.label
         isClickable = true
         setOnClickListener { v -> runSlot(v, sl) }
+    }
+
+    /** Kabul düğmesinin içindeki geri sayım çubuğu (teklifte); boyu kalan süreyle kısalır. */
+    private var heroCount: View? = null
+
+    /**
+     * v0.9.52 teklif: Kabul et dolu yeşil düğme, yazısı koyu; otomatik kabulün kalan süresi düğmenin altında koyu ince
+     * bir çubuk olarak erir (yazının üstünden geçmez, okunur kalır).
+     */
+    private fun heroWithCount(sl: Slot): View {
+        val c = if (sl.btn.color == 0 || sl.btn.color == GRAY) FG else sl.btn.color
+        val inner = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            sl.btn.icon?.let { addView(ImageView(ctx).apply { setImageDrawable(Ico(it, Ui.ON_PRIMARY, 2.6f)) },
+                LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(12) }) }
+            addView(tv(Ui.Type.BUTTON, Ui.ON_PRIMARY).apply {
+                text = sl.btn.label; textSize = 21f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                typeface = Typeface.create(typeface, Typeface.BOLD)
+            })
+        }
+        val bar = View(ctx).apply {
+            background = GradientDrawable().apply { setColor(Ui.withAlpha(Ui.ON_PRIMARY, 150)); cornerRadius = dpf(3f) }
+            pivotX = 0f; visibility = View.GONE
+        }
+        heroCount = bar
+        return FrameLayout(ctx).apply {
+            background = Ui.pressable(ctx, Ui.withAlpha(c, 240), Ui.R_ACTION, Ui.withAlpha(Color.WHITE, 60), strokeDp = 1f)
+            addView(inner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(bar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(6), Gravity.BOTTOM).apply {
+                leftMargin = dp(14); rightMargin = dp(14); bottomMargin = dp(8)
+            })
+            contentDescription = sl.btn.label
+            isClickable = true
+            setOnClickListener { v -> runSlot(v, sl) }
+        }
+    }
+
+    private fun setHeroCount(cd: Float?) {
+        val b = heroCount ?: return
+        if (cd == null) { b.visibility = View.GONE; return }
+        b.visibility = View.VISIBLE
+        val f = cd.coerceIn(0f, 1f)
+        b.animate().cancel()
+        b.animate().scaleX(f).setDuration(Ui.Motion.BASE).setInterpolator(android.view.animation.LinearInterpolator()).start()
     }
 
     /** Ana eylem karosu: üstte simge, altta yazı; 76 dp. */
@@ -2194,9 +2290,13 @@ class Cover(
         }
 
         // Asıl eylem: yeşil olan ilki (teklifte Kabul et)
-        val hero = primary.firstOrNull { it.btn.color == GREEN }
-        val rest = primary.filter { it !== hero }
-        if (hero != null) heroBtnBox.addView(heroButton(hero),
+        val green = primary.firstOrNull { it.btn.color == GREEN }
+        val hero = green ?: (if (s.idle && !offer) primary.firstOrNull { it.btn.color == YELLOW } else null)
+        var rest = primary.filter { it !== hero }
+        // Beklerken (Mola ver asıl düğme): Harita gibi kalanlar ikinci sıraya iner, yuva eskisinden uzamaz
+        if (hero != null && green == null) { rare.addAll(0, rest); rest = emptyList() }
+        heroCount = null
+        if (hero != null) heroBtnBox.addView(if (offer) heroWithCount(hero) else heroButton(hero),
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp((if (dockTight()) Ui.TOUCH else Ui.TOUCH_L).toInt())))
         val perRow = if (hero == null && rest.size == 4) 2 else 3
         rest.chunked(perRow).forEachIndexed { i, chunk ->
@@ -2254,6 +2354,7 @@ class Cover(
         code = ""
         codeSent = false
         codeOpen = true
+        lastState?.let { syncPrivacy(it) }
         refreshDigits()
         codeStatusTv.text = status
         if (keyBox.childCount == 0) buildKeypad()
@@ -2293,6 +2394,7 @@ class Cover(
         Recorder.log(ctx, "PERDE", "Kod kartı kapandı · Bugün ve yazışma yeniden gösteriliyor")
         lastSig = ""          // sonraki çizimde her şey yenilensin
         lastButtonsSig = "-"
+        lastState?.let { syncPrivacy(it) }
     }
 
     private fun refreshDigits() {
