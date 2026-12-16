@@ -89,6 +89,13 @@ object Recorder {
         """\d(?! hane yok)|(?<![\p{L}\p{N}])(?:sıfır|sifir|bir|iki|üç|uc|dört|dort|beş|bes|altı|alti|yedi|sekiz|dokuz|on|yirmi|otuz|""" +
             """kırk|kirk|elli|altmış|altmis|yetmiş|yetmis|seksen|doksan|yüz|yuz|bin)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
     private fun hide(digits: String) = "#".repeat(digits.length)
+    // 16.12 kaydı (19:05–19:06): Martı giriş ekranında yazılan yarım telefon numarası ("+90 | 5…") ve SMS kodu ekranındaki
+    // kod hücreleri kayıtta açıktı (telefon deseni yalnız tam numarayı tanıyordu). Giriş ekranı artık hiç kaydedilmez
+    // ([MartiScreen.isLogin]); maske ikinci savunmadır: SMS kod ekranı satırındaki 1–6 haneli hücreler ve "+90" yanındaki
+    // rakamlar (yarım numara dahil) gizlenir.
+    private val smsScreenRe = Regex("""(?:Telefon Doğrulaması|SMS Kodunu Gir)[^\n]*""", RegexOption.IGNORE_CASE)
+    private val smsCellRe = Regex("""(?<=\|)\s*\d{1,6}(?=\s*\||\s*$)""")
+    private val plus90Re = Regex("""(\+90[\s|]*)(\d[\d \-]*\d|\d)""")
     // Eski sürümün yazdığı "[PARA GELDİ] ₺311.0 · Ad Soyad · …" satırında gönderen adı açıktı (yeni sürüm baş harf yazar)
     private val paidByRe = Regex("""(\[PARA GELDİ] ₺[\d.,]+ · )([^·\n]+?)( · )""")
 
@@ -109,6 +116,8 @@ object Recorder {
         .replace(welcomeRe) { it.groupValues[1] + maskName(it.groupValues[2]) }
         .replace(nameMailRe) { maskName(it.groupValues[1]) + " " }
         .replace(codeScreenRe) { m -> m.value.replace(codeCellRe) { hide(it.value) } }
+        .replace(smsScreenRe) { m -> m.value.replace(smsCellRe) { c -> c.value.replace(Regex("""\d"""), "#") } }
+        .replace(plus90Re) { it.groupValues[1] + it.groupValues[2].replace(Regex("""\d"""), "#") }
         .replace(codeBoxRe) { it.groupValues[1] + hide(it.groupValues[2]) }
         .replace(codeHeardRe) { it.groupValues[1] + it.groupValues[2].replace(codeWordRe, "#") }
         .replace(mailRe, "(e-posta gizlendi)")
@@ -157,9 +166,23 @@ object Recorder {
         }
     }
 
+    /**
+     * 16.12 kaydı: Martı giriş / SMS kod ekranı açık (asistan servisi her Martı okumasında yazar). Açıkken Martı'nın ağaç
+     * dökümü ve ekran görüntüsü alınmaz, dokunuşlar yazılmaz; ekran satırı yerine yalnız [LOGIN_LINE].
+     */
+    @Volatile var martiLogin = false
+    const val LOGIN_LINE = "Martı giriş ekranı (gizlendi)"
+
     /** Ekrandaki yazılar (aynısı tekrar gelirse yazmaz). */
     fun texts(ctx: Context, pkg: String, texts: List<String>) {
         if (texts.isEmpty() || skipScreen(ctx, pkg)) return
+        // 16.12 kaydı: giriş ekranında yazılan numara ve SMS kodu kayda girmesin
+        if (MartiScreen.isLogin(texts)) {
+            if (lastTextLine == LOGIN_LINE) return
+            lastTextLine = LOGIN_LINE
+            log(ctx, "EKRAN $pkg", LOGIN_LINE)
+            return
+        }
         val body = texts.joinToString(" | ")
         if (body == lastTextLine) return
         lastTextLine = body
@@ -169,6 +192,7 @@ object Recorder {
     /** Ekran öğelerinin ayrıntılı dökümü; aynı paket+sebep için 5 sn'de bir. */
     fun tree(ctx: Context, root: AccessibilityNodeInfo?, pkg: String, reason: String) {
         if (root == null || !enabled(ctx) || skipScreen(ctx, pkg)) return
+        if (martiLogin && Prefs(ctx).matchesPackage(pkg)) return   // 16.12 kaydı: giriş ekranı dökülmez
         val key = "$pkg|$reason"
         val now = System.currentTimeMillis()
         if (now - (lastTreeAt[key] ?: 0L) < 5000) return
@@ -178,6 +202,8 @@ object Recorder {
         val end = System.currentTimeMillis() + 1200
         dump(root, sb, 0, end)
         if (System.currentTimeMillis() > end) sb.append("# (yarıda kesildi: ekran öğeleri geç geldi)\n")
+        // 16.12 kaydı: döküm sırasında giriş ekranı açılmış olabilir (bayrak henüz güncellenmemiş): dosya yazılmaz
+        if (MartiScreen.isLogin(listOf(sb.toString()))) return
         val name = "${fileStamp()}_${safe(reason)}.txt"
         io.execute {
             try { File(treeDir(ctx), name).writeText(mask(sb.toString())) } catch (_: Exception) {}
@@ -217,6 +243,7 @@ object Recorder {
         if (!p.recorder || !p.screenshots) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         if (isBank(pkg) || skipScreen(service, pkg)) return
+        if (martiLogin) return   // 16.12 kaydı: giriş / SMS kod ekranının görüntüsü alınmaz
         val now = System.currentTimeMillis()
         if (now - lastShotAt < 2500) return
         val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())

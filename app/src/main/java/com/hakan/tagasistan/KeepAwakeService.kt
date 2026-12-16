@@ -62,10 +62,28 @@ class KeepAwakeService : Service(), LocationListener {
             stopSelf()
             return START_NOT_STICKY
         }
+        // 16.12 kaydı: güncelleme süreci öldürdü, vardiya kaydı açık kaldı ama servis başlamadı (19:00 "vardiya kapalı").
+        // RESUME sürücü başlatması değildir: uyku bayrağına dokunulmaz, vardiya yeniden açılmaz, Martı açılmaz, Müsait'e
+        // geçilmez. Gerek yoksa (vardiya kapanmış / uykuda / zaten çalışıyor) servis hiçbir şey değiştirmeden kapanır.
+        if (intent?.action == ACTION_RESUME) {
+            Tracker.restore(this)
+            val sleeping = try { Prefs(this).sleeping } catch (_: Exception) { false }
+            if (!ShiftResume.needed(Tracker.shiftActive, running, sleeping)) {
+                // startForegroundService sözü tutulur (yoksa sistem uygulamayı kapatır), sonra hiçbir şey yapılmaz
+                try { startForegroundCompat() } catch (_: Exception) {}
+                if (!running) {
+                    try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                return START_STICKY
+            }
+            Recorder.log(this, "VARDİYA", ShiftResume.LOG + (intent.getStringExtra(EXTRA_WHY)?.let { " ($it)" } ?: ""))
+        }
         // v0.9.43 hızlı temizlik: uyku bayrağı HER vardiya başlatma yolunda silinir (asistan sessizce uykuda kalmasın).
         // Tek istisna: sistem servisi kendiliğinden yeniden başlattıysa (intent yok) ve bayrak açıksa temizlik yarıda
         // kalmıştır (vardiya en son durdurulur) — vardiya yeniden açılmaz, temizliğin son adımı tamamlanır.
-        try {
+        if (intent?.action != ACTION_RESUME) try {
             val p = Prefs(this)
             if (p.sleeping) {
                 if (intent == null) {
@@ -209,8 +227,30 @@ class KeepAwakeService : Service(), LocationListener {
         const val ACTION_STOP = "com.hakan.tagasistan.STOP"
         const val ACTION_START = "com.hakan.tagasistan.START"
         const val ACTION_END_DAY = "com.hakan.tagasistan.END_DAY"
+        /** 16.12 kaydı: yarım kalan vardiyayı sürdür (sürücü başlatması sayılmaz). */
+        const val ACTION_RESUME = "com.hakan.tagasistan.RESUME"
+        const val EXTRA_WHY = "why"
         @Volatile var running = false
         @Volatile var gpsOn = false
         @Volatile var lastSummary: String = ""
+    }
+}
+
+/**
+ * 16.12 kaydı: güncelleme kurulunca (MY_PACKAGE_REPLACED) vardiya kaydı açıksa vardiya servisi sürdürülür. Bu yayın
+ * ön plan servisi başlatma iznini verir; asistan servisi de bağlanınca aynı şeyi dener (ikisi birlikte zararsız).
+ */
+class ShiftResumeReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        try {
+            Tracker.restore(ctx)
+            if (!ShiftResume.needed(Tracker.shiftActive, KeepAwakeService.running, Prefs(ctx).sleeping)) return
+            val i = Intent(ctx, KeepAwakeService::class.java).setAction(KeepAwakeService.ACTION_RESUME)
+                .putExtra(KeepAwakeService.EXTRA_WHY, "güncelleme kuruldu")
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+        } catch (e: Exception) {
+            Recorder.log(ctx, "VARDİYA", "Güncelleme sonrası vardiya sürdürülemedi: ${e.message}")
+        }
     }
 }

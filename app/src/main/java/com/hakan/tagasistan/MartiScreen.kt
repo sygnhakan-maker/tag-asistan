@@ -345,6 +345,17 @@ object MartiScreen {
             s.equals("Call ended", true))
     }
 
+    /**
+     * 16.12 kaydı (19:05–19:06): Martı oturumu kapanmış, giriş ekranı ("+90" + "Kullanıcı Sözleşmesi") ve SMS kod ekranı
+     * ("Telefon Doğrulaması" / "SMS Kodunu Gir") açıktı. Yazılan yarım telefon numarası ve SMS kodu kayda düştü, durum akışı
+     * Geri'ye bastı. Bu ekranlarda asistan hiçbir şeye basmaz, ekran kaydedilmez (bkz. [Recorder.texts]).
+     */
+    // 16.12 kaydı (sağlamlaştırma): alt dize eşleşmesi yolcu mesajındaki "telefon doğrulaması" ifadesiyle giriş ekranı
+    // sanıyordu. Başlıklar artık tam öğe olarak aranır; "+90" de ayrı öğe olmalı (yolcu numarası "+90 555..." sayılmaz).
+    fun isLogin(t: List<String>): Boolean =
+        t.any { val s = it.trim(); s.equals("SMS Kodunu Gir", true) || s.equals("Telefon Doğrulaması", true) } ||
+            (t.any { it.trim() == "+90" } && t.any { it.contains("Kullanıcı Sözleşmesi", true) })
+
     /** Önü kapatan ama tanınan Martı pencereleri/sayfaları (kapatma yolu bilinir, bkz. leaveSubScreens). */
     fun isKnownBlocker(t: List<String>) =
         isRerouteDialog(t) || isPrefsDialog(t) || isBonusNotice(t) || isPlanner(t) || isMenu(t) || isRequestGone(t)
@@ -353,7 +364,9 @@ object MartiScreen {
     fun isNormalScreen(t: List<String>) =
         isTripSheet(t) || isCodeScreen(t) || isChat(t) || isCancelReasons(t) || isCancelConfirm(t) ||
             isSelfieRequest(t) || isCamera(t) || isCarPhotoRequest(t) || isPhotoConfirm(t) || isSplash(t) || isIdle(t) ||
-            isHome(t) || isSearching(t) || isFinished(t) || isFinishConfirm(t) || isStopConfirm(t)
+            isHome(t) || isSearching(t) || isFinished(t) || isFinishConfirm(t) || isStopConfirm(t) ||
+            // 16.12 kaydı: giriş ekranı tanınmayan pencere sayılıp Kapat / Geri ile kapatılmaya çalışılmasın
+            isLogin(t)
 
     /**
      * Akış adımı tutmadığında Martı'da tanınmayan bir pencere/sayfa mı açık? (15.12 21:21 ve 21:26 kayıtları.)

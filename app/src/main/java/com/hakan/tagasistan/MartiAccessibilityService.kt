@@ -222,6 +222,18 @@ class MartiAccessibilityService : AccessibilityService() {
     private var peekUntil = 0L
     private var coverSuppressUntil = 0L
     private var martiNeedsUser = false
+    /** 16.12 kaydı: Martı giriş / SMS kod ekranında (son Martı okumasına göre). Perde Martı'nın üstüne inmez. */
+    private var martiLogin = false
+    private var loginSaidAt = 0L
+    /** 16.12 kaydı: yarım vardiyayı sürdürme isteği en son ne zaman gönderildi (tekrar tekrar gönderilmesin). */
+    private var shiftResumeAt = 0L
+    /** 16.12 kaydı: varış aşamasında Bitir hatırlatması (işte bir kez) ve işaretleri. */
+    private var finishRemindDone = false
+    private var dropNearSeenAt = 0L
+    private var dropCarLostAt = 0L
+    private var dropCarWas: Boolean? = null
+    /** 16.12 kaydı (çok duraklı iş): son onaylanan durağın anı; Bitir hatırlatması yalnız bundan sonraki işaretlere bakar. */
+    private var dropLegFrom = 0L
     private var availableRetryUntil = 0L   // Müsait olamadıysa ana ekran gelince bir kez daha dene
     private var todayCache: String = ""
     private var todayAt = 0L
@@ -268,6 +280,9 @@ class MartiAccessibilityService : AccessibilityService() {
         runner.onEnd = { name, ok, why -> onFlowEnd(name, ok, why) }
         runner.unblock = { f, s, why -> unblockStep(f, s, why) }
         Tracker.restore(this)
+        // 16.12 kaydı: güncellemeden sonra vardiya kaydı açık ama vardiya servisi kapalı kaldı (otomatik kabul "vardiya
+        // kapalı" dedi, iş kartı açılmadı). Servis sürücü başlatması sayılmadan sürdürülür (Martı açılmaz, Müsait'e geçilmez).
+        resumeHalfShift("asistan servisi yeniden bağlandı")
         // v0.9.43 hızlı temizlik: uykuda (temizlik modu) konuşulmaz — tek nokta Speaker'ın içi
         speaker = Speaker(this, { prefs.speechRate }, { prefs.discreet }, muted = { prefs.sleeping })
         bubble = Bubble(this, { downAt -> onBubbleTap(downAt) }, { openApp() }, { openApp() },
@@ -424,6 +439,25 @@ class MartiAccessibilityService : AccessibilityService() {
         }, 600)
     }
 
+    /**
+     * 16.12 kaydı: [Tracker.shiftActive] açık, [KeepAwakeService.running] kapalı (güncelleme süreci öldürdü): vardiya
+     * servisi [KeepAwakeService.ACTION_RESUME] ile ön plan servisi olarak yeniden başlatılır. Sürdürme sürücü başlatması
+     * değildir: Martı açılmaz, Müsait'e geçilmez, selfie / durum akışı başlamaz. Uykuda yapılmaz.
+     */
+    private fun resumeHalfShift(why: String) {
+        if (!ShiftResume.needed(Tracker.shiftActive, KeepAwakeService.running, prefs.sleeping)) return
+        val now = System.currentTimeMillis()
+        if (now - shiftResumeAt < 30_000) return
+        shiftResumeAt = now
+        try {
+            val i = Intent(this, KeepAwakeService::class.java).setAction(KeepAwakeService.ACTION_RESUME)
+                .putExtra(KeepAwakeService.EXTRA_WHY, why)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+        } catch (e: Exception) {
+            Recorder.log(this, "VARDİYA", "Yarım vardiya sürdürülemedi ($why): ${e.message}")
+        }
+    }
+
     fun applyPrefs() {
         h.post {
             cover?.loadBackground()
@@ -481,7 +515,8 @@ class MartiAccessibilityService : AccessibilityService() {
                     val t = (event.text.joinToString(" ") + " " + (event.contentDescription ?: ""))
                     if (t.contains("Bitir", true) || t.contains("sonlandır", true)) markNoAutoCall("aramayı sen kapattın")
                 }
-                if (watched) {
+                // 16.12 kaydı: Martı giriş / SMS kod ekranındaki dokunuşlar (tuş takımı) kayda yazılmaz
+                if (watched && !(isMarti && martiLogin)) {
                     val src = event.source
                     Recorder.log(this, "DOKUNUŞ $pkg",
                         "text=${event.text.joinToString()} desc=${event.contentDescription} " +
@@ -510,6 +545,15 @@ class MartiAccessibilityService : AccessibilityService() {
         val root = rootOf(pkg) ?: return
         val texts = textsOf(root)
         if (texts.isEmpty()) return
+        // 16.12 kaydı: Martı giriş / SMS kod ekranı: ekran satırı yerine "gizlendi", ağaç / görüntü / dokunuş yok
+        if (isMarti) {
+            val login = MartiScreen.isLogin(texts)
+            if (login != martiLogin) {
+                martiLogin = login; Recorder.martiLogin = login
+                if (!login && statusNote == "Martı giriş istiyor") statusNote = ""
+                scheduleCover()
+            }
+        }
         // Banka uygulamasının ekran yazıları (bakiye, IBAN...) kayda girmez.
         if (!isBank && !mapsPersonal) Recorder.texts(this, pkg, texts)
 
@@ -562,7 +606,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 lastMartiAt = now
                 if (MartiScreen.isCancelReasons(texts) || MartiScreen.isCancelConfirm(texts)) cancelScreenAt = now
                 if (prefs.martiPackage != pkg) prefs.martiPackage = pkg
-                if (stateChanged) { Recorder.tree(this, root, pkg, "marti"); shot(pkg, "marti") }
+                if (stateChanged && !martiLogin) { Recorder.tree(this, root, pkg, "marti"); shot(pkg, "marti") }
                 val offer = OfferParser.parse(texts)
                 if (offer != null) onOffer(offer, root, pkg, texts) else checkTrip(root, texts, pkg)
                 scheduleCover()
@@ -698,7 +742,9 @@ class MartiAccessibilityService : AccessibilityService() {
             val body = text.trim()
             if (queuedChatOnly()) {
                 onQueuedPassengerMessage(if (body.contains("mesajın var", true)) "" else body, "bildirim")
-            } else if (title.contains("Mesajın Var", true) && body.isNotBlank() && !body.contains("mesajın var", true) && notifMsgs.add(body)) {
+            } else if (title.contains("Mesajın Var", true) && body.isNotBlank() && !body.contains("mesajın var", true) &&
+                // 16.12 kaydı: bildirim dakikasıyla kaydedilir; 6 dk sonra gelen aynı metin yeni mesajdır
+                chatState.addNotified(body, ChatGuard.minuteOfDay(System.currentTimeMillis()))) {
                 onPassengerMessage(body, "bildirim")
             } else requestChatRead()
         }
@@ -720,6 +766,7 @@ class MartiAccessibilityService : AccessibilityService() {
             onMartiBusy("bildirim", (title + " " + text).contains("selfie", true))
         }
         val isRequest = title.contains("Yolculuk Talebi", true) || text.contains("yolculuk talebi", true)
+        if (isMarti && isRequest) resumeHalfShift("talep bildirimi")
         if (isMarti && isRequest && KeepAwakeService.running) {
             wakeScreen()
             if (isLocked()) speaker?.say("Yeni talep var. Telefonun kilidini aç.", chime = true)
@@ -878,6 +925,8 @@ class MartiAccessibilityService : AccessibilityService() {
         h.removeCallbacks(idleReset)
         h.postDelayed(idleReset, 25_000)
 
+        // 16.12 kaydı: vardiya kaydı açık, servis kapalıysa sürdürülür (bu teklifte iş kartı yine açılır, bkz. refreshCover)
+        resumeHalfShift("teklif geldi")
         // Otomatik kabul kuralları
         cancelAccept()
         // Kurallar Ayarlar > Kabul'den (yolcu uzaklığı, yolculuk km'si, ücret, net, kârlı / makul)
@@ -1096,7 +1145,8 @@ class MartiAccessibilityService : AccessibilityService() {
     /**
      * Martı'nın senin görmen gereken ekranları: selfie ve araç fotoğrafı (v0.9.45: otomatik çekim yok, hep sürücü).
      */
-    private fun needsUser(t: List<String>): Boolean = MartiScreen.isCarPhotoRequest(t) || isSelfieish(t)
+    private fun needsUser(t: List<String>): Boolean = MartiScreen.isCarPhotoRequest(t) || isSelfieish(t) ||
+        MartiScreen.isLogin(t)   // 16.12 kaydı: giriş ekranı sürücünün
 
     private val tl = Regex("""₺\s*([\d.]+)(?:,(\d{1,2}))?""")
 
@@ -1193,6 +1243,14 @@ class MartiAccessibilityService : AccessibilityService() {
         if (offerVisible) { offerGoneAt = now; noteOfferMissed(now) }
         offerVisible = false
         martiNeedsUser = needsUser(texts)
+        // 16.12 kaydı (19:05:27–52): giriş ekranında perde üç kez indi, durum akışı Geri'ye bastı. Hiçbir şeye basılmaz.
+        if (MartiScreen.isLogin(texts)) { onMartiLogin("ekran"); return }
+        // 16.12 kaydı: varış aşamasında Martı "Varışa Az Kaldı" dedi (Bitir hatırlatması için, bkz. [checkFinishRemind])
+        // 16.12 kaydı (çok duraklı iş): ara durağa yaklaşırken görülen yazı son varış sayılmaz
+        if (phase == Tracker.Phase.DROPOFF && job.stop == 0 && dropNearSeenAt == 0L && FinishRemind.isNearDropoff(texts)) {
+            dropNearSeenAt = now
+            Recorder.log(this, "YOLCULUK", "Martı 'Varışa Az Kaldı' dedi")
+        }
         if (phase == Tracker.Phase.PICKUP) {
             if (codeBtnSeenAt == 0L && MartiScreen.hasCodeButton(texts)) codeBtnSeenAt = now
             MartiScreen.chatBadge(texts)?.let { onChatBadge(it, now) }
@@ -1436,6 +1494,10 @@ class MartiAccessibilityService : AccessibilityService() {
         legMin = null; legKm = null
         job.routeRetry = 0
         routeOwner.newLeg()
+        // 16.12 kaydı: ara bacağın ETA'sı / "Varışa Az Kaldı" / araç kopması son bacakta hemen Bitir hatırlatması
+        // tetikliyor, gerçek varışta da hatırlatma gelmiyordu. Durak onaylanınca işaretler sıfırlanır.
+        dropLegFrom = System.currentTimeMillis()
+        dropNearSeenAt = 0L; dropCarLostAt = 0L
         val last = job.stop == 0
         Recorder.log(this, "YOLCULUK", "$n. durak onaylandı · sıradaki: " + if (last) "son varış" else "${job.stop}. durak")
         speaker?.say("$n. durak tamam. " + if (last) "Son varışa gidiyoruz." else "Sıradaki ${job.stop}. durak.")
@@ -1499,6 +1561,7 @@ class MartiAccessibilityService : AccessibilityService() {
         statusNote = ""
         legMin = null; legKm = null
         Recorder.log(this, "YOLCULUK", "Yolcu alındı, varış aşaması")
+        finishRemindDone = false; dropNearSeenAt = 0L; dropCarLostAt = 0L; dropCarWas = null; dropLegFrom = 0L
         Recorder.tree(this, root, pkg, "varis_asamasi")
         bubble?.setMode(Bubble.Mode.BUSY)
         if (Features.MARTI_AUTOMATION && prefs.autoRoute) startDropRoute()
@@ -1704,7 +1767,7 @@ class MartiAccessibilityService : AccessibilityService() {
             // Dokunulmayacak ekranlar: iptal (sürücü seçiyor), teklif, selfie/kamera, açılış, boş ana ekran
             phase == Tracker.Phase.NONE || !martiTop() || MartiScreen.isCancelReasons(t) || MartiScreen.isCancelConfirm(t) ||
                 OfferParser.isOfferScreen(t) || isSelfieish(t) || MartiScreen.isCarPhotoRequest(t) ||
-                MartiScreen.isSplash(t) || MartiScreen.isIdle(t) || MartiScreen.isFinished(t) -> {}
+                MartiScreen.isSplash(t) || MartiScreen.isIdle(t) || MartiScreen.isFinished(t) || MartiScreen.isLogin(t) -> {}
             else -> {
                 // Aynı pencere kapanmadıysa bir önceki düğme işlememiştir: sıradaki denenir
                 // (15.12 00:25 kaydı: "Kapat"a beş kez basıldı, pencere kapanmadı; "Tamam" hiç denenmedi)
@@ -2045,6 +2108,29 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun sayStatus(s: String) { statusNote = s; scheduleCover() }
+
+    /**
+     * 16.12 kaydı (19:20:40 "Varışa Az Kaldı!", iş 19:29'da hâlâ açık): varış aşamasında Bitir hatırlatması yoktu.
+     * [FinishRemind] işaretlerinden biri gelince işte BİR KEZ ses + araç kartı. Gizli modda Speaker susar: yalnız kart.
+     * Bitir'e asistan ASLA kendiliğinden basmaz.
+     */
+    private fun checkFinishRemind(now: Long) {
+        if (phase != Tracker.Phase.DROPOFF) return
+        val car = Car.connected
+        // 16.12 kaydı: ara bacakta (onaylanmamış durak varken) araç kopması son varış işareti sayılmaz
+        // 16.12 kaydı (sağlamlaştırma): yeniden bağlanınca kopma unutulur; kısa AA kesintisi (<20 sn) hatırlatmayı harcamaz
+        dropCarLostAt = if (job.stop == 0) FinishRemind.trackCarLost(dropCarLostAt, dropCarWas, car, now) else 0L
+        if (car != null) dropCarWas = car
+        val eta = FinishRemind.etaArriveAt(Nav.mapsEtaMin, Nav.mapsAt, FinishRemind.legFrom(pickedUpAt, dropLegFrom))
+        val why = FinishRemind.due(true, job.stop > 0, finishRemindDone, dropNearSeenAt, eta,
+            FinishRemind.carLostSignal(dropCarLostAt, now), now) ?: return
+        finishRemindDone = true
+        if (prefs.sleeping || cleaning) return
+        val msg = FinishRemind.text(payMethod, tripFare)
+        Recorder.log(this, "YOLCULUK", "Bitir hatırlatması ($why): $msg · Bitir'e basılmadı")
+        speaker?.say(msg)
+        CarNotify.post(this, CarNotify.ID_JOB, msg, important = true)
+    }
     private fun routeLog(s: String) = Recorder.log(this, "ROTA", s)
     private fun queueLog(s: String) = Recorder.log(this, "SIRA", s)
 
@@ -2195,6 +2281,7 @@ class MartiAccessibilityService : AccessibilityService() {
         }
         checkAwaitNav(now)
         trackCall(now)
+        checkFinishRemind(now)
         pump()
         saveFlowIfChanged()
     }
@@ -4061,6 +4148,13 @@ class MartiAccessibilityService : AccessibilityService() {
             Step("Ana ekran",
                 act = {
                     val t = mt()
+                    // 16.12 kaydı (19:05:27–42): giriş ekranında Geri'ye üç kez basıldı. Giriş sürücünün: akış durur.
+                    if (MartiScreen.isLogin(t)) {
+                        onMartiLogin("durum akışı")
+                        if (target && !retry) availableRetryUntil = System.currentTimeMillis() + 60_000
+                        runner.stop("Martı giriş istiyor")
+                        return@Step
+                    }
                     if (!MartiScreen.isHome(t) && !MartiScreen.isSplash(t)) {
                         if (MartiScreen.isFinished(t) || MartiScreen.isChat(t) || MartiScreen.isPlanner(t) || MartiScreen.isPrefsDialog(t)) leaveSubScreens()
                         else if (martiTop() && phase == Tracker.Phase.NONE && !isSelfieish(t) && !MartiScreen.isCarPhotoRequest(t)) performGlobalAction(GLOBAL_ACTION_BACK)
@@ -4160,10 +4254,30 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private var martiMissingSaidAt = 0L
 
+    /**
+     * 16.12 kaydı: Martı giriş / SMS kod ekranında. Asistan hiçbir şeye basmaz (Geri dahil), perde kalkar ve giriş
+     * bitene kadar Martı'nın üstüne inmez ([martiLogin]); sürücüye 5 dk'da bir söylenir.
+     */
+    private fun onMartiLogin(from: String) {
+        martiLogin = true
+        Recorder.martiLogin = true
+        martiNeedsUser = true
+        val now = System.currentTimeMillis()
+        if (now - loginSaidAt > 5 * 60_000) {
+            loginSaidAt = now
+            Recorder.log(this, "ASISTAN", "Martı giriş istiyor ($from): hiçbir şeye basılmadı, perde kaldırıldı")
+            // 16.12 kaydı (sağlamlaştırma): sesli uyarı yalnız vardiya açıkken
+            if (LoginAlert.speak(Tracker.shiftActive, KeepAwakeService.running)) speaker?.say("Martı giriş istiyor. Girişi sen yap.")
+            sayStatus("Martı giriş istiyor")
+        }
+        refreshCover()
+    }
+
     /** Martı önde ama tanınan hiçbir ekranında değil (giriş, izin penceresi, güncelleme zorunluluğu...). */
     private fun martiStuckOnUnknown(): Boolean {
         if (!martiTop() || phase != Tracker.Phase.NONE) return false
         val t = mt()
+        if (MartiScreen.isLogin(t)) return true   // 16.12 kaydı: giriş ekranı sürücüyü bekler
         return t.isNotEmpty() && !MartiScreen.isHome(t) && !MartiScreen.isSplash(t) && !isSelfieish(t) &&
             !MartiScreen.isCarPhotoRequest(t) && !MartiScreen.isUnratedCard(t) && OfferParser.parse(t) == null
     }
@@ -4423,7 +4537,9 @@ class MartiAccessibilityService : AccessibilityService() {
         // v0.9.43 hızlı temizlik: temizlik sürerken, uykuda ve hafif temizlikten sonra perde / baloncuk gizli kalır
         val hiddenByClean = cleaning || lightHidden || prefs.sleeping
         val want = Features.MARTI_AUTOMATION && prefs.cover && shift && !hiddenByClean &&
-            now >= peekUntil && now >= coverSuppressUntil && !martiNeedsUser && topOk && !idleBlocked
+            now >= peekUntil && now >= coverSuppressUntil && !martiNeedsUser && topOk && !idleBlocked &&
+            // 16.12 kaydı: giriş bitene kadar perde Martı'nın üstüne inmez (baloncuğa basılsa da)
+            !(martiLogin && prefs.matchesPackage(top))
         if (c.selfieOpen) c.closeSelfie()
         if (want) {
             c.show()
@@ -4448,7 +4564,11 @@ class MartiAccessibilityService : AccessibilityService() {
         }
 
         // Baloncuk: perde kapalıyken görünür (basınca perde geri gelir)
-        if (prefs.bubble && shift && !c.isShown && !hiddenByClean) {
+        // 16.12 kaydı: vardiya kaydı açık ama servis kapalıyken (güncelleme sonrası, sürdürme yetişmeden) gelen teklifte
+        // iş kartı yine açılır. Yalnız kart; otomatik kabul kuralı değişmez.
+        val halfOffer = !shift && offerVisible && skippedKey != lastOfferKey &&
+            ShiftResume.cardShift(Tracker.shiftActive, KeepAwakeService.running, prefs.sleeping)
+        if (prefs.bubble && (shift || halfOffer) && !c.isShown && !hiddenByClean) {
             bubble?.show()
             val card = if (offerVisible && skippedKey != lastOfferKey) offerCard(now) else null
             if (card != null) bubble?.showOffer(card) else bubble?.collapse()

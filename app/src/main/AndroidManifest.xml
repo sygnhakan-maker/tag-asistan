@@ -102,6 +102,14 @@
                 <category android:name="androidx.car.app.category.IOT" />
             </intent-filter>
         </service>
+        <!-- 16.12 kaydı: güncellemeden sonra açık vardiya sürdürülür (sürücü başlatması sayılmaz) -->
+        <receiver
+            android:name=".ShiftResumeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver
             android:name=".CarNotifyReceiver"
             android:exported="false" />
