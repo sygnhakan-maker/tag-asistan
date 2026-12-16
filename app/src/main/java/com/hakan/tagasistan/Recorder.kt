@@ -252,6 +252,9 @@ object Recorder {
         if (!p.recorder || !p.screenshots) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         if (isBank(pkg) || skipScreen(service, pkg)) return
+        // 17.12 kaydı (22:50:49): vardiya kapalı / uykudayken Martı görüntüsü alındı (skipScreen Martı'yı muaf tutuyor).
+        // İş yokken vardiya dışında ve uykuda hiçbir paketin görüntüsü alınmaz; ağaç dökümü sürer.
+        if (ShotGate.offDuty(Tracker.shiftActive, p.sleeping, false, Tracker.phase == Tracker.Phase.NONE) != null) return
         if (martiLogin) return   // 16.12 kaydı: giriş / SMS kod ekranının görüntüsü alınmaz
         val now = System.currentTimeMillis()
         // 16.12 kaydı (20:58:55): selfie kırpma ekranının görüntüsü kayda girdi. İkinci güvence: kamera paketi, fotoğraf

@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.hardware.camera2.CameraManager
 import android.location.Location
 import android.media.AudioManager
 import android.media.FaceDetector
@@ -202,6 +203,10 @@ class MartiAccessibilityService : AccessibilityService() {
             if (v == false || (v == true && was != true)) missStreak = MissStreak.RESET
             // Meşgul cezası notu Müsait olunca kalkar
             if (v == true && statusNote == MartiPenalty.NOTE) sayStatus("")
+            // 17.12 kaydı (00:33:56): yarım selfie uyarısı Müsait görülünce biter
+            if (v == true && selfieAbortAt > 0L) clearSelfieAbort("Müsait görüldü")
+            // 17.12 inceleme kaydı: Müsait görüldüyse selfie tamamlandı; sonraki Meşgul (sürücünün / Martı'nın) "selfie yarım" sayılmaz
+            if (v == true) { photoSeenAt = 0L; photoLeftAt = 0L }
         }
     /** 16.12 kaydı: son kabulden / Müsait'e geçişten beri kabul edilmeyen teklifler (bkz. [MissStreak]). */
     private var missStreak = MissStreak.RESET
@@ -215,6 +220,14 @@ class MartiAccessibilityService : AccessibilityService() {
     private var busyByDriverAt = 0L
     /** 16.12 kaydı: "Martı'da durum Meşgul" uyarısı en son ne zaman verildi. */
     private var busyWarnAt = 0L
+    /** 17.12 kaydı: son selfie / araç fotoğrafı isteğinin görüldüğü an (kayıt ayarından bağımsız, bkz. [SelfieAbort]). */
+    private var photoSeenAt = 0L
+    /** 17.12 inceleme kaydı: selfie ekranından sonra ana ekranın ilk görüldüğü an ([SelfieAbort.leftAt]). */
+    private var photoLeftAt = 0L
+    /** 17.12 kaydı: selfie yarım kaldı (Martı Meşgul) — ne zaman görüldü, kaç kez / en son ne zaman uyarıldı. */
+    private var selfieAbortAt = 0L
+    private var selfieAbortWarns = 0
+    private var selfieAbortWarnAt = 0L
     private var carPhotoSaidAt = 0L
     private var shiftWasRunning = false
 
@@ -280,6 +293,8 @@ class MartiAccessibilityService : AccessibilityService() {
         runner.onEnd = { name, ok, why -> onFlowEnd(name, ok, why) }
         runner.unblock = { f, s, why -> unblockStep(f, s, why) }
         Tracker.restore(this)
+        // 17.12 kaydı (22:50:52): kamera kullanımdayken (görüntülü görüşme) ekran görüntüsü alınmasın
+        try { (getSystemService(CAMERA_SERVICE) as CameraManager).registerAvailabilityCallback(cameraWatch, h) } catch (_: Exception) {}
         // 16.12 kaydı: güncellemeden sonra vardiya kaydı açık ama vardiya servisi kapalı kaldı (otomatik kabul "vardiya
         // kapalı" dedi, iş kartı açılmadı). Servis sürücü başlatması sayılmadan sürdürülür (Martı açılmaz, Müsait'e geçilmez).
         resumeHalfShift("asistan servisi yeniden bağlandı")
@@ -524,7 +539,9 @@ class MartiAccessibilityService : AccessibilityService() {
                     if (t.contains("Bitir", true) || t.contains("sonlandır", true)) markNoAutoCall("aramayı sen kapattın")
                 }
                 // 16.12 kaydı: Martı giriş / SMS kod ekranındaki dokunuşlar (tuş takımı) kayda yazılmaz
-                if (watched && !(isMarti && martiLogin)) {
+                // 17.12 kaydı (21:04:51): iş yokken kişisel arama dokunuşları (rehber adı) kayda girmez ([CallPrivacy.logTouch])
+                if (watched && !(isMarti && martiLogin) &&
+                    CallPrivacy.logTouch(isDialer, phase != Tracker.Phase.NONE, passengerCallActive)) {
                     val src = event.source
                     Recorder.log(this, "DOKUNUŞ $pkg",
                         "text=${event.text.joinToString()} desc=${event.contentDescription} " +
@@ -666,6 +683,9 @@ class MartiAccessibilityService : AccessibilityService() {
         // 16.12 kaydı (20:58:55): selfie "Kullan" kırpma ekranının görüntüsü (sürücünün yüzü) kayda girdi. Selfie / araç
         // fotoğrafı / kamera / "Kullan" ekranlarında ve selfie istendikten sonra 90 sn Martı görüntüsü alınmaz ([SelfieShot]).
         if (!prefs.recorder || !prefs.screenshots) return
+        // 17.12 kaydı (22:50:49): vardiya kapalı / uyku (temizlik modu) iken Martı görüntüsü alındı, görüntülü görüşme
+        // penceresi kayda girdi. İş yokken vardiya dışında, uykuda ve temizlikte görüntü alınmaz ([ShotGate.offDuty]).
+        if (ShotGate.offDuty(KeepAwakeService.running, prefs.sleeping, cleaning, phase == Tracker.Phase.NONE) != null) return
         val now0 = System.currentTimeMillis()
         val photoScreen = texts != null && (isSelfieish(texts) || MartiScreen.isCarPhotoRequest(texts))
         if (photoScreen) markPhoto(now0)
@@ -684,7 +704,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val why = try {
             val am = getSystemService(AUDIO_SERVICE) as AudioManager
             val usages = try { am.activePlaybackConfigurations.map { it.audioAttributes.usage } } catch (_: Exception) { emptyList() }
-            ShotPrivacy.block(am.mode, usages, pipOrOtherWindow(pkg))
+            ShotPrivacy.block(am.mode, usages, pipOrOtherWindow(pkg), cameraInUse = camerasBusy.isNotEmpty())
         } catch (_: Exception) { "görüşme durumu okunamadı" }
         if (why != null) {
             val now = System.currentTimeMillis()
@@ -708,12 +728,21 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Ekranda küçük pencere (PiP) ya da [pkg] / Haritalar / asistan dışında bir uygulama penceresi var mı. */
     private fun pipOrOtherWindow(pkg: String): Boolean = try {
         // 16.12 kaydı (inceleme): Haritalar'ın PiP penceresi Martı görüntüsünü engelliyordu ([ShotPrivacy.blockingWindow])
+        // 17.12 kaydı (22:50:52): görüntülü görüşme penceresi TYPE_APPLICATION değildi, gözden kaçtı. Bütün pencereler
+        // türüyle birlikte [ShotGate.blocks] kuralından geçer.
         windows.any { w ->
-            w.type == AccessibilityWindowInfo.TYPE_APPLICATION && ShotPrivacy.blockingWindow(
+            ShotGate.blocks(type = w.type,
                 isPip = Build.VERSION.SDK_INT >= 26 && w.isInPictureInPictureMode,
                 winPkg = w.root?.packageName?.toString(), pkg = pkg, maps = MAPS, own = packageName)
         }
     } catch (_: Exception) { false }
+
+    /** 17.12 kaydı: kullanımda olan kameralar (herhangi bir uygulama). Doluysa ekran görüntüsü alınmaz. */
+    private val camerasBusy = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val cameraWatch = object : CameraManager.AvailabilityCallback() {
+        override fun onCameraAvailable(cameraId: String) { camerasBusy.remove(cameraId) }
+        override fun onCameraUnavailable(cameraId: String) { camerasBusy.add(cameraId) }
+    }
 
     // ------------------------------------------------------------------ pencereler
 
@@ -1282,6 +1311,9 @@ class MartiAccessibilityService : AccessibilityService() {
             // asistan sessiz kaldı, sürücü 11 dk Meşgul kaldı. Ses + sesli uyarı + araç kartı + perde notu. Otomatik
             // Müsait'e alınmaz. Durum önce ekrandan Meşgul okunmuş olsa da (was == false) bu uyarı bir kez verilir.
             if (was != false) Recorder.log(this, "ASISTAN", "Durum: Meşgul (Martı kendisi aldı, $from)")
+            // 17.12 inceleme kaydı: Martı Meşgul'ün nedenini (ceza) kendisi yazdı; bu Meşgul "selfie yarım" sayılmaz
+            photoSeenAt = 0L; photoLeftAt = 0L
+            if (selfieAbortAt > 0L) clearSelfieAbort("Martı cezadan Meşgul'e çekti")
             if (MartiPenalty.warn(busyByDriverAt, Tracker.shiftActive, prefs.sleeping, cleaning, martiBusyWarnAt, now)) {
                 martiBusyWarnAt = now
                 busyWarnAt = now   // genel "Martı'da durum Meşgul" uyarısı aynı olay için yinelenmesin
@@ -1367,6 +1399,22 @@ class MartiAccessibilityService : AccessibilityService() {
                     CarNotify.post(this, CarNotify.ID_JOB, "Martı'da durum Meşgul", important = true)
                 }
             }
+        }
+        // 17.12 kaydı (00:33:56.598): selfie ekranı çekimsiz kapandı, ana ekran Meşgul; perde indi, uyarı yoktu.
+        // Selfie yarım sayılır: sesle / kartla / perde notuyla söylenir ([SelfieAbort]). Hiçbir şeye basılmaz.
+        // 17.12 inceleme kaydı: selfie'den sonra ana ekrana dönülüp Martı'nın kendi Meşgul düğmesine basıldıysa, Martı ceza
+        // notu perdedeyse yarım sayılmaz (photoLeftAt / martiTouchAt / MartiPenalty.NOTE).
+        val homeNow = MartiScreen.isHome(texts)
+        photoLeftAt = SelfieAbort.leftAt(photoSeenAt, photoLeftAt, homeNow, now)
+        if (selfieAbortAt == 0L && SelfieAbort.aborted(photoSeenAt, homeNow, screenStatus, busyByDriverAt,
+                KeepAwakeService.running, prefs.sleeping, cleaning, phase == Tracker.Phase.NONE, now,
+                martiTouchAt, photoLeftAt, statusNote == MartiPenalty.NOTE)) {
+            selfieAbortAt = now
+            selfieAbortWarns = 0
+            selfieAbortWarnAt = 0L
+            Recorder.log(this, "SELFIE", "Selfie yarım kaldı: Martı ana ekranı Meşgul (istek ${(now - photoSeenAt) / 1000} sn önce) · otomatik Müsait'e basılmaz")
+            h.removeCallbacks(selfieAbortTick)
+            h.postDelayed(selfieAbortTick, SelfieAbort.CONFIRM_MS)
         }
         // v0.9.45: selfie / araç fotoğrafı ekranında asistan hiçbir şeye basmaz (kamera, deklanşör, onay, Müsait).
         // Perde kalkar, Martı'da kalınır, sürücüye bir kez söylenir. Yalnız bilgi yazısı varsa (kamera düğmesi yok)
@@ -4201,6 +4249,9 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun onPhotoTime(root: AccessibilityNodeInfo?, pkg: String, car: Boolean) {
         martiNeedsUser = true
         val now = System.currentTimeMillis()
+        // 17.12 kaydı: yarım selfie denetimi için ([SelfieAbort]). İnceleme kaydı: araç fotoğrafı selfie değil, sayılmaz
+        if (!car) photoSeenAt = now
+        if (selfieAbortAt > 0L) clearSelfieAbort("selfie / fotoğraf ekranı yeniden açıldı")
         markPhoto(now)   // 16.12 kaydı (20:58:55): bundan sonraki 90 sn Martı görüntüsü alınmaz
         if (car) {
             if (now - carPhotoSaidAt > 5 * 60_000) {
@@ -4224,6 +4275,7 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Martı selfie için Meşgul'e aldı (bildirim / ekran): Martı arkadaysa öne getirilir, sürücüye söylenir. */
     private fun selfieCall(from: String) {
         markPhoto()   // 16.12 kaydı (20:58:55): uykuda da selfie istendiyse görüntü alınmaz
+        photoSeenAt = System.currentTimeMillis()   // 17.12 kaydı: yarım selfie denetimi ([SelfieAbort])
         if (prefs.sleeping || cleaning || !KeepAwakeService.running) return
         val now = System.currentTimeMillis()
         if (!martiTop() && !inCall() && now - selfieBringAt > 20_000) {
@@ -4241,6 +4293,49 @@ class MartiAccessibilityService : AccessibilityService() {
         refreshCover()
     }
 
+    /**
+     * 17.12 kaydı (00:33:56–00:38:38): selfie yarım kaldı, Martı Meşgul. [SelfieAbort.REPEAT_MS] arayla en çok
+     * [SelfieAbort.MAX_WARNS] kez ses + araç kartı + perde notu. Müsait'e / selfie'ye basılmaz (sürücünün kararı).
+     */
+    private val selfieAbortTick = object : Runnable {
+        override fun run() {
+            h.removeCallbacks(this)
+            if (selfieAbortAt == 0L) return
+            when {
+                available == true -> { clearSelfieAbort("Müsait görüldü"); return }
+                phase != Tracker.Phase.NONE -> { clearSelfieAbort("iş başladı"); return }
+                busyByDriverAt != 0L -> { clearSelfieAbort("sürücü Meşgul'e geçti"); return }
+                !KeepAwakeService.running || prefs.sleeping || cleaning -> { clearSelfieAbort("vardiya kapalı / uyku / temizlik"); return }
+            }
+            val now = System.currentTimeMillis()
+            if (SelfieAbort.due(selfieAbortAt, selfieAbortWarns, selfieAbortWarnAt, now)) {
+                val text = SelfieAbort.speech(selfieAbortWarns)
+                selfieAbortWarns++
+                selfieAbortWarnAt = now
+                busyWarnAt = now   // genel "Martı'da durum Meşgul" uyarısı aynı olay için yinelenmesin
+                Recorder.log(this@MartiAccessibilityService, "SELFIE",
+                    "Uyarı $selfieAbortWarns/${SelfieAbort.MAX_WARNS}: selfie tamamlanmadı, Martı Meşgul · otomatik Müsait'e basılmadı")
+                speaker?.say(text, always = true)
+                CarNotify.post(this@MartiAccessibilityService, CarNotify.ID_JOB, SelfieAbort.CARD, important = true)
+                sayStatus(SelfieAbort.NOTE)
+            }
+            if (selfieAbortWarns < SelfieAbort.MAX_WARNS) {
+                val next = if (selfieAbortWarns == 0) selfieAbortAt + SelfieAbort.CONFIRM_MS else selfieAbortWarnAt + SelfieAbort.REPEAT_MS
+                h.postDelayed(this, (next - now).coerceAtLeast(1000L))
+            }
+        }
+    }
+
+    private fun clearSelfieAbort(why: String) {
+        h.removeCallbacks(selfieAbortTick)
+        val warned = selfieAbortWarns
+        selfieAbortAt = 0L
+        selfieAbortWarns = 0
+        selfieAbortWarnAt = 0L
+        if (statusNote == SelfieAbort.NOTE) sayStatus("")
+        Recorder.log(this, "SELFIE", "Yarım selfie uyarısı bitti: $why" + if (warned > 0) " ($warned uyarı verildi)" else "")
+    }
+
     /** Perdeden Meşgul / Müsait. */
     private fun startSetAvailable(target: Boolean, retry: Boolean = false) {
         // v0.9.43 hızlı temizlik: temizlik sürerken / uykuda (gecikmeyle kurulmuş) durum değişikliği yapılmaz
@@ -4250,6 +4345,8 @@ class MartiAccessibilityService : AccessibilityService() {
         }
         if (!target) availableRetryUntil = 0L
         busyByDriverAt = if (target) 0L else System.currentTimeMillis()
+        // 17.12 kaydı: sürücü perdeden durum seçti; yarım selfie uyarısı biter (Müsait'te selfie yeniden görülürse yeniden başlar)
+        if (selfieAbortAt > 0L) clearSelfieAbort("sürücü perdeden ${if (target) "Müsait" else "Meşgul"} seçti")
         val label = if (target) "Müsait" else "Meşgul"
         val watch = StatusConfirm.Watch(target)
         var clickAt = Long.MAX_VALUE
@@ -6159,6 +6256,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        try { (getSystemService(CAMERA_SERVICE) as CameraManager).unregisterAvailabilityCallback(cameraWatch) } catch (_: Exception) {}
         Car.unwatch(this)
         Car.onChange = null
         CarPanel.onOpen = null

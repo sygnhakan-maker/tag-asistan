@@ -18,8 +18,17 @@ object CallPrivacy {
     /** Arama ekranı / çevirici / telekom paketi mi. */
     fun isCallPackage(pkg: String): Boolean {
         val p = pkg.lowercase()
-        return p.contains("incallui") || p.contains("dialer") || p.contains("telecom") || p == "com.android.phone"
+        return p.contains("incallui") || p.contains("dialer") || p.contains("telecom") || p == "com.android.phone" ||
+            // 17.12 kaydı: Samsung Kişiler de asistanın arama paketlerinden (isDialer); dokunuşlarında rehber adı geçer
+            (p.contains("contacts") && p.contains("samsung"))
     }
+
+    /**
+     * 17.12 kaydı (21:04:51): iş yokken yapılan kişisel arama dokunuşları ([DOKUNUŞ …dialer]) kayda giriyordu. Arama
+     * paketinin dokunuşu yalnız iş varken (yolculuk ya da yolcuyla görüşme) yazılır; öteki paketler eskisi gibi.
+     */
+    fun logTouch(callPkg: Boolean, phaseActive: Boolean, passengerCall: Boolean): Boolean =
+        !callPkg || phaseActive || passengerCall
 
     private val waCallWords = listOf("arama", "call", "çağrı", "görüşme")
 
@@ -58,6 +67,9 @@ object CallPrivacy {
     // 16.12 kaydı (inceleme): arama ekranının yazıları "[EKRAN …incallui] Ad Soyad | Gelen arama" satırında ve
     // agac/…_arama.txt dökümünde (text="Ad Soyad") açıktı; yalnız BİLDİRİM satırı maskeleniyordu.
     private val screenRe = Regex("""\[EKRAN ([^\]\s]+)] """)
+    // 17.12 kaydı (21:04:51.199): "[DOKUNUŞ …dialer] text=<rehber adı>, *** *** ** 98" satırında ad açıktı; maskLine
+    // yalnız EKRAN ve BİLDİRİM satırlarını tanıyordu. Arama paketinde text= ve desc= değerleri maskelenir, id= kalır.
+    private val touchRe = Regex("""\[DOKUNUŞ ([^\]\s]+)] text=([\s\S]*?) desc=([\s\S]*?) id=""")
     private val treeHeadRe = Regex("""^# ([^\s·]+) · """)
     private val treeAttrRe = Regex("""( (?:text|desc)=")([^"\n]*)(")""")
 
@@ -73,6 +85,13 @@ object CallPrivacy {
      * "[EKRAN paket] …" satırında paket arama ekranıysa ekran yazılarının hepsi maskelenir.
      */
     fun maskLine(line: String): String {
+        touchRe.find(line)?.takeIf { isCallPackage(it.groupValues[1]) }?.let { tm ->
+            val g = tm.groups
+            fun v(x: String) = if (x == "null") x else maskField(x)   // boş açıklama "null" yazılır, ad değil
+            return line.substring(0, g[2]!!.range.first) + v(tm.groupValues[2]) +
+                line.substring(g[2]!!.range.last + 1, g[3]!!.range.first) + v(tm.groupValues[3]) +
+                line.substring(g[3]!!.range.last + 1)
+        }
         screenRe.find(line)?.takeIf { isCallPackage(it.groupValues[1]) }?.let { sm ->
             val from = sm.range.last + 1
             val to = line.indexOf('\n', from).let { if (it < 0) line.length else it }
@@ -100,7 +119,9 @@ object CallPrivacy {
  */
 object ShotPrivacy {
     /** Görüntü alınmamalıysa nedeni, alınabilirse null. */
-    fun block(mode: Int, usages: List<Int>, pipOrOtherWindow: Boolean): String? = when {
+    fun block(mode: Int, usages: List<Int>, pipOrOtherWindow: Boolean, cameraInUse: Boolean = false): String? = when {
+        // 17.12 kaydı (22:50:52): görüntülü görüşme penceresi pencere listesinde yakalanamadı; kamera açıkken alınmaz
+        cameraInUse -> "kamera kullanımda"
         // 16.12 kaydı (inceleme): ses modu İLETİŞİM'de takılı kalabiliyor (Android Auto / sesli asistan, bkz. [CallSense]);
         // vardiya boyu hiç görüntü alınmıyordu. İletişim modu tek başına görüşme sayılmaz: görüşme sesi çalmalı (aşağıda).
         mode == CallSense.MODE_IN_CALL || mode == CallSense.MODE_RINGTONE -> "ses modu ${CallSense.describe(mode)}"
@@ -120,6 +141,44 @@ object ShotPrivacy {
     fun blockingWindow(isPip: Boolean, winPkg: String?, pkg: String, maps: String, own: String): Boolean {
         val ours = winPkg == maps || winPkg == own
         return if (isPip) !ours else winPkg != null && winPkg != pkg && !ours
+    }
+}
+
+/**
+ * 17.12 kaydı (22:50:49–22:50:56): vardiya kapalı, asistan uykudayken Martı görüntüleri alındı; görüntülü görüşmenin
+ * küçük penceresi (yüzler) ve konum haritası kayda girdi. Pencere yalnız TYPE_APPLICATION türünde aranıyordu; başka
+ * uygulamanın üstte çizdiği pencere (TYPE_SYSTEM olarak görünür) gözden kaçıyordu.
+ */
+object ShotGate {
+    // AccessibilityWindowInfo tür değerleri (Android'e bağlı kalmamak için burada)
+    const val TYPE_APPLICATION = 1
+    const val TYPE_INPUT_METHOD = 2
+    const val TYPE_SYSTEM = 3
+    const val TYPE_ACCESSIBILITY_OVERLAY = 4
+    const val TYPE_SPLIT_SCREEN_DIVIDER = 5
+    const val TYPE_MAGNIFICATION_OVERLAY = 6
+    const val SYSTEM_UI = "com.android.systemui"
+
+    /** İş yokken vardiya kapalı / uyku / temizlik: görüntü alınmaz (nedeni), alınabilirse null. Ağaç dökümü sürer. */
+    fun offDuty(shiftRunning: Boolean, sleeping: Boolean, cleaning: Boolean, phaseNone: Boolean): String? = when {
+        !phaseNone -> null
+        !shiftRunning -> "vardiya kapalı"
+        sleeping -> "asistan uykuda"
+        cleaning -> "temizlik sürüyor"
+        else -> null
+    }
+
+    /**
+     * Bu pencere (her türden) görüntüyü engeller mi. Küçük pencere her türde [ShotPrivacy.blockingWindow] kuralıyla;
+     * erişilebilirlik katmanı, klavye, bölme çizgisi, büyüteç engel değil; uygulama / sistem penceresi paketi okunur ve
+     * görüntülenen paket, Haritalar, asistan, sistem arayüzü değilse engeldir.
+     */
+    fun blocks(type: Int, isPip: Boolean, winPkg: String?, pkg: String, maps: String, own: String): Boolean = when {
+        isPip -> ShotPrivacy.blockingWindow(true, winPkg, pkg, maps, own)
+        type == TYPE_ACCESSIBILITY_OVERLAY || type == TYPE_INPUT_METHOD || type == TYPE_SPLIT_SCREEN_DIVIDER ||
+            type == TYPE_MAGNIFICATION_OVERLAY -> false
+        winPkg == SYSTEM_UI || winPkg == "android" -> false
+        else -> ShotPrivacy.blockingWindow(false, winPkg, pkg, maps, own)
     }
 }
 
