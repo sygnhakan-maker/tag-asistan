@@ -301,13 +301,17 @@ class MartiAccessibilityService : AccessibilityService() {
         voice = VoiceCode(this) { s -> cover?.setCodeStatus(s) }
         callGuard = CallGuard(this, prefs, { passengerPhones.toSet() }, { phase == Tracker.Phase.PICKUP },
             onAnswered = { applyCallRoute("gelen arama") },
-            onEvent = { line -> h.post { statusNote = line; scheduleCover(); h.postDelayed({ if (statusNote == line) sayStatus("") }, 20_000) } })
+            onEvent = { line -> h.post { statusNote = line; scheduleCover(); h.postDelayed({ if (statusNote == line) sayStatus("") }, 20_000) } },
+            jobActive = { jobActiveForCalls() })
         callGuard?.start()
         applyPrefs()
         CarPanel.onCancel = { reason -> h.post { onCancelChoice(reason) } }
         // Android Auto: bağlantı değişince ya da panel açılınca perde özeti panele beklemeden gider
         CarPanel.onOpen = { h.post { refreshCover() } }
         Car.onChange = { h.post { refreshCover() } }
+        // 16.12 kaydı (19:58 → 20:01): Martı'nın mesaj bildirimi erişilebilirlik olayıyla gelmedi; bildirim erişimi
+        // verildiyse aynı işleyiciye bildirim dinleyicisinden de gelir (tekrar [MsgNotif.Dedupe] / addNotified ile süzülür)
+        CleanNotifListener.onMartiMessage = { title, text -> h.post { onMartiMsgNotif(title, text, " (bildirim erişimi)") } }
         Car.watch(this)
         ringRadar = RingRadar(this,
             onRing = { u -> onRingSound(u) },
@@ -658,8 +662,36 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Ekran görüntüsü: perde açıkken alınmaz (perdenin resmini çekerdi). */
     private fun shot(pkg: String, reason: String) {
         if (cover?.isShown == true) return
+        // 16.12 kaydı (20:30:39): görüntülü görüşmenin küçük penceresi (yüzler) Martı görüntüsüne girdi. Görüşme sürerken
+        // ya da ekranda küçük pencere / başka uygulama penceresi varken görüntü alınmaz ([ShotPrivacy]).
+        if (!prefs.recorder || !prefs.screenshots) return
+        val why = try {
+            val am = getSystemService(AUDIO_SERVICE) as AudioManager
+            val usages = try { am.activePlaybackConfigurations.map { it.audioAttributes.usage } } catch (_: Exception) { emptyList() }
+            ShotPrivacy.block(am.mode, usages, pipOrOtherWindow(pkg))
+        } catch (_: Exception) { "görüşme durumu okunamadı" }
+        if (why != null) {
+            val now = System.currentTimeMillis()
+            if (now - shotSkipLogAt > 30_000) {
+                shotSkipLogAt = now
+                Recorder.log(this, "GORUNTU", "görüntü alınmadı (görüşme) · $pkg · $reason · $why")
+            }
+            return
+        }
         Recorder.shot(this, pkg, reason)
     }
+
+    private var shotSkipLogAt = 0L
+
+    /** Ekranda küçük pencere (PiP) ya da [pkg] / Haritalar / asistan dışında bir uygulama penceresi var mı. */
+    private fun pipOrOtherWindow(pkg: String): Boolean = try {
+        // 16.12 kaydı (inceleme): Haritalar'ın PiP penceresi Martı görüntüsünü engelliyordu ([ShotPrivacy.blockingWindow])
+        windows.any { w ->
+            w.type == AccessibilityWindowInfo.TYPE_APPLICATION && ShotPrivacy.blockingWindow(
+                isPip = Build.VERSION.SDK_INT >= 26 && w.isInPictureInPictureMode,
+                winPkg = w.root?.packageName?.toString(), pkg = pkg, maps = MAPS, own = packageName)
+        }
+    } catch (_: Exception) { false }
 
     // ------------------------------------------------------------------ pencereler
 
@@ -709,7 +741,12 @@ class MartiAccessibilityService : AccessibilityService() {
         val text = ex?.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: event.text.joinToString(" ")
         val big = ex?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: ""
         val sub = ex?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString() ?: ""
-        if (watched) Recorder.log(this, "BİLDİRİM $pkg", "başlık=$title | metin=$text | uzun=$big | alt=$sub")
+        if (watched) {
+            // 16.12 kaydı (20:31:00): arama bildiriminin başlığında rehber adı açık yazıldı; adlar yalnız baş harfle
+            val f = listOf(title, text, big, sub)
+            val (lt, lx, lb, ls) = if (CallPrivacy.isCallNotif(pkg, f)) f.map { CallPrivacy.maskField(it) } else f
+            Recorder.log(this, "BİLDİRİM $pkg", "başlık=$lt | metin=$lx | uzun=$lb | alt=$ls")
+        }
         if (pkg in CallGuard.WHATSAPP_PACKAGES) { handleWhatsAppCall(n, pkg, title, listOf(title, text, big, sub)); return }
         // 16.12 kaydı (02:00:53, 02:20:34): Martı'nın "Uygulamayı açık tutmalısın!" hatırlatması bilinen, zararsız bir
         // bildirimdir: sürücüye okunmaz, hiçbir akışı tetiklemez; yalnız kayda yazılır.
@@ -738,19 +775,7 @@ class MartiAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (isMarti && phase != Tracker.Phase.NONE && (title + " " + text).contains("mesaj", true) &&
-            !title.contains("Yolculuk Talebi", true)) {
-            Recorder.log(this, "SOHBET", "Martı mesaj bildirimi")
-            // Bildirimde yolcunun yazdığı varsa hemen işlenir (Martı arkadayken sohbet açılana kadar beklenmez)
-            val body = text.trim()
-            if (queuedChatOnly()) {
-                onQueuedPassengerMessage(if (body.contains("mesajın var", true)) "" else body, "bildirim")
-            } else if (title.contains("Mesajın Var", true) && body.isNotBlank() && !body.contains("mesajın var", true) &&
-                // 16.12 kaydı: bildirim dakikasıyla kaydedilir; 6 dk sonra gelen aynı metin yeni mesajdır
-                chatState.addNotified(body, ChatGuard.minuteOfDay(System.currentTimeMillis()))) {
-                onPassengerMessage(body, "bildirim")
-            } else requestChatRead()
-        }
+        if (isMarti && MsgNotif.isMessage(title, text)) onMartiMsgNotif(title, text, "")
         // Yolcu işi iptal etti (13.12 22:51 ve 14.12 03:22 kayıtları: bildirim geldi, 11-30 sn fark edilmedi, iptal
         // edilen işe navigasyon başlatıldı). Bildirim gelir gelmez sıradaki işler durur, Martı öne alınıp ekrandan doğrulanır.
         if (isMarti && phase == Tracker.Phase.PICKUP && (title + " " + text).contains("yolcu tarafından iptal", true)) {
@@ -807,8 +832,36 @@ class MartiAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Erişilebilirlik olayı ve bildirim dinleyicisi aynı bildirimi getirebilir: kısa sürede ikincisi işlenmez. */
+    private val msgNotifSeen = MsgNotif.Dedupe()
+
+    /**
+     * Martı'nın yolcu mesajı bildirimi ([via]: "" = erişilebilirlik olayı, " (bildirim erişimi)" = [CleanNotifListener]).
+     * 16.12 kaydı (19:58 → 20:01): bildirim güncellemeleri erişilebilirlik olayı olarak gelmeyebiliyor.
+     */
+    private fun onMartiMsgNotif(title: String, text: String, via: String) {
+        if (phase == Tracker.Phase.NONE) return
+        if (!msgNotifSeen.first(title, text, System.currentTimeMillis())) return
+        Recorder.log(this, "SOHBET", "Martı mesaj bildirimi$via")
+        // Bildirimde yolcunun yazdığı varsa hemen işlenir (Martı arkadayken sohbet açılana kadar beklenmez)
+        val body = text.trim()
+        if (queuedChatOnly()) {
+            onQueuedPassengerMessage(if (body.contains("mesajın var", true)) "" else body, "bildirim")
+        } else if (title.contains("Mesajın Var", true) && body.isNotBlank() && !body.contains("mesajın var", true) &&
+            // 16.12 kaydı: bildirim dakikasıyla kaydedilir; 6 dk sonra gelen aynı metin yeni mesajdır
+            chatState.addNotified(body, ChatGuard.minuteOfDay(System.currentTimeMillis()))) {
+            onPassengerMessage(body, "bildirim")
+        } else requestChatRead()
+    }
+
+    /** 16.12 kaydı (20:30:59): aramaların reddedilmesi için iş var mı ([CallJob.active]). */
+    private fun jobActiveForCalls(): Boolean = CallJob.active(
+        phaseActive = phase != Tracker.Phase.NONE, offerOnScreen = offerOnScreen(), pendingAccept = pendingAccept != null,
+        acceptTapAt = acceptTapAt, now = System.currentTimeMillis())
+
     /** Son reddedilen WhatsApp aramasının anı: aynı arama bildirimi tekrar tekrar gelir (10 sn kilit). */
     private var waRejectAt = 0L
+    private var waRingLogAt = 0L
 
     /**
      * 15.12 kaydı: vardiyada WhatsApp aramaları da dikkat dağıtıyor. Gelen sesli/görüntülü WhatsApp araması bildirimin
@@ -819,6 +872,12 @@ class MartiAccessibilityService : AccessibilityService() {
         if (!CallGuard.isWhatsAppIncomingCall(pkg, n.category, texts)) return
         val now = System.currentTimeMillis()
         if (now - waRejectAt < 10_000) return
+        // 16.12 kaydı: iş yokken WhatsApp araması da reddedilmez (aynı arama bildirimi tekrar gelir: 10 sn kilit)
+        if (!CallJob.rejectWhatsApp(jobActiveForCalls())) {
+            if (now - waRingLogAt > 10_000) Recorder.log(this, "ARAMA", "WhatsApp araması: çalıyor (iş yok) · reddedilmedi")
+            waRingLogAt = now
+            return
+        }
         val actions = n.actions ?: emptyArray()
         val i = CallGuard.whatsAppRejectAction(actions.map { it?.title?.toString() })
         if (i < 0) {
@@ -2740,14 +2799,17 @@ class MartiAccessibilityService : AccessibilityService() {
         /** 16.12 kaydı: [martiKm] panelden değil, kabul edilen tekliften geldi. */
         var kmFromOffer = false
         fun martiKmLabel() = if (kmFromOffer) "Martı (teklif)" else "Martı"
+        /** 16.12 kaydı: "Haritalar rotayı açsın" erken yeniden basışı yapıldı mı (akış başına bir kez). */
+        var earlyRetried = false
         /** Kod girilince Martı'nın Haritalar'da kendi açtığı varış rotası: kapatılıp yeniden istenmez, doğrulanıp başlatılır. */
         var adopt = false
         fun st(
             name: String, ready: () -> Boolean = { true }, act: () -> Unit = {}, done: () -> Boolean = { true },
             readyMs: Long = 10_000, doneMs: Long = 4_000, tries: Int = 2, quick: Boolean = false, onMiss: () -> Unit = {},
-            retryFrom: String? = null,
+            retryFrom: String? = null, failEarly: () -> Boolean = { false },
         ) = Step(name, ready = { stop || ready() }, act = { if (!stop) act() }, done = { stop || done() },
             readyMs = readyMs, doneMs = doneMs, tries = tries, optional = true, quick = quick, retryFrom = retryFrom,
+            failEarly = { !stop && failEarly() },
             onSkip = { why -> if (!stop) { routeLog("$name olmadı ($why)"); onMiss() } })
         fun giveUp(status: String, say: String) {
             stop = true
@@ -2793,7 +2855,10 @@ class MartiAccessibilityService : AccessibilityService() {
             }),
             st("Haritalar'ı aç",
                 act = { if (needClose && topPackage() != MAPS) launch(MAPS, "Haritalar") },
-                done = { !needClose || held("r.mapsTop", topPackage() == MAPS && mapsTexts().isNotEmpty(), 500) },
+                // 16.12 kaydı (iş B): Haritalar öndeyken ekran okuma 1,2 sn'yi aşıp boş döndü, adım 13 sn boşa bekledi.
+                // Haritalar 800 ms önde kalırsa yazısı okunamasa da açılmış sayılır.
+                done = { !needClose || held("r.mapsTop", topPackage() == MAPS && mapsTexts().isNotEmpty(), 500) ||
+                    held("r.mapsTopOnly", topPackage() == MAPS, 800) },
                 doneMs = 6000, tries = 2),
             st("Eski rotayı kapat",
                 act = { if (needClose && !mapsClean()) closeMapsLayer() },
@@ -2863,6 +2928,20 @@ class MartiAccessibilityService : AccessibilityService() {
                 readyMs = 45_000,
                 // 15.12 21:21 kaydı: Haritalar rotayı açmadı; bir kez Martı paneline dönülüp Yol Tarifi'ne yeniden basılır
                 retryFrom = "Yolculuk paneli",
+                // 16.12 kaydı (iş B, 45 sn): Haritalar ana ekranda kaldıysa 12 sn sonra BİR kez yeniden basılır ([RouteRetry])
+                failEarly = early@{
+                    if (adopt || pressedAt == 0L) return@early false
+                    val now = System.currentTimeMillis()
+                    val top = topPackage() == MAPS
+                    val want = RouteRetry.repress(top, if (top) mapsView().kind else MapsScreen.Kind.NONE, now - pressedAt,
+                        mapsNavStartNotifAt > pressedAt, earlyRetried)
+                    if (held("r.mapsHome", want, 1500)) {
+                        earlyRetried = true
+                        heldSince.remove("r.mapsHome")
+                        routeLog("Haritalar ana ekranda kaldı (basıştan ${(now - pressedAt) / 1000} sn): Yol Tarifi'ne bir kez yeniden basılacak")
+                        true
+                    } else false
+                },
                 onMiss = {
                     val t = mapsTexts()
                     routeLog("Yol tarifi açılmadı · üstteki uygulama: ${topPackage() ?: "?"} · Haritalar: " +
@@ -3628,7 +3707,9 @@ class MartiAccessibilityService : AccessibilityService() {
         var fresh = false
         for (m in Chat.messages(t)) {
             if (!seenMsgs.add(m.key)) continue
-            val kind = ChatGuard.judge(m, chatState, now, minute, chatting, martiTouchAt, chatHintAt)
+            // 16.12 kaydı (19:58 → 20:01): rozet / uyarı tetikli okumada, yolcuya gidilirken 10 dk'lık mesaj da okunur
+            val kind = ChatGuard.judge(m, chatState, now, minute, chatting, martiTouchAt, chatHintAt,
+                ChatGuard.announceWindow(chatHintAt, now, phase == Tracker.Phase.PICKUP))
             // 16.12 kaydı: rozet adayı için — sohbette asistanın olmayan yeni bir satır görüldü (bildirimden gelen dahil)
             if (kind != ChatGuard.Kind.ASSISTANT) chatRowSeenAt = now
             if (kind == ChatGuard.Kind.ASSISTANT || kind == ChatGuard.Kind.NOTIFIED) continue
@@ -5958,6 +6039,7 @@ class MartiAccessibilityService : AccessibilityService() {
         Car.unwatch(this)
         Car.onChange = null
         CarPanel.onOpen = null
+        CleanNotifListener.onMartiMessage = null
         callGuard?.stop()
         bubble?.hide()
         cover?.hide()

@@ -38,6 +38,11 @@ class Step(
      * yeniden basılması gerekir.)
      */
     val retryFrom: String? = null,
+    /**
+     * 16.12 kaydı (iş B, 45 sn bekleme): [ready] beklenirken doğru dönerse adım süre dolmadan "tutmadı" sayılır
+     * ([FlowRunner.unblock] / [retryFrom] yolu). Bir kez doğru dönmesi çağıranın sorumluluğundadır.
+     */
+    val failEarly: () -> Boolean = { false },
 )
 
 class FlowRunner(
@@ -160,6 +165,8 @@ class FlowRunner(
                     else schedule(STEP_MS)
                 } else if (now - stageStart > s.readyMs + s.settleMs) {
                     fail(f, s, "hazır olmadı")
+                } else if (s.failEarly()) {
+                    fail(f, s, "hazır olmayacak (erken)")
                 } else schedule(STEP_MS)
             } else {
                 if (s.done()) {

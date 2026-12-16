@@ -21,7 +21,7 @@ import java.util.Locale
 /**
  * Vardiya açıkken gelen aramalar:
  *  - Martı hattı (ayarlardaki tam numara) ya da yolcunun sohbete yazdığı numara → 3 sn sonra cevapla, hoparlör aç
- *  - Rehberde kayıtlı → reddet + "araç kullanıyorum" SMS'i
+ *  - Rehberde kayıtlı → iş varken reddet + "araç kullanıyorum" SMS'i; iş yokken çalar ([jobActive], 16.12 20:30:59 kaydı)
  *  - Bilinmeyen → her zaman reddet (SMS yok). Tek istisna: yolcuya giderken AYNI numara 3 dk içinde ikinci kez
  *    ararsa çalar (yolcu kendi numarasından ısrarla arıyor olabilir). Yolcu aramaları normalde Martı hattından gelir.
  */
@@ -33,6 +33,11 @@ class CallGuard(
     private val onPickup: () -> Boolean,
     private val onAnswered: () -> Unit,
     private val onEvent: (String) -> Unit,
+    /**
+     * 16.12 kaydı (20:30:59): iş yokken rehberdeki kişinin araması reddedildi, SMS gitti. İş var mı (yolculuk, ekranda
+     * teklif, kabul bekliyor ya da az önce kabul edildi, bkz. [CallJob.active]).
+     */
+    private val jobActive: () -> Boolean = { true },
 ) {
     enum class Kind { MARTI, PASSENGER, CONTACT, UNKNOWN }
 
@@ -158,7 +163,10 @@ class CallGuard(
         when (kind) {
             // Martı hattı (tam numara) ya da yolcunun sohbete yazdığı numara: 3 sn sonra aç.
             Kind.MARTI, Kind.PASSENGER -> h.postDelayed({ answer(kind) }, 3000)
-            Kind.CONTACT -> {
+            // 16.12 kaydı: rehber araması yalnız iş varken reddedilir (iş varken davranış aynı)
+            Kind.CONTACT -> if (!CallJob.rejectContact(jobActive())) {
+                Recorder.log(ctx, "ARAMA", "Rehberdeki kişi arıyor: çalıyor (iş yok) · reddedilmedi, SMS gönderilmedi")
+            } else {
                 val name = contactName(number) ?: "Rehberden biri"
                 reject()
                 val sent = sendSms(number)

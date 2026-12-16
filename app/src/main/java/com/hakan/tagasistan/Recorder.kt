@@ -123,6 +123,11 @@ object Recorder {
         .replace(mailRe, "(e-posta gizlendi)")
         .replace(bankNameRe) { it.groupValues[1] + maskName(it.groupValues[2]) + it.groupValues[3] }
         .replace(plateRe, "(plaka gizlendi)")
+        // 16.12 kaydı (20:31:00): arama bildirimi satırında rehber adı açıktı; satır içinde "[BİLDİRİM …] başlık=" varsa
+        // (dışa aktarmada yeniden maskeleme, Gemini denetimine giden satırlar) adlar baş harfe iner
+        .let { CallPrivacy.maskLine(it) }
+        // 16.12 kaydı (inceleme): arama ekranının ağaç dökümünde (yazarken ve dışa aktarmada) adlar baş harfe iner
+        .let { CallPrivacy.maskTree(it) }
 
     private val stampRe = Regex("""^\[\d{2}:\d{2}:\d{2}\.\d{3}] """)
 
@@ -132,7 +137,7 @@ object Recorder {
      */
     fun remaskLine(line: String): String {
         val st = stampRe.find(line)?.value ?: ""
-        return st + mask(line.substring(st.length))
+        return st + mask(line.substring(st.length))   // mask() arama bildirimi başlığını da kapsar (CallPrivacy)
     }
 
     /**
@@ -152,7 +157,8 @@ object Recorder {
     fun log(ctx: Context, tag: String, msg: String) {
         if (!verboseRead) { verbose = Prefs(ctx).devMode; verboseRead = true }
         if (!enabled(ctx) && tag != "ASISTAN") return
-        val line = "[${stamp()}] [$tag] ${mask(msg)}\n"
+        // 16.12 kaydı (20:31:00): paket etikette olduğu için arama bildirimi maskesi etiketle birlikte uygulanır
+        val line = "[${stamp()}] ${CallPrivacy.maskLine("[$tag] ${mask(msg)}")}\n"
         io.execute {
             try {
                 val f = logFile(ctx)

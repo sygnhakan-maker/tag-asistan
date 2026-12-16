@@ -32,6 +32,18 @@ object ChatGuard {
     /** En çok bu kadar dakikalık mesaj kendiliğinden cevaplanır / sesli okunur. */
     const val REPLY_MAX_MIN = 2
     const val ANNOUNCE_MAX_MIN = 3
+    /**
+     * 16.12 kaydı (19:58 → 20:01:07): bildirim gelmedi, mesajlar ~3 dk sonra rozetten görüldü. Sohbet bir rozet / uyarı
+     * yüzünden okunuyorsa ve yolcuya gidiliyorsa bu kadar dakikalık mesaj da sürücüye okunur (cevap kuralı aynı: yalnız
+     * [REPLY_MAX_MIN] dakikaya kadar).
+     */
+    const val HINT_ANNOUNCE_MAX_MIN = 10
+    /** Uyarıdan bu kadar süre içindeki sohbet okuması "uyarı yüzünden okunuyor" sayılır. */
+    const val HINT_READ_MS = 3 * 60_000L
+
+    /** Seslendirme penceresi (dk): uyarı tetikli okuma ve yolcuya gidiliyorsa [HINT_ANNOUNCE_MAX_MIN]. */
+    fun announceWindow(hintAt: Long, now: Long, pickup: Boolean): Int =
+        if (pickup && hintAt > 0L && now - hintAt in 0..HINT_READ_MS) HINT_ANNOUNCE_MAX_MIN else ANNOUNCE_MAX_MIN
     /** Sürücünün mesaj kutusuna yazdığı yazı bu kadar süre hatırlanır. */
     const val INPUT_MEMORY_MS = 120_000L
     /** Hazır cevapla aynı balon, sürücü Martı'ya bu süre içinde dokunduysa onun sayılır. */
@@ -193,6 +205,7 @@ object ChatGuard {
      */
     fun judge(
         m: Chat.Msg, s: State, now: Long, nowMinuteOfDay: Int, driverChatting: Boolean, martiTouchAt: Long, hintAt: Long = 0L,
+        announceMaxMin: Int = ANNOUNCE_MAX_MIN,
     ): Kind {
         if (s.isSent(m.text)) return Kind.ASSISTANT
         if (s.isNotified(m.text, m.time)) return Kind.NOTIFIED
@@ -205,7 +218,7 @@ object ChatGuard {
             // diye okunur, ama kendiliğinden cevaplanmaz
             age == null -> Kind.ANNOUNCE
             age <= REPLY_MAX_MIN -> Kind.PASSENGER
-            age <= ANNOUNCE_MAX_MIN -> Kind.ANNOUNCE
+            age <= maxOf(ANNOUNCE_MAX_MIN, announceMaxMin) -> Kind.ANNOUNCE   // 16.12 kaydı: uyarı tetikli okumada 10 dk
             // Martı bu mesaj için "mesajın var" demişti ama sohbet geç açılabildi (sıra doluydu, görüşme vardı):
             // uyarıdan eski değilse yolcunundur; okunur, cevap için geçtir
             hintAt > 0L && now - hintAt in 0..HINT_MEMORY_MS && age <= ((now - hintAt) / 60_000).toInt() + 1 -> Kind.ANNOUNCE
