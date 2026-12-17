@@ -532,35 +532,81 @@ class ScreenTest {
         } finally { Prefs(ctx).coverStyle = "klasik" }
     }
 
-    /** v0.9.53 Karışım: bekleme, teklif, yolcuya, yolcu araçta aynı iskelette; iptal sebebi seçimi ayrıntılı perdede. */
+    /**
+     * Normal perde (Karışım), v0.9.67: Gizlilik görünümünün cam tasarımıyla; bekleme, teklif, yolcuya, yolcu araçta.
+     * İş kartında aşama çizgisi, kalan süre, iki bacağın km'si; telefonun bildirimleri kart olarak; iptal sebebi
+     * seçimi ayrıntılı perdede.
+     */
     @Test fun perdeKarisim() {
         Prefs(ctx).coverStyle = "karisim"
+        CoverNotices.clear()
         try {
-            var accepted = false
+            var accepted = false; var rejected = false
             val c = cover()
             c.render(idleState.copy(big = "Müsait", lines = listOf("Teklif bekleniyor"), shortcuts = listOf(
                 Cover.Btn("Mola ver", Ico.Kind.CUP, Cover.YELLOW) {}, Cover.Btn("Harita", Ico.Kind.PIN) {})))
             assertPainted(draw(c.rootForTest, "perde_karisim_bekleme", 786, 1704))
             assertTrue("karışım katmanı görünmüyor", c.mixForTest.visibility == View.VISIBLE)
+            assertTrue("Gizle düğmesi yok", find(c.mixForTest) { it.contentDescription == "Perdeyi gizle" } != null)
+            // Perde açıkken gelen bildirim kart olarak görünür; dokununca kalkar
+            CoverNotices.post("com.whatsapp", "Ayşe", "Akşam kaçta gelirsin?", System.currentTimeMillis())
+            CoverNotices.post("com.enparabank.retail", "Para girişi", "Hesabınıza 400,00 TL geldi", System.currentTimeMillis())
+            c.render(idleState.copy(big = "Meşgul", lines = listOf("Teklif gelmez"), pay = "Son iş: Nakit alındı · ₺348", shortcuts = listOf(
+                Cover.Btn("Müsait ol", Ico.Kind.WHEEL, Cover.GREEN) {}, Cover.Btn("Harita", Ico.Kind.PIN) {})))
+            assertPainted(draw(c.rootForTest, "perde_karisim_bildirim", 786, 1704))
+            val nt = find(c.mixForTest) { it.contentDescription?.startsWith("Bildirim: Whatsapp") == true }
+            assertTrue("bildirim kartı yok", nt != null && nt.height > 0)
+            nt!!.performClick()
+            assertEquals(1, CoverNotices.fresh(System.currentTimeMillis()).size)
+            CoverNotices.clear()
+
             val st = offerState(Verdict.Level.GOOD, 231.0, 16.3, 0.7f).let {
-                it.copy(cardButtons = listOf(Cover.Btn("Kabul et", Ico.Kind.CHECK, Cover.GREEN) { accepted = true }, it.cardButtons[1]))
+                it.copy(cardButtons = listOf(Cover.Btn("Kabul et", Ico.Kind.CHECK, Cover.GREEN) { accepted = true },
+                    Cover.Btn("Reddet", Ico.Kind.CLOSE, Cover.GRAY) { rejected = true }))
             }
             c.render(st)
             assertPainted(draw(c.rootForTest, "perde_karisim_teklif", 786, 1704))
-            c.render(pickupState)
+            val kabul = find(c.mixForTest) { it.contentDescription == "Kabul et" }
+            val red = find(c.mixForTest) { it.contentDescription == "Reddet" }
+            assertTrue("Kabul et / Reddet yan yana değil", kabul != null && red != null && kabul.width > red.width && red.width > 0)
+
+            val now = System.currentTimeMillis()
+            c.render(pickupState.copy(eta = 6, etaUnit = "dk · yolcuya", headNote = "2,1 km · alış 18:07", progress = 0.4f,
+                stats = listOf("18:07" to "alış saati", "₺212" to "net", "₺24" to "net / km", "6,4 km" to "yolculuk"),
+                legs = CoverPlan.Legs(false, 2.1, 0.8, 6.4, 0.0)))
             assertPainted(draw(c.rootForTest, "perde_karisim_yolcuya", 786, 1704))
-            c.render(Cover.State(caption = "Yolcu araçta", headNote = "12 dk · 6,4 km", big = "Nakit",
-                lines = listOf("Tutar: ₺240", "Varış: Kadıköy, Moda Cd."),
-                chat = listOf("Yolcu: Sahil yolundan gidelim lütfen"),
-                cardButtons = listOf(Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) {}),
-                shortcuts = listOf(Cover.Btn("Yol tarifi", Ico.Kind.NAV) {}, Cover.Btn("Ara", Ico.Kind.PHONE) {}, Cover.Btn("Harita", Ico.Kind.PIN) {})))
+            assertTrue("aşama çizgisi yok", find(c.mixForTest) { it.contentDescription == "Aşama: Yolcuya (2/4)" }?.let { it.height > 0 } == true)
+            assertTrue("kalan süre yok", find(c.mixForTest) { it.contentDescription == "6 dk · yolcuya" }?.let { it.height > 0 } == true)
+
+            CoverNotices.post("com.whatsapp", "Ayşe", "Akşam kaçta gelirsin?", now)
+            c.render(Cover.State(caption = "Yolcu araçta", headNote = "6,9 km · varış 19:41", big = "T. A. · Nakit",
+                eta = 16, progress = 0.36f,
+                stats = listOf("19:41" to "varış saati", "9 dk" to "yolda", "₺212" to "net", "₺24" to "net / km"),
+                legs = CoverPlan.Legs(true, 2.1, 2.3, 6.4, 2.2),
+                lines = listOf("Varış: Kadıköy, Moda Cd.", "Tutar: ₺348"), pay = "Ödeme bekleniyor · ₺348", payColor = Cover.YELLOW,
+                chat = listOf("Yolcu: Sahil yolundan gidelim lütfen"), note = "Rota sende",
+                cardButtons = listOf(Cover.Btn("Nakit ödendi", Ico.Kind.CASH, Cover.GREEN) {}),
+                shortcuts = listOf(Cover.Btn("Yol tarifi", Ico.Kind.NAV) {}, Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) {},
+                    Cover.Btn("Ara", Ico.Kind.PHONE) {}, Cover.Btn("Harita", Ico.Kind.PIN) {})))
             assertPainted(draw(c.rootForTest, "perde_karisim_aracta", 786, 1704))
-            // Küçük ekranda da hepsi sığar
+            assertTrue("aşama çizgisi yok", find(c.mixForTest) { it.contentDescription == "Aşama: Araçta (3/4)" } != null)
+            val bitir = find(c.mixForTest) { it.contentDescription == "Bitir" }
+            assertTrue("Bitir asıl düğme değil", bitir != null && bitir.width > 600)
+            // Küçük ekranda da çizilir (orta bölüm kayar, düğmeler yerinde kalır)
             assertPainted(draw(c.rootForTest, "perde_karisim_kucuk", 720, 1280))
+            val bitir2 = find(c.mixForTest) { it.contentDescription == "Bitir" }!!
+            assertTrue("küçük ekranda asıl düğme ezildi", bitir2.height >= (72 * ctx.resources.displayMetrics.density).toInt() - 1)
+            CoverNotices.clear()
+            // Arama ekranı: aşama yok, ad büyük
+            c.render(Cover.State(caption = "Yolcu aranıyor · 1. deneme", big = "T. A.", lines = listOf("Hoparlör açık"),
+                note = "Sesli mesaj ya da anons duyarsan: Ulaşılamadı",
+                cardButtons = listOf(Cover.Btn("Ulaşılamadı · tekrar dene", Ico.Kind.PHONE, Cover.YELLOW) {}),
+                shortcuts = listOf(Cover.Btn("Hoparlör", Ico.Kind.SPEAKER) {}, Cover.Btn("Kapat", Ico.Kind.CLOSE, Cover.RED) {})))
+            assertPainted(draw(c.rootForTest, "perde_karisim_arama", 786, 1704))
             c.render(pickupState.copy(cancelPicking = true))
             assertTrue("iptal seçimi karışımda kaldı", c.mixForTest.visibility != View.VISIBLE)
-            assertTrue(!accepted)
-        } finally { Prefs(ctx).coverStyle = "klasik" }
+            assertTrue(!accepted && !rejected)
+        } finally { Prefs(ctx).coverStyle = "klasik"; CoverNotices.clear() }
     }
 
     private val rideWithCalls = Cover.State(caption = "Yolcu araçta", headNote = "Varış 50 dk · 16,3 km", big = "T. A. · Nakit",

@@ -215,6 +215,10 @@ class CoverPrivacy(
         return Triple(box, title, body)
     }
 
+    /** v0.9.67: telefona gelen gerçek bildirimler (perde açıkken görünmüyordu); karta dokununca kalkar. */
+    private val glassKit = CoverGlass(ctx)
+    private val noticeBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+
     private val msg = notice(Ico.Kind.BELL, "Mesajlar", Color.rgb(0x3F, 0xA9, 0x6B))
     private val bank = notice(Ico.Kind.CASH, "Banka", Color.rgb(0x5B, 0x6E, 0xD6))
 
@@ -254,6 +258,7 @@ class CoverPrivacy(
     private val col = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         addView(topBar, lp())
+        addView(noticeBox, lp(top = 14))
         addView(alarm, lp(top = 14))
         addView(row1, lp(top = 14)); addView(row2, lp(top = 10))
         addView(runW, lp(top = 14))
@@ -302,14 +307,18 @@ class CoverPrivacy(
 
     private var lastSig = ""
 
-    fun render(s: Cover.State, t: Earnings.Totals?, target: Double, weekDays: List<Double?>, o: Opts) {
+    fun render(s: Cover.State, t: Earnings.Totals?, target: Double, weekDays: List<Double?>, o: Opts,
+               notices: List<CoverNotices.Notice> = emptyList(), now: Long = System.currentTimeMillis()) {
         val offer = s.verdict.isNotBlank()
         val sig = listOf(s.caption, s.big, s.headNote, s.verdict, s.lines, s.chat, s.pay, s.glance, s.idle,
             s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color },
-            t?.net, t?.onlineMin, target, weekDays, o).joinToString("|")
+            t?.net, t?.onlineMin, target, weekDays, o,
+            notices.map { it.id + it.text + CoverNotices.ago(it.at, now) }).joinToString("|")
         if (sig == lastSig) { updateCount(s); return }
         val newKind = (if (offer) "o" else if (s.idle) "i" else "r") != lastSig.take(1)
         lastSig = (if (offer) "o" else if (s.idle) "i" else "r") + sig
+
+        glassKit.fillNotices(noticeBox, notices, if (offer) 1 else 2, now)
 
         val busy = s.idle && s.big.startsWith("Meşgul")
         focusTv.text = when { s.idle && busy -> "◐  Odak: kapalı"; s.idle || offer -> "●  Odak: açık"; else -> "●  Antrenman" }

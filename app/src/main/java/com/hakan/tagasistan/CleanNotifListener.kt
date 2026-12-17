@@ -34,10 +34,20 @@ class CleanNotifListener : NotificationListenerService() {
         val s = sbn ?: return
         val hook = onMartiMessage ?: return
         try {
-            if (s.isOngoing || !Prefs(this).matchesPackage(s.packageName)) return
+            val marti = Prefs(this).matchesPackage(s.packageName)
             val ex = s.notification?.extras ?: return
             val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
             val text = ex.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+            // v0.9.67: perde açıkken de görünsün diye bildirim perdeye verilir (içerik kayda yazılmaz)
+            if (!marti) {
+                val big = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: ""
+                if (CoverNotices.accepts(s.packageName, title, text, s.isOngoing,
+                        s.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0, own = s.packageName == packageName,
+                        marti = false, maps = s.packageName == "com.google.android.apps.maps"))
+                    CoverNotices.post(s.packageName, title, big.ifBlank { text }, System.currentTimeMillis())
+                return
+            }
+            if (s.isOngoing) return
             // 16.12 kaydı (inceleme): sessiz yeniden yayın (güncelleme, otomatik gruplama, erteleme) eski mesajı yeniden
             // getiriyordu; yalnız yeni gönderim servise verilir ([MsgNotif.ListenerGate])
             val n = s.notification
@@ -45,7 +55,14 @@ class CleanNotifListener : NotificationListenerService() {
                 gate.fresh(s.key, title, text, n.`when`, n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)) hook(title, text)
         } catch (_: Exception) {}
     }
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) {}
+    /** Bildirim telefonda kapandıysa (okundu, silindi) perdedeki kartı da kalkar. */
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        val s = sbn ?: return
+        try {
+            val title = s.notification?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+            CoverNotices.remove(CoverNotices.idOf(s.packageName, title))
+        } catch (_: Exception) {}
+    }
 
     companion object {
         @Volatile private var live: CleanNotifListener? = null
@@ -73,6 +90,7 @@ class CleanNotifListener : NotificationListenerService() {
             return try {
                 val n = try { l.activeNotifications?.count { it.isClearable } ?: 0 } catch (_: Exception) { 0 }
                 l.cancelAllNotifications()
+                CoverNotices.clear()
                 n
             } catch (_: Exception) { null }
         }

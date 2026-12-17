@@ -36,6 +36,11 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- v0.9.67 perdedeki bildirim kartı: bildirimi gönderen uygulamanın adı ve simgesi -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

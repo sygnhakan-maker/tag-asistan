@@ -183,6 +183,41 @@ object CoverPlan {
         return (elapsedMs / (elapsedMs + left)).coerceIn(0.02f, 0.98f)
     }
 
+    // ------------------------------------------------------------ iş kartı: iki bacak (yolcuya · yolculuk)
+
+    /**
+     * v0.9.67 işin iki bacağı: yolcuya gidilen yol ve yolculuğun kendisi. [pickupKm] / [tripKm] teklifte yazan km,
+     * [pickupGps] / [tripGps] o bacakta GPS'in ölçtüğü (gidilen) km. [dropoff]: yolcu araçta.
+     */
+    data class Legs(val dropoff: Boolean, val pickupKm: Double?, val pickupGps: Double, val tripKm: Double?, val tripGps: Double)
+
+    const val LEG_NEXT = 0
+    const val LEG_ACTIVE = 1
+    const val LEG_DONE = 2
+
+    /** İş kartındaki bacak hücresi: etiket, büyük değer, alt yazı ve durumu (sırada / sürüyor / bitti). */
+    data class LegCell(val label: String, val value: String, val sub: String, val state: Int)
+
+    private fun km1(v: Double) = String.format(java.util.Locale("tr", "TR"), "%.1f km", v)
+
+    /**
+     * Bacak hücreleri: "Yolcuya 2,1 km · 0,8 km gittin", "Yolculuk 6,4 km · sırada". Teklifin km'si bilinmiyorsa
+     * büyük değer GPS'in ölçtüğüdür. İkisi de bilinmeyen bacak hiç çizilmez.
+     */
+    fun legCells(l: Legs): List<LegCell> {
+        val out = ArrayList<LegCell>()
+        fun went(v: Double) = if (v >= 0.05) "${km1(v)} gittin" else null
+        val pPlan = l.pickupKm?.takeIf { it > 0 }
+        val tPlan = l.tripKm?.takeIf { it > 0 }
+        if (pPlan != null || l.pickupGps >= 0.05) out += LegCell("Yolcuya", km1(pPlan ?: l.pickupGps),
+            listOfNotNull(if (l.dropoff) "alındı" else "gidiyorsun", went(l.pickupGps).takeIf { pPlan != null }).joinToString(" · "),
+            if (l.dropoff) LEG_DONE else LEG_ACTIVE)
+        if (tPlan != null || (l.dropoff && l.tripGps >= 0.05)) out += LegCell("Yolculuk", km1(tPlan ?: l.tripGps),
+            if (!l.dropoff) "sırada" else listOfNotNull("sürüyor".takeIf { tPlan == null || l.tripGps < 0.05 }, went(l.tripGps).takeIf { tPlan != null }).joinToString(" · "),
+            if (l.dropoff) LEG_ACTIVE else LEG_NEXT)
+        return out
+    }
+
     // ------------------------------------------------------------ başlık biçimi (tek satır / kısa / alt alta)
 
     /**
