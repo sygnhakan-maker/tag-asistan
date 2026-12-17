@@ -90,14 +90,27 @@ object FinishRemind {
      * eşleşmişse ([bankAmount], PAYMENTS'ta job == işin kabul anı) nakit tutarı söylenmez. Tutar ücretle tam (±1 TL)
      * tutmuyorsa eşleşme kesin değildir: iki ihtimal de söylenir. Yalnız söz değişir; ödeme kaydı ve eşleştirme aynı.
      */
+    /**
+     * 17.12 kaydı (22:24:41): yolcu ücreti yukarı yuvarlayıp havale etti (487 → 500). Tutar ücretten az değil, en çok
+     * [ROUND_UP_MAX] TL fazla ve 10'un katı ise yuvarlama sayılır (söz kesin değildir, bkz. [text]). Ödeme kaydı / eşleştirme değişmez.
+     */
+    const val ROUND_UP_MAX = 50.0
+    fun roundedUp(fare: Double, bank: Double): Boolean =
+        fare > 0 && bank >= fare && bank - fare <= ROUND_UP_MAX && bank.roundToInt() % 10 == 0 && kotlin.math.abs(bank - bank.roundToInt()) < 0.01
+
     fun text(payMethod: String?, fare: Double?, bankAmount: Double? = null): String {
         val cash = payMethod?.contains("Nakit", true) == true
         if (bankAmount != null && bankAmount > 0) {
             val b = bankAmount.roundToInt()
+            // 17.12 kaydı (22:24:41, ₺500 havale / 487 TL iş): Payments havaleyi bu işe yuvarlanmış eşleşmeyle bağlamıştı
+            // ([LateTransfer.flexFits]); ±1 TL eşiği yüzünden "bu işin olabilir, nakit 487 al" denildi (çift tahsilat riski).
+            // 17.12 kaydı (inceleme): eşleştirme sezgisel olduğundan (başka yolcunun geç havalesi de bağlanabilir) yuvarlanmış
+            // tutarda söz kesin değildir: nakit tutarı söylenmez (çift tahsilat yok), "Nakit alma" da denmez (kayıp yok); yolcuya sorulur.
             val exact = fare != null && fare > 0 && kotlin.math.abs(fare - bankAmount) <= 1.0
             return when {
                 // 17.12 kaydı (21:39:10): tutar ücretle tam tutarken de "bu işin gibi" diye çekingen söyleniyordu
                 exact -> "Varıştaysan Bitir'e bas. Bu işin havalesi geldi, $b lira. Nakit alma."
+                cash && fare != null && roundedUp(fare, bankAmount) -> "Varıştaysan Bitir'e bas. Havaleyle $b lira geldi, büyük ihtimalle bu işin, ücret yuvarlanmış. Yolcuya sor, havale yaptıysa nakit alma."
                 !cash || fare == null || fare <= 0 -> "Varıştaysan Bitir'e bas. Havaleyle $b lira geldi, bu işin gibi. Yolcu havale yaptıysa nakit alma."
                 else -> "Varıştaysan Bitir'e bas. Havaleyle $b lira geldi, bu işin olabilir. Yolcu havale yapmadıysa nakit ${fare.roundToInt()} lira al."
             }

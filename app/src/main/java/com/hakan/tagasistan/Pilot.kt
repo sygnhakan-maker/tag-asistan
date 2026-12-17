@@ -211,6 +211,8 @@ class JobQueue {
         /** Sürücü kendi istedi (perde düğmesi): otomatik kısıtlar uygulanmaz. */
         val byDriver: Boolean = false,
         val createdAt: Long = 0L,
+        /** MSG(cevap): cevabın ait olduğu yolcu mesajının anı (0: bilinmiyor, [createdAt] sayılır), bkz. [ReplyOrder]. */
+        val askedAt: Long = 0L,
     ) {
         var tries = 0
         /** İşin asıl adımı yapıldı (mesaj gitti, arama yapıldı, Adresteyim'e basıldı): yarıda kesilse de yeniden yapılmaz. */
@@ -232,6 +234,19 @@ class JobQueue {
 
     /** Sıraya ekler; aynısı zaten sırada ya da çalışıyorsa eklemez. [front]: sıranın başına. */
     fun add(t: Task, front: Boolean = false): Boolean {
+        // 17.12 kaydı (22:27:32): "Tekrar Rota Al" geldiğinde çalışan rota(kabul) Yol Tarifi'ne konum değişmeden önce
+        // basmıştı; "Zaten sırada: rota(konum değişti)" denip yeni konuma rota alınmadı. Konum değişikliği rotası ayrı iştir:
+        // yalnız bir başka konum değişikliği rotası çalışıyor / bekliyorsa eklenmez; bekleyen eski rotaların yerini alır.
+        if (Reroute.isReroute(t)) {
+            if (running?.let { Reroute.isReroute(it) } == true || q.any { Reroute.isReroute(it) }) return false
+            // 17.12 kaydı (inceleme): sürücünün perdeden istediği bekleyen "Yol tarifi" de siliniyordu; otomatik rota görüşmede
+            // başlamadığından 17:42:30'daki gibi rota alınmıyordu. Sürücünün rotası Martı'dan güncel konumu zaten alır:
+            // o bekliyorsa konum değişikliği rotası eklenmez, yalnız otomatik rotaların yerini alır.
+            if (q.any { it.kind == Kind.ROUTE && it.byDriver }) return false
+            q.removeAll { it.kind == Kind.ROUTE && !it.byDriver }
+            if (front) q.addFirst(t) else q.addLast(t)
+            return true
+        }
         if (running?.same(t) == true) return false
         // 17.12 kaydı (17:42:30): bekleyen rota(kabul) görüşme yüzünden başlamıyordu (görüşmede yalnız sürücünün işi başlar);
         // sürücünün perdeden bastığı "Yol tarifi" "Zaten sırada" diye yutuldu, rota 1 dk 44 sn hiç alınmadı. Sıradaki aynı

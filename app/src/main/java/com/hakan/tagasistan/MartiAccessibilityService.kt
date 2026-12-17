@@ -180,6 +180,10 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Asistanın mesaj kutusuna en son yazdığı yazı (kutuda görülünce sürücünün yazısı sayılmaz). */
     private var typedByAssistant = ""
     private var lastPassengerMsgAt = 0L
+    /** 17.12 kaydı (22:27:52): bu işte yolcunun iptal istediği an (0: istemedi), bkz. [StaleMsg]. */
+    private var cancelAskedAt = 0L
+    /** Bildirimden okunan yolcu mesajlarının anları (rozet artışını açıklamak için, [BadgeNotif]). */
+    private val notifMsgReadAt = mutableListOf<Long>()
     /**
      * 16.12 kaydı (04:00:57, 04:31:13): rozet artışı yalnız adaydır (yazısız öğe de rozeti artırıyor). Sohbet okunup yeni
      * yolcu satırı bulunursa yolcu yazmış sayılır; aday bekledikçe otomatik arama yapılmaz (bkz. [BadgeCandidate]).
@@ -897,6 +901,31 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun martiRoot(): AccessibilityNodeInfo? = rootOf(prefs.martiPackage)
 
+    /** Martı'nın bütün uygulama pencerelerinin kökleri (üstten alta). */
+    private fun martiRoots(): List<AccessibilityNodeInfo> = try {
+        val pkg = prefs.martiPackage
+        windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .sortedByDescending { it.layer }
+            .mapNotNull { w -> w.root?.takeIf { it.packageName?.toString() == pkg } }
+    } catch (_: Exception) { emptyList() }
+
+    /** 17.12 kaydı (22:29:43): Martı ana ekranı herhangi bir Martı penceresinde görünüyor mu ([StatusFlow.homeSeen]). */
+    private fun martiHomeSeen(): Boolean {
+        val top = mt()
+        if (StatusFlow.homeSeen(listOf(top))) return true
+        return StatusFlow.homeSeen(martiRoots().map { textsOf(it) })
+    }
+
+    /** Kayıt için: Martı pencerelerinin sınırları ve ilk 8 yazısı. */
+    private fun martiWindowsLine(): String {
+        val roots = martiRoots()
+        if (roots.isEmpty()) return "pencere yok · üstte ${topPackage()}"
+        return roots.joinToString(" ‖ ") { r ->
+            val b = Rect(); r.getBoundsInScreen(b)
+            "[${b.left},${b.top},${b.right},${b.bottom}] " + textsOf(r).take(8).joinToString(" | ")
+        }
+    }
+
     private fun martiTop(): Boolean = prefs.matchesPackage(topPackage())
 
     // ------------------------------------------------------------------ bildirim
@@ -1034,6 +1063,7 @@ class MartiAccessibilityService : AccessibilityService() {
         } else if (title.contains("Mesajın Var", true) && body.isNotBlank() && !body.contains("mesajın var", true) &&
             // 16.12 kaydı: bildirim dakikasıyla kaydedilir; 6 dk sonra gelen aynı metin yeni mesajdır
             chatState.addNotified(body, ChatGuard.minuteOfDay(System.currentTimeMillis()))) {
+            notifMsgReadAt += System.currentTimeMillis()   // 17.12 kaydı: rozet artışı bununla açıklanır ([BadgeNotif])
             onPassengerMessage(body, "bildirim")
         } else requestChatRead()
     }
@@ -1830,6 +1860,15 @@ class MartiAccessibilityService : AccessibilityService() {
         // 16.12 kaydı (04:00:57, 04:31:13): yazısız öğe (yalnız saat görünen satır) rozeti artırdı, "yolcu yazdı" sayılıp
         // yaklaşma sonrası bekleme ve arama atlandı. Artış artık adaydır: sohbet okunup yeni yolcu satırı bulunursa
         // [lastPassengerMsgAt] yazılır. Aday bekledikçe otomatik arama yapılmaz, cevap beklemesi süre dolsa da aramaz.
+        // 17.12 kaydı (22:28:12 → 22:28:24): bildirimden okunmuş mesaj rozeti artırdı, sohbet boşuna okundu
+        // (Martı ↔ Haritalar geçişi). Artış son 10 sn'de bildirimden okunanlarla açıklanıyorsa sohbet okunmaz.
+        notifMsgReadAt.removeAll { now - it > BadgeNotif.WINDOW_MS }
+        if (BadgeNotif.explained(rise, notifMsgReadAt, now)) {
+            repeat(rise) { notifMsgReadAt.removeAt(0) }
+            badgeCandidateAt = 0L
+            Recorder.log(this, "SOHBET", "Martı'da okunmamış mesaj rozeti arttı ($prev → $n): mesaj bildirimden okundu, sohbet okunmayacak")
+            return
+        }
         badgeCandidateAt = now
         val waiting = job.waitFrom > 0L
         Recorder.log(this, "SOHBET", "Martı'da okunmamış mesaj rozeti arttı ($prev → $n): yolcu yazmış olabilir, sohbet okunacak" +
@@ -2522,9 +2561,18 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Mesaj gönderildi / okundu: sohbeti kapatıp ana panele döner. */
     private fun closeChatStep(why: String): Step {
         var logged = false   // ilk Geri klavyeyi kapatabilir; kayda bir kez yazılır
+        var deferred = false
         return Step("Sohbeti kapat",
         act = {
-            if (martiTop() && MartiScreen.isChat(mt())) {
+            // 17.12 kaydı (22:27:48 → 22:27:51): sohbet kapatılıp 3 sn sonra sohbet okumak için yeniden açıldı.
+            // Sırada sohbeti yeniden açacak bir iş varsa sohbet açık kalır ([TidyDefer.chatBlocker]).
+            if (!deferred && martiTop() && MartiScreen.isChat(mt())) {
+                TidyDefer.chatBlocker(queue.pending()) { wanted(it) }?.let { b ->
+                    deferred = true
+                    tidyLog("Toparla ertelendi: sırada $b (sohbet açık kaldı, $why)")
+                }
+            }
+            if (!deferred && martiTop() && MartiScreen.isChat(mt())) {
                 if (!logged) { logged = true; tidyLog("Sohbet kapatıldı ($why)") }
                 ourClickAt = System.currentTimeMillis()
                 // Klavye açıksa ilk Geri yalnız onu kapatır: 2,5 sn beklemeden ikinci Geri (kayıtlarda her mesajda "Adım tekrar")
@@ -2538,8 +2586,11 @@ class MartiAccessibilityService : AccessibilityService() {
                 }, 600)
             }
         },
-        done = { !martiTop() || !MartiScreen.isChat(mt()) }, doneMs = 2500, tries = 3, optional = true)
+        done = { deferred || !martiTop() || !MartiScreen.isChat(mt()) }, doneMs = 2500, tries = 3, optional = true)
     }
+
+    /** 17.12 kaydı (22:27:38–22:28:33): Toparla'nın Haritalar'a dönüşünü erteleyen bekleyen iş ([TidyDefer.frontBlocker]). */
+    private fun tidyFrontBlocker(): JobQueue.Task? = TidyDefer.frontBlocker(queue.pending()) { wanted(it) }
 
     private fun keyboardUp(): Boolean = try {
         windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
@@ -2555,6 +2606,7 @@ class MartiAccessibilityService : AccessibilityService() {
      */
     private fun tidySteps(why: String, maps: Boolean = true): List<Step> {
         var phoneTries = 0
+        var chatKept = false
         return listOf(
             Step("Toparla: telefon",
                 act = {
@@ -2586,7 +2638,12 @@ class MartiAccessibilityService : AccessibilityService() {
                             MartiScreen.isPrefsDialog(t) || MartiScreen.isFinishConfirm(t) -> "pencere"
                             else -> null
                         }
-                        if (what != null) {
+                        // 17.12 kaydı: sırada sohbeti yeniden açacak iş varken sohbet kapatılmaz
+                        val keep = if (what == "sohbet") TidyDefer.chatBlocker(queue.pending()) { wanted(it) } else null
+                        if (keep != null) {
+                            if (!chatKept) tidyLog("Toparla ertelendi: sırada $keep (sohbet açık kaldı, $why)")
+                            chatKept = true
+                        } else if (what != null) {
                             tidyLog("Martı'da $what kapatıldı ($why)")
                             if (MartiScreen.isCodeScreen(t)) {
                                 ourClickAt = System.currentTimeMillis(); performGlobalAction(GLOBAL_ACTION_BACK)
@@ -2596,7 +2653,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 },
                 done = {
                     val t = mt()
-                    !martiTop() || MartiScreen.isTripSheet(t) ||
+                    chatKept || !martiTop() || MartiScreen.isTripSheet(t) ||
                         !(MartiScreen.isCodeScreen(t) || MartiScreen.isChat(t) || MartiScreen.isPlanner(t) ||
                             MartiScreen.isPrefsDialog(t) || MartiScreen.isFinishConfirm(t))
                 },
@@ -2605,8 +2662,12 @@ class MartiAccessibilityService : AccessibilityService() {
                 act = {
                     val top = topPackage()
                     // 16.12 kaydı: iptal sebebi seçilirken Haritalar öne alınıyordu (sürücü perdede sebep seçiyor)
+                    // 17.12 kaydı (22:27:38–22:28:33, 55 sn'de 13 geçiş): sırada Martı'da yapılacak iş varken Haritalar'a
+                    // dönülüp hemen geri gelinmez; dönüş sıradaki son işin Toparla'sında bir kez yapılır.
+                    val blocker = tidyFrontBlocker()
                     if (cancelPicking()) { /* iptal sebebi seçiliyor: ekrana dokunma */ }
                     else if (inCall()) { /* görüşme sürüyor: ekrana dokunma */ }
+                    else if (blocker != null) tidyLog("Toparla ertelendi: sırada $blocker ($why)")
                     // v0.9.11: perde açıkken dinlenme hâli Martı + perde. Haritalar öne alınmaz (14.12 kaydı: rota
                     // açılınca perdeye dönülüyor, mesaj/aramadan sonra Haritalar öne geliyor, perde gidip geliyordu).
                     // Android Auto'da harita zaten araç ekranında; telefonda haritaya perdeden "Harita" ile geçilir.
@@ -2821,10 +2882,10 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Sıraya iş ekler. Aynısı sıradaysa eklenmez. */
     private fun enqueue(
         kind: JobQueue.Kind, why: String, text: String = "", chip: String? = null,
-        front: Boolean = false, byDriver: Boolean = false,
+        front: Boolean = false, byDriver: Boolean = false, askedAt: Long = 0L,
     ): Boolean {
         if (phase == Tracker.Phase.NONE) return false
-        val t = JobQueue.Task(kind, text, chip, why, byDriver, System.currentTimeMillis())
+        val t = JobQueue.Task(kind, text, chip, why, byDriver, System.currentTimeMillis(), askedAt)
         // Sürücünün perdeden istediği iş bekletilmez: süren sıra işi yarıda kesilir (silinmez, başa geri konur),
         // sürücünün işi onun da önüne geçer.
         val run = queue.running
@@ -3732,7 +3793,13 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun messageFlow(t: JobQueue.Task): Flow {
         val text: () -> String = { if (t.why == "kabul") acceptMessage() else t.text }
-        return Flow(FLOW_MSG, 2, messageSteps(text, t.chip, onSent = {
+        // 17.12 kaydı (İŞ-2, 22:28:01): sıradaki otomatik mesaj gönderilmeden önce yeniden denetlenmiyordu ([StaleMsg])
+        val stale: () -> String? = {
+            // 17.12 kaydı (inceleme): "daha yeni cevap" yolcu mesajının anına göre; iptal talimatı hiç atlanmaz ([ReplyOrder])
+            val newer = ReplyOrder.newerQueued(t, queue.pending())
+            StaleMsg.skipWhy(t.why, t.byDriver, t.createdAt, newer, cancelAskedAt, t.text == Chat.CANCEL_REPLY)
+        }
+        return Flow(FLOW_MSG, 2, messageSteps(text, t.chip, stale = stale, onSkip = { t.done = true }, onSent = {
             val now = System.currentTimeMillis()
             t.done = true
             when (t.why) {
@@ -3939,7 +4006,20 @@ class MartiAccessibilityService : AccessibilityService() {
             Recorder.log(this, "SOHBET", "Cevap gönderilmedi (az önce aynısı gönderildi / sırada): $text")
             return
         }
-        if (enqueue(JobQueue.Kind.MSG, "cevap", text = text, chip = chip)) recentReplies += text to now
+        // 17.12 kaydı (22:27:47 → 22:28:01): yolcunun önceki mesajına hazırlanan cevap, yolcu yeniden yazdıktan sonra
+        // gitti. Yolcunun son mesajına tek cevap gider: sırada bekleyen eski otomatik cevaplar silinir.
+        // 17.12 kaydı (inceleme): silme yolcu mesajının anına göre; iptal talimatı silinmez, eski mesajın geç gelen cevabı
+        // daha yeni mesajın cevabını silmez, sıraya da girmez ([ReplyOrder]).
+        val plan = ReplyOrder.plan(queue.pending(), queue.running, text, askedAt, cancelAskedAt > 0L)
+        if (plan.drop.isNotEmpty()) {
+            queue.remove { it in plan.drop }
+            queueLog("Bekleyen eski cevap düştü (yolcu yeniden yazdı): ${plan.drop.size}")
+        }
+        if (!plan.add) {
+            Recorder.log(this, "SOHBET", "Cevap gönderilmedi (${plan.why}): $text")
+            return
+        }
+        if (enqueue(JobQueue.Kind.MSG, "cevap", text = text, chip = chip, askedAt = askedAt)) recentReplies += text to now
     }
 
     /**
@@ -4286,6 +4366,7 @@ class MartiAccessibilityService : AccessibilityService() {
         chatLog.clear(); seenMsgs.clear(); chatState.clear(); seenBlankRows.clear(); blankRowNewAt = 0L; seenSystemRows.clear(); systemRowNewAt = 0L; blankRowAboveSystem = false
         chatLeftAt = 0L; driverChatOn = false; chatSeenAt = 0L; typedByAssistant = ""
         lastPassengerMsgAt = 0L; chatHintAt = 0L; kabulSentAt = 0L; badgeCandidateAt = 0L; chatRowSeenAt = 0L
+        cancelAskedAt = 0L; notifMsgReadAt.clear()
         aiBuf.clear(); h.removeCallbacks(aiFlush); recentReplies.clear()
         arrivedAt = 0L; callAttempts = 0; passengerCallActive = false
         passengerPhones.clear()
@@ -4308,15 +4389,31 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
 
-    private fun messageSteps(text: () -> String, chip: String?, onSent: () -> Unit = {}): List<Step> {
+    private fun messageSteps(
+        text: () -> String, chip: String?, stale: () -> String? = { null }, onSkip: () -> Unit = {}, onSent: () -> Unit = {},
+    ): List<Step> {
         var msg = ""
         var sent = false
+        var skipped = false
+        // Yazmadan önce ve Gönder'den hemen önce: mesaj artık bayatsa gönderilmez, kutuya yazılan silinir
+        fun checkStale(): Boolean {
+            if (skipped) return true
+            val why = stale() ?: return false
+            skipped = true
+            onSkip()
+            Recorder.log(this, "SOHBET", "Mesaj atlandı ($why): ${msg.ifEmpty { "(yazılmadan)" }}")
+            if (msg.isNotEmpty() && chatBoxHas(msg)) chatEdit()?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+            })
+            return true
+        }
         return sheetSteps() + listOf(
             Step("Sohbet aç", act = { chatOpenTry = 0; openChat() },
                 done = { MartiScreen.isChat(mt()) }, doneMs = 2500, tries = 3),
-            Step("Mesajı yaz", act = { msg = text(); chatTypeAttempt = 0; typeChat(msg, chatTypeAttempt++) },
-                done = { chatBoxHas(msg) }, doneMs = 2500, tries = 2, optional = true),
+            Step("Mesajı yaz", act = { if (!checkStale()) { msg = text(); chatTypeAttempt = 0; typeChat(msg, chatTypeAttempt++) } },
+                done = { skipped || chatBoxHas(msg) }, doneMs = 2500, tries = 2, optional = true),
             Step("Gönder", act = {
+                if (checkStale()) return@Step
                 sent = if (chatBoxHas(msg)) pressChatSend() else false
                 if (sent) { sentTexts += msg; addChat("Sen", msg); Recorder.log(this, "SOHBET", "Gönderildi: $msg") }
                 else if (chip != null) {
@@ -4517,6 +4614,7 @@ class MartiAccessibilityService : AccessibilityService() {
         }
         if (phase == Tracker.Phase.PICKUP && Chat.asksCancel(text)) {
             Recorder.log(this, "SOHBET", "Yolcu iptal istiyor: iptali yolcunun yapması istenecek")
+            if (cancelAskedAt == 0L) cancelAskedAt = System.currentTimeMillis()
             sendChat(Chat.CANCEL_REPLY, null, askedAt)
             return
         }
@@ -5081,12 +5179,17 @@ class MartiAccessibilityService : AccessibilityService() {
                         runner.stop("Martı giriş istiyor")
                         return@Step
                     }
-                    if (!MartiScreen.isHome(t) && !MartiScreen.isSplash(t)) {
+                    // 17.12 kaydı (22:29:43–54): ana ekran görünürken (pencere kayarken) Geri'ye üç kez basıldı, Martı arkaya
+                    // düştü. Martı pencerelerinden birinde ana ekran varsa ya da pencere yerine oturmadıysa Geri'ye basılmaz.
+                    if (!MartiScreen.isHome(t) && !MartiScreen.isSplash(t) && !martiHomeSeen()) {
+                        val settled = martiRoot()?.let { martiSettled(it) } ?: false
                         if (MartiScreen.isFinished(t) || MartiScreen.isChat(t) || MartiScreen.isPlanner(t) || MartiScreen.isPrefsDialog(t)) leaveSubScreens()
-                        else if (martiTop() && phase == Tracker.Phase.NONE && !isSelfieish(t) && !MartiScreen.isCarPhotoRequest(t)) performGlobalAction(GLOBAL_ACTION_BACK)
+                        else if (settled && martiTop() && phase == Tracker.Phase.NONE && !isSelfieish(t) && !MartiScreen.isCarPhotoRequest(t)) performGlobalAction(GLOBAL_ACTION_BACK)
                     }
                 },
-                done = { MartiScreen.isHome(mt()) }, doneMs = 2500, tries = 4),
+                // 17.12 kaydı (22:29:42 "Mola ver"): yalnız en üstteki Martı penceresine bakılıyordu; ana ekran görünürken adım
+                // düştü. Bütün Martı pencereleri ve durumu okunabilen "Değerlendirilmemiş" kartı da sayılır ([StatusFlow.homeSeen]).
+                done = { martiHomeSeen() }, doneMs = 2500, tries = 4),
             // 16.12 kaydı (20:58:43, 21:02:05): basıştan sonra ekrana bakılmadan "Müsaitsin" denildi (selfie çıktı) ve
             // doğrulanmamış Meşgul yazıldı. Adım ekranda hedef durum (Müsait'te selfie / fotoğraf ekranı da) görülene ya da
             // [StatusConfirm.VERIFY_MS] dolana kadar sürer; süre dolunca akış düşmez, "Tamam" doğrulanamadığını söyler.
@@ -5113,6 +5216,9 @@ class MartiAccessibilityService : AccessibilityService() {
             }),
         ), onFail = { st ->
             Recorder.log(this, "ASISTAN", "Durum değiştirilemedi: $st")
+            // 17.12 kaydı (22:29:54): "Ana ekran" adımı ana ekran görünürken düştü, sebebi kayıttan kesinleşmedi.
+            // Martı pencerelerinin sınırları ve ilk yazıları kayda yazılır.
+            Recorder.log(this, "ASISTAN", "Durum akışı düştüğünde Martı: ${martiWindowsLine()}")
             // v0.9.43 (gizli Martı): soğuk açılışta Martı tanınmayan bir ekranda kaldıysa (giriş, izin penceresi,
             // zorunlu güncelleme) akış "Ana ekran"da düşer. Eskiden yalnız kayda yazılıyordu; artık sürücüye söylenir
             // ve perde kaldırılır (martiNeedsUser).
@@ -5128,11 +5234,24 @@ class MartiAccessibilityService : AccessibilityService() {
                 // Martı geç açıldı: ana ekran (Meşgul/Müsait) görünür görünmez bir kez daha dene
                 availableRetryUntil = System.currentTimeMillis() + 60_000
                 Recorder.log(this, "ASISTAN", "Müsait: ana ekran gelince yeniden denenecek")
+            } else if (StatusFlow.busyRetry(target, retry) && !stuck) {
+                // 17.12 kaydı (22:29:54 → 22:33:15): Meşgul (mola) düştü, yeniden denenmedi; sürücü Müsait kaldı, teklif kaçtı.
+                // Meşgul de bir kez (5 sn sonra) yeniden denenir; sürücü bu arada Müsait seçtiyse denenmez.
+                val asked = busyByDriverAt
+                Recorder.log(this, "ASISTAN", "Meşgul: ${StatusFlow.BUSY_RETRY_MS / 1000} sn sonra yeniden denenecek")
+                h.postDelayed({
+                    if (busyByDriverAt == asked && asked > 0L && phase == Tracker.Phase.NONE && !runner.busy) startSetAvailable(false, retry = true)
+                    else Recorder.log(this, "ASISTAN", "Meşgul yeniden denenmedi (durum / iş değişti)")
+                }, StatusFlow.BUSY_RETRY_MS)
             } else if (stuck) {
                 availableRetryUntil = 0L
             } else {
                 availableRetryUntil = 0L
-                speaker?.say("$label düğmesine basamadım. Martı'yı gösteriyorum, kendin bas.")
+                // 17.12 kaydı (22:29:54.531 "Gizli mod (sessiz): Meşgul düğmesine basamadım"): sürücünün kendi istediği durum
+                // değişikliği başarısızsa gizli modda da sesli söylenir ve araç kartı gider.
+                val msg = StatusFlow.failSpeech(label)
+                speaker?.say(msg, always = true, chime = true)
+                CarNotify.post(this, CarNotify.ID_JOB, msg, important = true)
                 peek()
             }
         }), force = true)

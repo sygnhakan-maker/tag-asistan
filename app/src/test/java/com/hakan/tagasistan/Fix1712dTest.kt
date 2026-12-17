@@ -18,9 +18,10 @@ class Fix1712dTest {
         val exact = FinishRemind.text("Nakit", 215.0, 215.0)
         assertFalse(exact.contains("Nakit 215 lira al"))
         assertTrue(exact.contains("havalesi geldi") && exact.contains("nakit alma", true))
-        // 13:54:45 ₺600 ↔ 575 TL'lik iş: eşleşme kesin değil, iki ihtimal de söylenir
-        val loose = FinishRemind.text("Nakit", 575.0, 600.0)
-        assertTrue(loose.contains("600") && loose.contains("olabilir") && loose.contains("havale yapmadıysa nakit 575 lira al"))
+        // 13:54:45 ₺600 ↔ 575 TL'lik iş: 17.12 gece kaydından beri yukarı yuvarlama kesin sayılır (bkz. Fix1712nTest);
+        // yuvarlama olmayan farkta (₺620 ↔ 575) eşleşme kesin değil, iki ihtimal de söylenir
+        val loose = FinishRemind.text("Nakit", 575.0, 620.0 - 3.0)
+        assertTrue(loose.contains("617") && loose.contains("olabilir") && loose.contains("havale yapmadıysa nakit 575 lira al"))
         // Havale yoksa eski söz aynen
         assertEquals("Varıştaysan Bitir'e bas. Nakit 219 lira al.", FinishRemind.text("Nakit", 219.0, null))
         assertEquals("Varıştaysan Bitir'e bas. Nakit 219 lira al.", FinishRemind.text("Nakit", 219.0))

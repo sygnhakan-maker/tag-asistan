@@ -107,8 +107,8 @@ class Fix1712mTest {
         val exact = FinishRemind.text("Nakit", 265.0, 265.0)
         assertEquals("Varıştaysan Bitir'e bas. Bu işin havalesi geldi, 265 lira. Nakit alma.", exact)
         assertFalse(exact.contains("gibi"))
-        // Tam tutmuyorsa iki ihtimal (değişmedi)
-        assertTrue(FinishRemind.text("Nakit", 575.0, 600.0).contains("olabilir"))
+        // Tam tutmuyor ve yuvarlama da değilse iki ihtimal (yuvarlama: Fix1712nTest)
+        assertTrue(FinishRemind.text("Nakit", 575.0, 617.0).contains("olabilir"))
     }
 
     // ------------------------------------------------------------ perdede banka bildirimi
