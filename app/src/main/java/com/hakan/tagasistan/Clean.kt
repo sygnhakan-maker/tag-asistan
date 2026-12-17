@@ -75,10 +75,11 @@ class TapCounter(
     }
 }
 
-/** Temizlik kararı: hangi mod, hangi adımlar, hangi sırayla. */
+/**
+ * Temizlik kararı: hangi adımlar, hangi sırayla. 17.12 sürücü isteği: "Soft temizlik yok, acile bastığımda her şeyi
+ * kapatacak" — tek mod vardır (tam). İş sürerken, görüşmede, teklif ekrandayken ve araç bağlıyken de her şey kapanır.
+ */
 object CleanPlan {
-    enum class Mode { NONE, LIGHT, FULL }
-
     enum class Step(val label: String) {
         /** 1,5 sn "Temizleniyor · vazgeçmek için dokun" şeridi (yalnız tam mod, zorunlu). */
         COUNTDOWN("vazgeçme şeridi"),
@@ -105,20 +106,9 @@ object CleanPlan {
         HOME("ana ekran"),
         /** Vardiya "Mola" ile durur. EN SON: FGS, "Tümünü kapat" sırasında Co-Pilot sürecini korur. */
         STOP_SHIFT("vardiya: Mola"),
-        VIBRATE_SHORT("kısa titreşim"),
     }
 
-    /**
-     * 16.12 kaydı: vazgeçme şeridi gerekir mi. Tam modda her zaman; hafif modda acil düğmesinden geldiyse (tek dokunuş,
-     * Geri'nin yanında: yanlışlıkla basılabilir). Bilerek yapılan üç dokunuşta hafif mod eskisi gibi hemen çalışır.
-     */
-    fun needsStrip(mode: Mode, fromButton: Boolean): Boolean = when (mode) {
-        Mode.NONE -> false
-        Mode.LIGHT -> fromButton
-        Mode.FULL -> true
-    }
-
-    data class Plan(val mode: Mode, val steps: List<Step>, val why: String, val skipped: List<String> = emptyList())
+    data class Plan(val steps: List<Step>, val why: String, val skipped: List<String> = emptyList())
 
     /**
      * Tam temizliğin toplam üst sınırı; aşılırsa HOME yapılıp bitirilir.
@@ -140,60 +130,45 @@ object CleanPlan {
     const val FINAL_SKIP_AFTER_MS = 14_000L
 
     /**
-     * [available]: true = Müsait, false = Meşgul, null = bilinmiyor. 16.12 kaydı: tam temizlikte artık plana etki etmez
-     * (null iken Meşgul adımı atlanıyor, Martı belirsiz kalıyordu; false perdenin doğrulanmamış basışından gelebiliyordu).
-     * [inCall]: görüşme sürüyor. [photoRunning]: selfie / araç fotoğrafı akışı sürüyor.
-     * [mapsNavRecent]: son 10 dk'da Haritalar'da navigasyon görüldü. [carConnected]: Android Auto kesin bağlı.
+     * [phase]: süren iş. [pendingAccept] / [offerVisible]: otomatik kabul sayıyor / teklif ekranda (kabul iptal edilir).
+     * [inCall]: görüşme sürüyor (görüşme kapatılmaz, gerisi kapanır). [photoRunning]: selfie / araç fotoğrafı akışı.
+     * [mapsNavRecent]: son 10 dk'da Haritalar'da navigasyon görüldü.
      */
     fun plan(
-        phase: Tracker.Phase, available: Boolean?, pendingAccept: Boolean, offerVisible: Boolean, inCall: Boolean,
-        mapsNavRecent: Boolean, carConnected: Boolean, hasNotifAccess: Boolean, photoRunning: Boolean = false,
+        phase: Tracker.Phase, pendingAccept: Boolean, offerVisible: Boolean, inCall: Boolean,
+        mapsNavRecent: Boolean, hasNotifAccess: Boolean, photoRunning: Boolean = false,
     ): Plan {
-        // Teklif ekranda ya da otomatik kabul sayıyor: hiçbir şey yapılmaz (kabul de iptal edilmez)
-        if (pendingAccept || offerVisible) return Plan(Mode.NONE, emptyList(), "teklif / otomatik kabul sürüyor")
         val skipped = ArrayList<String>()
         if (!hasNotifAccess) skipped += "erişimle bildirim silme (bildirim erişimi yok · bildirim panelinden temizlenecek)"
-        if (phase != Tracker.Phase.NONE || inCall || photoRunning) {
-            // HAFİF mod: Martı, Haritalar ve vardiya açık kalır
-            val why = when {
-                phase != Tracker.Phase.NONE -> "iş sürüyor"
-                inCall -> "görüşme sürüyor"
-                else -> "fotoğraf akışı sürüyor"
-            }
-            val steps = ArrayList<Step>()
-            steps += Step.HIDE_OVERLAYS
-            steps += Step.STOP_FLOWS_AND_SOUND   // hafif modda yalnız sesler kesilir, akışlar sürer
-            steps += if (hasNotifAccess) Step.CANCEL_ALL_NOTIFS else Step.CLEAR_SHADE
-            steps += Step.HOME
-            steps += Step.VIBRATE_SHORT
-            return Plan(Mode.LIGHT, steps, why, skipped)
+        val why = when {
+            pendingAccept || offerVisible -> "teklif / otomatik kabul sürüyordu"
+            phase != Tracker.Phase.NONE -> "iş sürüyor"
+            inCall -> "görüşme sürüyor"
+            photoRunning -> "fotoğraf akışı sürüyor"
+            else -> "iş yok"
         }
         val steps = ArrayList<Step>()
         steps += Step.COUNTDOWN
         steps += Step.STOP_FLOWS_AND_SOUND
         steps += Step.HIDE_OVERLAYS
-        // 16.12 kaydı: Meşgul adımı durum ne olursa olsun çalışır, Martı'nın durumunu ekrandan okur / doğrular
-        steps += Step.SET_BUSY
-        if (!carConnected) steps += Step.MEDIA_PAUSE else skipped += "medya duraklatma (araç bağlı)"
-        when {
-            mapsNavRecent && !carConnected -> steps += Step.CLOSE_MAPS_NAV
-            mapsNavRecent -> skipped += "Haritalar navigasyonu (araç bağlı)"
-            else -> skipped += "Haritalar navigasyonu (son 10 dk'da görülmedi)"
-        }
+        // Meşgul yalnız Martı ana ekranındayken basılabilir: iş / teklif / fotoğraf sürerken beklenmez (5 sn kaybolmasın),
+        // Martı doğrudan durmaya zorlanır
+        if (why == "iş yok" || why == "görüşme sürüyor") steps += Step.SET_BUSY
+        else skipped += "Martı'da Meşgul ($why: Martı doğrudan durdurulur)"
+        steps += Step.MEDIA_PAUSE
+        if (mapsNavRecent) steps += Step.CLOSE_MAPS_NAV else skipped += "Haritalar navigasyonu (son 10 dk'da görülmedi)"
         steps += Step.CANCEL_OWN_NOTIFS
         // 16.12 kaydı: "arka planda kalıyor, bildirimler temizlenmiyor". Durmaya zorla önce (kalıcı bildirimleri de gider,
         // Ayarlar sonra Tümünü kapat ile kapanır); bildirim paneli erişim olsa da temizlenir (erişim varsa önce cancelAll);
         // son uygulamalar doğrulanır; HOME'dan önce son kontrol.
         steps += Step.FORCE_STOP
-        // 16.12 kaydı: durmaya zorla hedefleri adımın başında yeniden seçilir ([ForceStop.select])
-        if (carConnected) skipped += "durmaya zorla: Haritalar ve YouTube Music (araç bağlı)"
         if (hasNotifAccess) steps += Step.CANCEL_ALL_NOTIFS
         steps += Step.CLEAR_SHADE
         steps += Step.RECENTS_CLOSE_ALL
         steps += Step.FINAL_CHECK
         steps += Step.HOME
         steps += Step.STOP_SHIFT
-        return Plan(Mode.FULL, steps, "iş yok", skipped)
+        return Plan(steps, why, skipped)
     }
 }
 

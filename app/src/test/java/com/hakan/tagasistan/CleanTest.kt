@@ -114,34 +114,30 @@ class CleanTest {
     // ------------------------------------------------------------------ CleanPlan
 
     private fun plan(
-        phase: Tracker.Phase = Tracker.Phase.NONE, available: Boolean? = true, pending: Boolean = false, offer: Boolean = false,
-        inCall: Boolean = false, nav: Boolean = false, car: Boolean = false, notif: Boolean = true, photo: Boolean = false,
-    ) = CleanPlan.plan(phase, available, pending, offer, inCall, nav, car, notif, photo)
+        phase: Tracker.Phase = Tracker.Phase.NONE, pending: Boolean = false, offer: Boolean = false,
+        inCall: Boolean = false, nav: Boolean = false, notif: Boolean = true, photo: Boolean = false,
+    ) = CleanPlan.plan(phase, pending, offer, inCall, nav, notif, photo)
 
-    @Test fun teklifVarkenBosPlan() {
-        for (p in listOf(plan(pending = true), plan(offer = true), plan(phase = Tracker.Phase.PICKUP, pending = true))) {
-            assertEquals(CleanPlan.Mode.NONE, p.mode); assertTrue(p.steps.isEmpty())
+    /** 17.12 sürücü isteği: hafif mod yok; teklif, iş, görüşme, fotoğraf sürerken de her şey kapanır. */
+    @Test fun herDurumdaHerSeyKapanir() {
+        for (p in listOf(plan(pending = true), plan(offer = true), plan(phase = Tracker.Phase.PICKUP, pending = true),
+                plan(phase = Tracker.Phase.PICKUP), plan(phase = Tracker.Phase.DROPOFF, nav = true), plan(inCall = true), plan(photo = true))) {
+            assertEquals(S.COUNTDOWN, p.steps.first())
+            for (must in listOf(S.STOP_FLOWS_AND_SOUND, S.HIDE_OVERLAYS, S.MEDIA_PAUSE, S.FORCE_STOP, S.CLEAR_SHADE,
+                    S.RECENTS_CLOSE_ALL, S.FINAL_CHECK, S.HOME, S.STOP_SHIFT)) assertTrue(must in p.steps)
         }
-    }
-
-    @Test fun isSurerkenHafif() {
-        for (p in listOf(plan(phase = Tracker.Phase.PICKUP), plan(phase = Tracker.Phase.DROPOFF, nav = true), plan(inCall = true), plan(photo = true))) {
-            assertEquals(CleanPlan.Mode.LIGHT, p.mode)
-            assertEquals(listOf(S.HIDE_OVERLAYS, S.STOP_FLOWS_AND_SOUND, S.CANCEL_ALL_NOTIFS, S.HOME, S.VIBRATE_SHORT), p.steps)
-            // Martı, Haritalar, medya ve vardiyaya dokunulmaz; şerit yok
-            for (no in listOf(S.SET_BUSY, S.CLOSE_MAPS_NAV, S.MEDIA_PAUSE, S.RECENTS_CLOSE_ALL, S.STOP_SHIFT, S.COUNTDOWN,
-                    S.FORCE_STOP, S.FINAL_CHECK)) assertFalse(no in p.steps)   // 16.12: hafif mod değişmedi
-        }
-        val noAccess = plan(phase = Tracker.Phase.PICKUP, notif = false)
-        assertFalse(S.CANCEL_ALL_NOTIFS in noAccess.steps)
-        assertTrue(noAccess.skipped.any { it.contains("bildirim erişimi yok") })
-        // v0.9.45: erişim yokken bildirim paneli temizlenir (ana ekrandan önce)
-        assertEquals(listOf(S.HIDE_OVERLAYS, S.STOP_FLOWS_AND_SOUND, S.CLEAR_SHADE, S.HOME, S.VIBRATE_SHORT), noAccess.steps)
+        // Meşgul yalnız Martı ana ekranında basılabilir: iş / teklif / fotoğraf sürerken adım yok, Martı doğrudan durur
+        assertFalse(S.SET_BUSY in plan(phase = Tracker.Phase.PICKUP).steps)
+        assertFalse(S.SET_BUSY in plan(offer = true).steps)
+        assertFalse(S.SET_BUSY in plan(photo = true).steps)
+        assertTrue(plan(phase = Tracker.Phase.PICKUP).skipped.any { it.contains("Meşgul") })
+        assertTrue(S.SET_BUSY in plan(inCall = true).steps)
+        assertEquals("iş sürüyor", plan(phase = Tracker.Phase.DROPOFF).why)
+        assertEquals("iş yok", plan().why)
     }
 
     @Test fun tamTemizlikSirasi() {
-        val p = plan(available = true, nav = true, car = false, notif = true)
-        assertEquals(CleanPlan.Mode.FULL, p.mode)
+        val p = plan(nav = true, notif = true)
         // 16.12 kaydı: Durmaya zorla → (erişimle silme) → bildirim paneli → son uygulamalar → son kontrol → HOME → Mola
         assertEquals(listOf(S.COUNTDOWN, S.STOP_FLOWS_AND_SOUND, S.HIDE_OVERLAYS, S.SET_BUSY, S.MEDIA_PAUSE, S.CLOSE_MAPS_NAV,
             S.CANCEL_OWN_NOTIFS, S.FORCE_STOP, S.CANCEL_ALL_NOTIFS, S.CLEAR_SHADE, S.RECENTS_CLOSE_ALL, S.FINAL_CHECK,
@@ -149,20 +145,19 @@ class CleanTest {
         // Erişim yoksa yalnız erişimle silme düşer, panel yine çalışır
         assertEquals(listOf(S.COUNTDOWN, S.STOP_FLOWS_AND_SOUND, S.HIDE_OVERLAYS, S.SET_BUSY, S.MEDIA_PAUSE, S.CLOSE_MAPS_NAV,
             S.CANCEL_OWN_NOTIFS, S.FORCE_STOP, S.CLEAR_SHADE, S.RECENTS_CLOSE_ALL, S.FINAL_CHECK, S.HOME, S.STOP_SHIFT),
-            plan(available = true, nav = true, car = false, notif = false).steps)
+            plan(nav = true, notif = false).steps)
     }
 
     @Test fun tamTemizlikDegismezler() {
-        for (av in listOf(true, false, null)) for (nav in listOf(true, false)) for (car in listOf(true, false)) for (nt in listOf(true, false)) {
-            val p = plan(available = av, nav = nav, car = car, notif = nt)
-            assertEquals(CleanPlan.Mode.FULL, p.mode)
+        for (nav in listOf(true, false)) for (nt in listOf(true, false)) {
+            val p = plan(nav = nav, notif = nt)
             assertEquals(S.COUNTDOWN, p.steps.first())               // vazgeçme şeridi zorunlu ve ilk
             assertEquals(S.STOP_SHIFT, p.steps.last())               // vardiya (FGS) EN SON durur
             assertEquals(S.HOME, p.steps[p.steps.size - 2])
             assertTrue(p.steps.indexOf(S.RECENTS_CLOSE_ALL) < p.steps.indexOf(S.STOP_SHIFT))
             assertTrue(S.SET_BUSY in p.steps)                        // 16.12 kaydı: durum ne olursa olsun, ekrandan okur
-            assertEquals(!car, S.MEDIA_PAUSE in p.steps)             // araç bağlıyken müzik durmaz
-            assertEquals(nav && !car, S.CLOSE_MAPS_NAV in p.steps)   // navigasyon görüldüyse ve araç bağlı değilse
+            assertTrue(S.MEDIA_PAUSE in p.steps)                     // 17.12: araç bağlıyken de müzik durur
+            assertEquals(nav, S.CLOSE_MAPS_NAV in p.steps)           // navigasyon görüldüyse
             assertEquals(nt, S.CANCEL_ALL_NOTIFS in p.steps)
             // 16.12 kaydı: panel erişim olsa da olmasa da temizlenir; erişim varsa önce cancelAll
             assertTrue(S.CLEAR_SHADE in p.steps)
@@ -182,15 +177,11 @@ class CleanTest {
     }
 
     @Test fun atlananlarYazilir() {
-        val p = plan(available = false, nav = true, car = true, notif = false)
-        // 16.12 kaydı (20:58:14, 21:02:35): Meşgul adımı artık hiç atlanmaz (bilinmiyorken de, "zaten Meşgul"ken de)
+        val p = plan(nav = false, notif = false)
         assertTrue(p.skipped.none { it.contains("Meşgul") })
-        assertTrue(p.skipped.any { it.contains("medya") && it.contains("araç bağlı") })
-        assertTrue(p.skipped.any { it.contains("Haritalar") && it.contains("araç bağlı") })
+        assertTrue(p.skipped.none { it.contains("araç bağlı") })   // 17.12: araç bağlı diye hiçbir şey atlanmaz
+        assertTrue(p.skipped.any { it.contains("Haritalar") && it.contains("görülmedi") })
         assertTrue(p.skipped.any { it.contains("bildirim erişimi yok") })
-        assertTrue(plan(available = null).skipped.none { it.contains("Meşgul") })
-        assertTrue(S.SET_BUSY in plan(available = null).steps && S.SET_BUSY in plan(available = false).steps)
-        assertTrue(plan(nav = false).skipped.any { it.contains("görülmedi") })
     }
 
     @Test fun sureSinirlari() {

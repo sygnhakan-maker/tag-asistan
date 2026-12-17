@@ -157,7 +157,6 @@ class MainActivity : Activity() {
         // Ayardan geri dönüldüyse bekleyen güncellemeyi kur
         if (Updater.pendingApk != null) installPendingUpdate()
         // v0.9.43 hızlı temizlik: hafif temizlikten sonra Co-Pilot'a dönülünce perde / baloncuk geri gelir
-        MartiAccessibilityService.instance?.onAppOpened()
         // 17.12 kaydı: güncellemeden sonra vardiya konum türsüz kaldıysa uygulama öndeyken yeniden istenir
         if (KeepAwakeService.running && KeepAwakeService.locationTypeMissing) try {
             startService(Intent(this, KeepAwakeService::class.java).setAction(KeepAwakeService.ACTION_LOCATION_RETRY))
@@ -1392,7 +1391,7 @@ class MainActivity : Activity() {
         // v0.9.43 hızlı temizlik
         col.addView(section("Hızlı temizlik"))
         col.addView(sw("Üç dokunuşla hızlı temizlik (baloncuk ya da perdedeki saat)", prefs.quickClean) { prefs.quickClean = it })
-        col.addView(tv("İş yokken: 1,5 sn \"Temizleniyor · vazgeçmek için dokun\" şeridi çıkar; sonra sesler kesilir, perde ve baloncuk gizlenir, Martı Meşgul'e alınır, müzik duraklar, navigasyon kapanır, bildirimler silinir, son uygulamalar kapatılır, ana ekrana dönülür ve vardiya Mola'ya geçer. Asistan \"temizlik modu\"nda bekler; vardiyayı başlatınca döner.\n\nİş sürerken: yalnız perde ve baloncuk gizlenir, sesler kesilir, bildirimler silinir, ana ekrana dönülür. Martı kapatılmaz; Martı, Haritalar ve vardiya açık kalır. Co-Pilot'u açınca ya da yeni mesaj / iptal / kod gelince perde geri gelir.\n\nTeklif ekrandayken üç dokunuş hiçbir şey yapmaz.\n\nYapılamayanlar: süren (kalıcı) bildirimler — Martı'nın, Haritalar'ın, çalan müziğin — silinemez; uygulamalar zorla durdurulamaz (yalnız son uygulamalardan kapatılır). Bildirim silmek için Kurulum'dan bildirim erişimi ver. Kapalıyken baloncuk eskisi gibi çalışır (tek dokunuş perde, çift dokunuş uygulama).", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(tv("Acil düğmesi ve üç dokunuş her durumda aynı şeyi yapar, hafif mod yoktur: 1,5 sn \"Temizleniyor · vazgeçmek için dokun\" şeridi çıkar; sonra bekleyen otomatik kabul iptal edilir, sesler kesilir, perde ve baloncuk gizlenir, iş yoksa Martı Meşgul'e alınır, müzik duraklar, navigasyon kapanır, Martı, Haritalar ve YouTube Music durmaya zorlanır, bildirimler silinir, son uygulamalar kapatılır, ana ekrana dönülür ve vardiya Mola'ya geçer. İş sürerken, görüşmede, teklif ekrandayken ve araç (Android Auto) bağlıyken de böyledir. Asistan \"temizlik modu\"nda bekler; vardiyayı başlatınca döner.\n\nYapılamayanlar: süren görüşme kapatılmaz; başka uygulamaların kalıcı bildirimleri silinemez. Bildirim silmek için Kurulum'dan bildirim erişimi ver. Kapalıyken baloncuk eskisi gibi çalışır (tek dokunuş perde, çift dokunuş uygulama).", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
     }
 
     /** Perde görünümü seçimi: iki önizleme kutusu (Normal / Gizli; v0.9.72: Ayrıntılı kaldırıldı); seçili olan yeşil çerçeveli. */

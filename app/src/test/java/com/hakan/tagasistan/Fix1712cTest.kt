@@ -111,6 +111,14 @@ class Fix1712cTest {
             Chat.messages(chat1318).map { it.text })
     }
 
+    /** 17.12 21:50:51.650 yaklaşma, 21:50:52.041 rozet: Martı'nın kendi öğesi; 13:08:47 rozet, 13:08:52 yaklaşma da öyle. */
+    @Test fun yaklasmaAnindakiYazisizSatirBildirilmez() {
+        assertTrue(BlankRow.nearExplains(candidateAt = 52_041, nearAt = 51_650))
+        assertTrue(BlankRow.nearExplains(candidateAt = 47_000, nearAt = 52_000))
+        assertFalse(BlankRow.nearExplains(candidateAt = 100_000, nearAt = 52_000))   // yaklaşmadan çok sonra: gerçek olabilir
+        assertFalse(BlankRow.nearExplains(candidateAt = 52_041, nearAt = 0L))        // yaklaşma eşiği geçilmedi
+    }
+
     @Test fun yazisizSatirYalnizRozetBulunamayincaBildirilir() {
         val read = 1_000L
         assertTrue(BlankRow.alert(true, read + 500, read))

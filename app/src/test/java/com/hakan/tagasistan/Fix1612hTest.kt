@@ -95,16 +95,10 @@ class Fix1612hTest {
 
     // ------------------------------------------------------------ 2. temizlikte Meşgul adımı hep çalışır
     @Test fun temizlikteMesgulAdimiHepCalisir() {
-        for (av in listOf(true, false, null)) {
-            val p = CleanPlan.plan(Tracker.Phase.NONE, av, pendingAccept = false, offerVisible = false, inCall = false,
-                mapsNavRecent = false, carConnected = true, hasNotifAccess = true)
-            assertTrue(CleanPlan.Step.SET_BUSY in p.steps)
-            assertTrue(p.steps.indexOf(CleanPlan.Step.SET_BUSY) < p.steps.indexOf(CleanPlan.Step.FORCE_STOP))
-        }
-        // Martı yalnız Meşgul ekranda doğrulandıysa durur
-        assertTrue(ForceStop.select(MARTI_DEFAULT_PACKAGE, martiBusy = false, carConnected = true, stillIdle = true).first.isEmpty())
-        assertEquals(listOf(MARTI_DEFAULT_PACKAGE),
-            ForceStop.select(MARTI_DEFAULT_PACKAGE, martiBusy = true, carConnected = true, stillIdle = true).first.map { it.first })
+        val p = CleanPlan.plan(Tracker.Phase.NONE, pendingAccept = false, offerVisible = false, inCall = false,
+            mapsNavRecent = false, hasNotifAccess = true)
+        assertTrue(CleanPlan.Step.SET_BUSY in p.steps)
+        assertTrue(p.steps.indexOf(CleanPlan.Step.SET_BUSY) < p.steps.indexOf(CleanPlan.Step.FORCE_STOP))
     }
 
     // ------------------------------------------------------------ 4. Haritalar bildiriminde konum yok

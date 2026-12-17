@@ -1,5 +1,7 @@
 # Co-Pilot (TAG Asistan)
 
+> **v0.9.77** · (1) **Acil her şeyi kapatır, hafif mod yok:** Acil düğmesi ve üç dokunuş iş sürerken, görüşmede, teklif ekrandayken ve araç (Android Auto) bağlıyken de aynı tam temizliği yapar: bekleyen otomatik kabul iptal edilir, müzik duraklar, Martı, Haritalar ve YouTube Music durmaya zorlanır, bildirimler ve son uygulamalar kapatılır, vardiya Mola'ya geçer. 1,5 sn'lik vazgeçme şeridi yanlış basışa karşı durur. (2) **"Tümünü kapat" bulunamazsa "tamamen temiz" denmiyor:** son uygulamalar ekranı okunamadıysa ana ekrana dönülüp bir kez daha açılır; yine olmazsa kayda "okunamadı" yazılır. Bildirim paneli kapanmadan son uygulamalar açılmıyor. (3) **Yanlış "Yolcu yazısız bir şey gönderdi" uyarısı:** yolcuya yaklaşınca Martı sohbete kendi yazısız öğesini ekliyor, rozet onunla artıyordu; rozet yaklaşma anında arttıysa uyarı verilmez.
+>
 > **v0.9.73** · Perdedeki "Diğer" (üç nokta) artık eski perdeyi açmıyor: sıraya sığmayan düğmeler (Harita, İşi iptal et …) aynı tasarımda alttan açılan kutuda diziliyor; kalan düğme yoksa "Diğer" hiç görünmüyor. İptal sebebi seçimi de yeni tasarımda (sebepler kartta alt alta). Gizli modda "Diğer" normal görünümü açıyor. Eski perde yalnız kod girişi ve selfie ekranında kaldı.
 >
 > **v0.9.72** · Perdede yalnız iki mod kaldı: **Normal** ve **Gizli**. "Karışım" adı Normal oldu, "Ayrıntılı" (eski perde) seçeneği ayarlardan kaldırıldı; eskiden Ayrıntılı seçiliyse açılışta Normal'e alınır. Gizli moddaki "Klasik" düğmesinin adı "Diğer" oldu.

@@ -110,6 +110,16 @@ object BlankRow {
     fun systemExplains(aboveSystem: Boolean, systemNewAt: Long, since: Long): Boolean =
         aboveSystem && systemNewAt > 0L && systemNewAt >= since
 
+    /**
+     * 17.12 kayıtları (17:14, 17:55, 19:12, 21:26, 21:50; sürücü: "yolcu yazısız bir şey gönderdi diyor, çözemedim"):
+     * beş uyarının beşinde de rozet, yolcuya yaklaşma eşiğinin geçildiği saniyede arttı. Yazısız satırı yolcu değil,
+     * sürücü yaklaşınca Martı kendisi ekliyor. Rozet adayı yaklaşma anına [NEAR_WINDOW_MS] kadar yakınsa uyarı verilmez.
+     */
+    fun nearExplains(candidateAt: Long, nearAt: Long): Boolean =
+        candidateAt > 0L && nearAt > 0L && kotlin.math.abs(candidateAt - nearAt) <= NEAR_WINDOW_MS
+
+    const val NEAR_WINDOW_MS = 30_000L
+
     /** Rozet adayı bulunamadı ([notFound]) ve bu okumada ([readStart]'tan sonra) yeni bir yazısız satır görüldü. */
     fun alert(notFound: Boolean, newAt: Long, readStart: Long): Boolean =
         notFound && newAt > 0L && newAt >= readStart

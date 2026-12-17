@@ -30,34 +30,13 @@ object ForceStop {
     /** Bundan sonra yeni uygulamaya geçilmez (tam temizliğin başından beri; Tümünü kapat'a ve son kontrole süre kalsın). */
     const val BUDGET_MS = 9_000L
 
-    /** Durdurulacak paketler, sırayla (Martı paketi ayardan gelir). Yüklü olmayan atlanır (çağıran tarafta). */
+    /**
+     * Durdurulacak paketler, sırayla (Martı paketi ayardan gelir). Yüklü olmayan atlanır (çağıran tarafta).
+     * 17.12 sürücü isteği ("acile bastığımda her şeyi kapatacak"): koşul yok; Martı Meşgul doğrulanmasa da, iş sürse de,
+     * araç (Android Auto) bağlı olsa da üçü de durur.
+     */
     fun targets(marti: String): List<Pair<String, String>> =
         listOf(marti to "Martı", MAPS to "Google Haritalar", YT_MUSIC to "YouTube Music").distinctBy { it.first }
-
-    /**
-     * 16.12 kaydı: durmaya zorlanacaklar o anki duruma göre seçilir; (hedefler, atlananların kayıt notları).
-     *  - [stillIdle] false (FORCE_STOP öncesi yeniden bakıldı: teklif / otomatik kabul / iş / görüşme var): hiçbiri durmaz.
-     *  - Martı yalnız [martiBusy] (Meşgul DOĞRULANDI ya da zaten Meşgul) iken durur: Müsait ya da bilinmezken öldürülürse
-     *    sürücü sunucuda Müsait kalır ama teklifleri göremez.
-     *  - [carConnected]: Android Auto bağlıyken Haritalar ve YouTube Music durmaz (araç ekranında navigasyon / müzik
-     *    sürer; plan medya duraklatmayı ve Haritalar navigasyonunu da bu yüzden atlar).
-     */
-    fun select(
-        marti: String, martiBusy: Boolean, carConnected: Boolean, stillIdle: Boolean,
-    ): Pair<List<Pair<String, String>>, List<String>> {
-        val all = targets(marti)
-        if (!stillIdle) return emptyList<Pair<String, String>>() to all.map { "${it.second} (durum değişti: iş / teklif / görüşme)" }
-        val keep = ArrayList<Pair<String, String>>()
-        val skip = ArrayList<String>()
-        for (t in all) {
-            when {
-                t.first == marti && !martiBusy -> skip += "${t.second} (Meşgul doğrulanmadı)"
-                t.first != marti && carConnected -> skip += "${t.second} (araç bağlı)"
-                else -> keep += t
-            }
-        }
-        return keep to skip
-    }
 
     fun matchesButton(s: String?): Boolean = !s.isNullOrBlank() && BUTTON_TEXTS.any { normText(it) == normText(s) }
 
@@ -149,6 +128,33 @@ object RecentsRead {
         r.names.isNotEmpty() -> "kalan: ${r.names.joinToString(", ")} (kilitli olabilir)"
         r.cards > 0 -> "kalan: ${r.cards} kart (adı okunamadı; kilitli olabilir)"
         else -> "kalan: ? ('Tümünü kapat' hâlâ görünüyor)"
+    }
+}
+
+/**
+ * 17.12 23:41 kaydı (Acil düğmesi, sürücü: "hiçbir şeyi kapatmıyor"): son uygulamalar açıldı, 2,1 sn boyunca ne
+ * "Tümünü kapat" ne kart ne "son kullanılan uygulama yok" yazısı görüldü; adım bunu "temiz" sayıp geçti, son kontrol de
+ * "az önce doğrulandı" diye atladı ve "tamamen temiz" yazıldı. Hiçbiri görülmediyse ekran OKUNAMAMIŞTIR.
+ */
+object RecentsRetry {
+    /** Bir adımda son uygulamalar en çok kaç kez açılır (ilk açılış dahil). */
+    const val MAX_OPENS = 2
+    /** Ana ekrana döndükten sonra yeniden açmadan önce beklenen süre. */
+    const val HOME_MS = 450L
+    /** Bildirim paneli kapatıldıktan sonra sonraki adıma geçmeden önce beklenen süre. */
+    const val AFTER_SHADE_MS = 300L
+    /** Tam temizliğin başından bu kadar geçtiyse yeniden açılmaz (üst sınıra takılmasın). */
+    const val NO_REOPEN_AFTER_MS = 14_000L
+
+    fun reopen(opens: Int, maxOpens: Int, elapsedMs: Long): Boolean = opens < maxOpens && elapsedMs < NO_REOPEN_AFTER_MS
+
+    /** Kayıt için ekranda görülenlerin kısa özeti (sınıf · kimlik · metin), en çok [max] düğüm. */
+    fun sample(nodes: List<RecentsRead.Node>, max: Int = 12): String {
+        if (nodes.isEmpty()) return "hiç düğüm yok"
+        return "${nodes.size} düğüm: " + nodes.take(max).joinToString(" | ") { n ->
+            listOfNotNull(n.cls?.substringAfterLast('.'), n.id?.substringAfterLast('/'), (n.text ?: n.desc)?.trim()?.take(24))
+                .filter { it.isNotEmpty() }.joinToString("·")
+        }
     }
 }
 

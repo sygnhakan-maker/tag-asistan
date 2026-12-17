@@ -164,6 +164,8 @@ class MartiAccessibilityService : AccessibilityService() {
     /** 17.12 kaydı: sohbetteki yazısız (yalnız saatli) satırlar ve yenisinin en son görüldüğü an (bkz. [BlankRow]). */
     private val seenBlankRows = HashSet<String>()
     private var blankRowNewAt = 0L
+    /** Bu işte yolcuya yaklaşma eşiğinin geçildiği an (Martı o an sohbete yazısız kendi öğesini ekler, bkz. [BlankRow.nearExplains]). */
+    private var nearTriggerAt = 0L
     /** 17.12 kaydı (akşam): Martı'nın sohbete yazdığı kendi satırları; yeni yazısız satır onun üstünde mi (bkz. [BlankRow.systemExplains]). */
     private val seenSystemRows = HashSet<String>()
     private var systemRowNewAt = 0L
@@ -615,11 +617,6 @@ class MartiAccessibilityService : AccessibilityService() {
         // v0.9.43 hızlı temizlik: tam temizlik sürerken ekran olayları işlenmez (temizlik Martı'yı ve Haritalar'ı kendi
         // adımları için öne alır; bu ekranlar yeni akış başlatmasın, perdeyi geri getirmesin). Bildirimler yukarıda işlendi.
         if (cleaning) return
-        // Hafif temizlikten sonra sürücü Martı'ya / Haritalar'a kendi döndü: perde ve baloncuk normal davranışa döner
-        if (lightHidden && (isMarti || isMaps) && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            System.currentTimeMillis() - lightHiddenAt > 2500 && topPackage() == pkg) {
-            endLight(if (isMarti) "Martı'ya dönüldü" else "Haritalar'a dönüldü")
-        }
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 val now = System.currentTimeMillis()
@@ -1139,7 +1136,6 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun onOffer(offer: Offer, root: AccessibilityNodeInfo, pkg: String, texts: List<String>) {
         val key = keyOf(offer)
         val now = System.currentTimeMillis()
-        if (lightHidden) endLight("yeni teklif")
         val wasVisible = offerVisible
         offerVisible = true
         martiNeedsUser = false
@@ -2205,7 +2201,6 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun startJob(v: Verdict?, why: String) {
-        if (lightHidden) endLight("yeni iş")
         missStreak = MissStreak.RESET   // 16.12 kaydı: kabulde ardışık kabul edilmeyen teklif sayacı sıfırlanır
         Tracker.onJobAccepted(this, v)
         coverIdleOk = true
@@ -2317,7 +2312,6 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun cancelJob(why: String) {
-        if (lightHidden) endLight("iş iptal oldu")
         lastFinishAt = System.currentTimeMillis()
         Tracker.onJobEnded(this, true)
         try { Supervisor.onJobFinished(this) } catch (_: Throwable) {}
@@ -3355,6 +3349,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Yaklaşınca (ya da sürücü Adresteyim'e basınca) yolcuya mesaj; cevap gelmezse aranır. */
     private fun nearContact(auto: Boolean, meters: Double? = null) {
+        if (auto && nearTriggerAt == 0L) nearTriggerAt = System.currentTimeMillis()
         if (job.nearMsgSent || prefs.acceptMode == Prefs.ACCEPT_NONE) return
         // 16.12 kaydı: 150 m kala "yaklaşık 350 metre kaldı" yazıldı (eşik yazılıyordu); gerçek mesafe yazılır (bkz. [AutoCall.nearText])
         enqueue(JobQueue.Kind.MSG, if (auto) "yaklaşma" else "adres",
@@ -3982,6 +3977,9 @@ class MartiAccessibilityService : AccessibilityService() {
                 val since = BlankRow.since(readStart, cand)
                 if (BlankRow.alert(true, blankRowNewAt, since) && BlankRow.systemExplains(blankRowAboveSystem, systemRowNewAt, since)) {
                     Recorder.log(this, "SOHBET", "Rozet Martı'nın kendi satırıyla arttı (kodu gir); üstündeki yazısız satır eski: uyarı verilmedi")
+                } else if (BlankRow.alert(true, blankRowNewAt, since) && BlankRow.nearExplains(cand, nearTriggerAt)) {
+                    Recorder.log(this, "SOHBET", "Rozet yolcuya yaklaşma anında arttı (${kotlin.math.abs(cand - nearTriggerAt) / 1000} sn fark): " +
+                        "yazısız satır Martı'nın kendi öğesi sayıldı, uyarı verilmedi")
                 } else if (BlankRow.alert(true, blankRowNewAt, since)) {
                     Recorder.log(this, "SOHBET", "Rozet arttı, yazılı satır yok ama yazısız yeni bir satır var: sürücü uyarıldı")
                     addChat("Yolcu", BlankRow.LINE)
@@ -4182,7 +4180,6 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Perdede kod kartını açar (sessiz). Perde gizliyse geri getirir. */
     private fun askCode() {
         if (phase != Tracker.Phase.PICKUP) return
-        if (lightHidden) endLight("kod isteniyor")
         codeWanted = true
         peekUntil = 0L
         coverSuppressUntil = 0L
@@ -4372,7 +4369,7 @@ class MartiAccessibilityService : AccessibilityService() {
     // ------------------------------------------------------------------ v0.6.5: yolcuyla mesajlaşma
 
     private fun clearConversation() {
-        chatLog.clear(); seenMsgs.clear(); chatState.clear(); seenBlankRows.clear(); blankRowNewAt = 0L; seenSystemRows.clear(); systemRowNewAt = 0L; blankRowAboveSystem = false
+        chatLog.clear(); seenMsgs.clear(); chatState.clear(); seenBlankRows.clear(); blankRowNewAt = 0L; nearTriggerAt = 0L; seenSystemRows.clear(); systemRowNewAt = 0L; blankRowAboveSystem = false
         chatLeftAt = 0L; driverChatOn = false; chatSeenAt = 0L; typedByAssistant = ""
         lastPassengerMsgAt = 0L; chatHintAt = 0L; kabulSentAt = 0L; badgeCandidateAt = 0L; chatRowSeenAt = 0L
         cancelAskedAt = 0L; notifMsgReadAt.clear()
@@ -4596,7 +4593,6 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** [reply] = false: mesaj cevap için geç görüldü, yalnız okunur. */
     private fun onPassengerMessage(text: String, via: String, reply: Boolean = true) {
-        if (lightHidden) endLight("yolcu mesajı")
         lastPassengerMsgAt = System.currentTimeMillis()
         // 15.12 22:16 kaydı: cevabın "soruldu" anı mesajın geldiği andır (sıradaki yolcunun mesajı sohbet açılınca okunur);
         // arada görüşme olduysa hazırlanan cevap gönderilmez (bkz. [sendChat])
@@ -5372,7 +5368,6 @@ class MartiAccessibilityService : AccessibilityService() {
             cleanLog("Uykuda $name öne alınmadı")
             return
         }
-        if (lightHidden) endLight("asistan $name uygulamasını öne aldı")
         val i = packageManager.getLaunchIntentForPackage(p) ?: run {
             Recorder.log(this, "ASISTAN", "$name açılamadı: $p yüklü değil ya da bulunamadı")
             // v0.9.43 (gizli Martı): eskiden yalnız kayda yazılıyordu. Martı bulunamıyorsa sürücüye sesli ve yazılı
@@ -5612,7 +5607,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val offerOnCard = prefs.bubble && phase == Tracker.Phase.NONE && offerVisible && skippedKey != lastOfferKey && !offerOnCover
         val idleBlocked = prefs.bubble && phase == Tracker.Phase.NONE && (offerOnCard || !coverIdleOk)
         // v0.9.43 hızlı temizlik: temizlik sürerken, uykuda ve hafif temizlikten sonra perde / baloncuk gizli kalır
-        val hiddenByClean = cleaning || lightHidden || prefs.sleeping
+        val hiddenByClean = cleaning || prefs.sleeping
         val want = Features.MARTI_AUTOMATION && prefs.cover && shift && !hiddenByClean &&
             now >= peekUntil && now >= coverSuppressUntil && !martiNeedsUser && topOk && !idleBlocked &&
             // 17.12 kaydı: selfie isteğinden sonra Martı ana ekranı görülene kadar (en çok 60 sn) perde kameraya inmez
@@ -6248,9 +6243,6 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Temizliğin kendi adımı bir uygulamayı öne alıyor (uyku engeline takılmaz). */
     private var cleanLaunch = false
     private val cleanNotes = ArrayList<String>()
-    /** Hafif temizlikten sonra: perde ve baloncuk, sürücü dönene ya da yeni olay gelene kadar gizli. */
-    private var lightHidden = false
-    private var lightHiddenAt = 0L
 
     private fun cleanLog(s: String) = Recorder.log(this, "TEMİZLİK", s)
 
@@ -6278,9 +6270,9 @@ class MartiAccessibilityService : AccessibilityService() {
             (offerVisible && skippedKey != lastOfferKey && now - lastOfferAt < 60_000) ||
             (acceptTapAt > 0L && now - acceptTapAt < 20_000)
         return CleanPlan.plan(
-            phase = phase, available = available, pendingAccept = pendingAccept != null || pendingReject != null, offerVisible = offerNow,
+            phase = phase, pendingAccept = pendingAccept != null || pendingReject != null, offerVisible = offerNow,
             inCall = cleanInCall(), mapsNavRecent = lastMapsNavAt > 0L && now - lastMapsNavAt < 10 * 60_000,
-            carConnected = Car.connected == true, hasNotifAccess = CleanNotifListener.ready(this),
+            hasNotifAccess = CleanNotifListener.ready(this),
         )
     }
 
@@ -6289,21 +6281,10 @@ class MartiAccessibilityService : AccessibilityService() {
         if (!prefs.quickClean) return
         if (cleaning || cleanStrip?.shown == true) return
         val plan = cleanPlanNow()
-        cleanLog("${if (from.startsWith("acil")) "Hızlı temizlik" else "Üç dokunuş"} ($from) · mod: ${modeLabel(plan.mode)} · ${plan.why}" +
-            if (plan.skipped.isNotEmpty() && plan.mode != CleanPlan.Mode.NONE) " · atlanacak: ${plan.skipped.joinToString("; ")}" else "")
-        when (plan.mode) {
-            // Teklif / otomatik kabul: hiçbir şey yapılmaz, kabul iptal edilmez
-            CleanPlan.Mode.NONE -> return
-            // 16.12 kaydı: perdedeki acil düğmesine tek (belki yanlış) dokunuş iş sürerken hafif temizliği şeritsiz
-            // çalıştırıyordu (navigasyondan çıkılıyordu). Acil düğmesinde hafif mod da vazgeçme şeridinden geçer.
-            CleanPlan.Mode.LIGHT -> if (CleanPlan.needsStrip(plan.mode, fromButton = from.startsWith("acil"))) armFullClean("Hafif temizlik")
-                else runLightClean(plan)
-            CleanPlan.Mode.FULL -> armFullClean()
-        }
-    }
-
-    private fun modeLabel(m: CleanPlan.Mode) = when (m) {
-        CleanPlan.Mode.NONE -> "yok"; CleanPlan.Mode.LIGHT -> "hafif"; CleanPlan.Mode.FULL -> "tam"
+        cleanLog("${if (from.startsWith("acil")) "Acil" else "Üç dokunuş"} ($from) · tam temizlik · ${plan.why}" +
+            if (plan.skipped.isNotEmpty()) " · atlanacak: ${plan.skipped.joinToString("; ")}" else "")
+        // 17.12 sürücü isteği: hafif mod yok; iş / görüşme / teklif sürse de her şey kapanır (yanlış basışa karşı şerit kalır)
+        armFullClean()
     }
 
     /** Co-Pilot uygulaması açıldı ([MainActivity.onResume]): hafif temizlikten sonra perde / baloncuk geri gelir. */
@@ -6316,15 +6297,6 @@ class MartiAccessibilityService : AccessibilityService() {
             if (pendingAccept != null || pendingReject != null) { scheduleCover(); return@post }
             onBubbleTap()
         }
-    }
-
-    fun onAppOpened() { h.post { if (lightHidden) endLight("Co-Pilot açıldı") } }
-
-    private fun endLight(why: String) {
-        if (!lightHidden) return
-        lightHidden = false
-        cleanLog("Hafif temizlik sona erdi ($why): perde ve baloncuk normal davranışa döndü")
-        scheduleCover()
     }
 
     private fun hideOverlaysForClean() {
@@ -6343,42 +6315,8 @@ class MartiAccessibilityService : AccessibilityService() {
         else cleanLog("Silinebilir bildirimler silindi ($n adet; süren / kalıcı bildirimler silinemez)")
     }
 
-    private fun runLightClean(plan: CleanPlan.Plan) {
-        lightHidden = true
-        lightHiddenAt = System.currentTimeMillis()
-        runLightStep(plan, 0)
-    }
-
-    /** Hafif temizliğin adımları sırayla; bildirim paneli adımı beklenir ([clearShade]). */
-    private fun runLightStep(plan: CleanPlan.Plan, i: Int) {
-        val s = plan.steps.getOrNull(i) ?: run {
-            if (!CleanNotifListener.ready(this)) cleanLog("Bildirim erişimi yok: bildirimler panelden temizlendi (Ayarlar > Kurulum'dan erişim verilirse doğrudan silinir)")
-            cleanLog("Hafif temizlik bitti (${plan.why}): Martı, Haritalar ve vardiya açık bırakıldı. Perde ve baloncuk; " +
-                "Co-Pilot açılınca, Martı'ya / Haritalar'a dönünce ya da yeni olayda (mesaj, iptal, kod, teklif) geri gelir")
-            noNotifAccessWarn()
-            return
-        }
-        val next = { runLightStep(plan, i + 1) }
-        when (s) {
-            CleanPlan.Step.HIDE_OVERLAYS -> hideOverlaysForClean()
-            CleanPlan.Step.STOP_FLOWS_AND_SOUND -> {
-                // Hafif modda akışlar SÜRER (iş yarıda kalmasın); yalnız süren ve gecikmeyle kurulmuş sesler kesilir
-                if (runner.busy) cleanLog("Konuşma kesilmedi: akış sürüyor (konuşma bitişini bekleyebilir)")
-                else { speaker?.stop(3000L); cleanLog("Sesler kesildi (akışlar sürüyor)") }
-                Tones.stopAll()
-            }
-            CleanPlan.Step.CANCEL_ALL_NOTIFS -> cancelNotifsForClean()
-            CleanPlan.Step.CLEAR_SHADE -> { clearShade(null, next); return }
-            CleanPlan.Step.HOME -> { performGlobalAction(GLOBAL_ACTION_HOME); cleanLog("Ana ekrana dönüldü") }
-            CleanPlan.Step.VIBRATE_SHORT -> vibrate(60)
-            else -> {}
-        }
-        next()
-    }
-
     /**
-     * v0.9.45: bildirim paneli açılır, "Tümünü temizle"ye basılır ([ShadeClear]). [g]: tam temizliğin kuşağı (null: hafif
-     * temizlik). Bulunamazsa panel kapatılır, geçilir. Süren bildirimler silinemez.
+     * v0.9.45: bildirim paneli açılır, "Tümünü temizle"ye basılır ([ShadeClear]). [g]: tam temizliğin kuşağı. Bulunamazsa panel kapatılır, geçilir. Süren bildirimler silinemez.
      * 16.12 kaydı ("bildirimler temizlenmiyor"): tam temizlikte erişim olsa da çalışır (önce cancelAll). Basıştan
      * [CleanPlan.SHADE_VERIFY_MS] sonra panel yeniden okunur; "Tümünü temizle" hâlâ görünüyorsa (silinebilir bildirim kaldı)
      * bir kez daha basılır. performAction olmazsa düğmenin yerine dokunulur. Panel kapanmazsa Geri.
@@ -6401,6 +6339,9 @@ class MartiAccessibilityService : AccessibilityService() {
             finished = true
             next()
         }
+        // 17.12 23:41 kaydı: panel kapatılır kapatılmaz (10 ms) son uygulamalar istendi, ekran açılmadı / okunamadı.
+        // Panel kapanana kadar kısa beklenir.
+        fun finishAfterClose() { h.postDelayed({ finish() }, RecentsRetry.AFTER_SHADE_MS) }
         fun poll() {
             if (finished) return
             if (g != null && (g != cleanGen || !cleaning)) return
@@ -6430,7 +6371,7 @@ class MartiAccessibilityService : AccessibilityService() {
                     ShadeVerify.Next.CLEAN -> cleanLog("Bildirim paneli: silinebilir bildirim kalmadı (doğrulandı" +
                         (if (again != null) "; düğme pasif / görünmez" else "") + ")")
                 }
-                closeShadeForClean(); finish()
+                closeShadeForClean(); finishAfterClose()
                 return
             }
             val hit = findShadeClear()
@@ -6442,7 +6383,7 @@ class MartiAccessibilityService : AccessibilityService() {
             if (now - t0 > ShadeClear.WAIT_MS + 300) {
                 cleanLog("Bildirim paneli: ${ShadeClear.TEXTS.joinToString(" / ") { "'$it'" }} bulunamadı (silinebilir bildirim olmayabilir) · panel kapatıldı")
                 closeShadeForClean()
-                finish(); return
+                finishAfterClose(); return
             }
             h.postDelayed({ poll() }, 150)
         }
@@ -6560,13 +6501,8 @@ class MartiAccessibilityService : AccessibilityService() {
         h.postDelayed({
             if (g != cleanGen) return@postDelayed
             strip.hide()
-            // Bu 1,5 sn'de durum değişmiş olabilir (teklif geldi, iş başladı): karar yeniden verilir
-            val plan = cleanPlanNow()
-            when (plan.mode) {
-                CleanPlan.Mode.NONE -> cleanLog("Temizlik yapılmadı: şerit sırasında ${plan.why}")
-                CleanPlan.Mode.LIGHT -> { cleanLog("Şerit sırasında durum değişti (${plan.why}): hafif temizlik"); runLightClean(plan) }
-                CleanPlan.Mode.FULL -> runFullClean(plan)
-            }
+            // Bu 1,5 sn'de durum değişmiş olabilir (teklif geldi, iş başladı): adımlar yeniden kurulur, yine her şey kapanır
+            runFullClean(cleanPlanNow())
         }, CleanPlan.COUNTDOWN_MS)
     }
 
@@ -6633,6 +6569,8 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Akışları durdurur (FlowRunner.stop onFail çağırmaz: konuşma / perdeyi kaldırma olmaz) ve sesleri keser. */
     private fun stopAllForClean() {
+        // 17.12 sürücü isteği: teklif / otomatik kabul sürerken de temizlik yapılır; sayan kabul / ret iptal edilir
+        if (pendingAccept != null || pendingReject != null) { cancelAccept(); cancelReject(); cleanLog("Bekleyen otomatik kabul / ret iptal edildi") }
         queue.clear()
         backToMapsPending = false
         h.removeCallbacks(backToMapsTimeout)
@@ -6828,7 +6766,7 @@ class MartiAccessibilityService : AccessibilityService() {
      * Son uygulamaları açar, ekranın oturmasını bekler, kart kaldıkça "Tümünü kapat"a en çok [maxPresses] kez basar.
      * [onDone]: son okunuş (açılamadıysa null). Tam temizlik kesilirse çağrılmaz.
      */
-    private fun recentsRun(g: Int, maxPresses: Int, tag: String, onDone: (RecentsRead.Result?) -> Unit) {
+    private fun recentsRun(g: Int, maxPresses: Int, tag: String, maxOpens: Int = RecentsRetry.MAX_OPENS, onDone: (RecentsRead.Result?) -> Unit) {
         val t0 = System.currentTimeMillis()
         ourClickAt = t0
         if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) {
@@ -6838,14 +6776,33 @@ class MartiAccessibilityService : AccessibilityService() {
             return
         }
         cleanLog("Son uygulamalar açıldı" + if (tag != "Son uygulamalar") " ($tag)" else "")
-        val settle = Settle(t0)
+        var settle = Settle(t0)
         var settledAt = 0L
         var presses = 0
         var pressAt = 0L
+        var opens = 1
+        var reopenAt = 0L
         var res: RecentsRead.Result? = null
         h.postDelayed({
             cleanPoll(g, 150, { onDone(res) }) {
                 val now = System.currentTimeMillis()
+                if (reopenAt > 0L) {
+                    // Yeniden açma: önce ana ekran (son uygulamalar tuşu aç-kapa çalışır), sonra yeniden son uygulamalar
+                    if (now < reopenAt) return@cleanPoll false
+                    reopenAt = 0L
+                    ourClickAt = now
+                    if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) {
+                        cleanLog("$tag: son uygulamalar yeniden açılamadı, geçildi")
+                        if (tag == "Son uygulamalar") cleanNotes += "son uygulamalar açılamadı"
+                        res = null
+                        return@cleanPoll true
+                    }
+                    opens++
+                    cleanLog("$tag: son uygulamalar yeniden açıldı ($opens. açılış)")
+                    settle = Settle(now)
+                    settledAt = 0L
+                    return@cleanPoll false
+                }
                 val nodes = cleanNodes({ isRecentsPackage(it) })
                 if (settledAt == 0L) {
                     // Oturma imzası: son uygulamalar penceresindeki düğümler (pencere yoksa boş: oturmuş sayılmaz)
@@ -6869,9 +6826,25 @@ class MartiAccessibilityService : AccessibilityService() {
                         r.empty -> { cleanLog("$tag: liste boş (son kullanılan uygulama yok)"); return@cleanPoll true }
                         // Ne düğme ne kart: liste geç dolabilir, biraz daha beklenir
                         now - settledAt > CleanPlan.CLOSE_ALL_MS -> {
+                            // 17.12 23:41 kaydı: ne düğme ne kart ne "boş" yazısı görüldü, yine de "temiz" sayıldı ve
+                            // "tamamen temiz" yazıldı; uygulamalar açık kaldı. Bu OKUNAMADI demektir: ana ekrana dönülüp
+                            // son uygulamalar bir kez daha açılır; yine olmazsa "okunamadı" diye bildirilir (temiz denmez).
                             val pkgs = try { windows.mapNotNull { it.root?.packageName?.toString() }.distinct().joinToString(", ") } catch (_: Exception) { "?" }
-                            cleanLog("$tag: ${CloseAll.TEXTS.joinToString(" / ") { "'$it'" }} düğmesi bulunamadı " +
-                                "(${CleanPlan.CLOSE_ALL_MS / 1000.0} sn; liste boş olabilir) · pencereler: $pkgs · geçildi")
+                            val seen = RecentsRetry.sample(nodes.map { it.second })
+                            try { windows.mapNotNull { it.root }.firstOrNull { isRecentsPackage(it.packageName) && it.packageName?.toString() != "com.android.systemui" }
+                                ?.let { Recorder.tree(this, it, it.packageName.toString(), "son_uygulamalar_okunamadi") } } catch (_: Exception) {}
+                            val retry = RecentsRetry.reopen(opens, maxOpens, now - cleanT0)
+                            cleanLog("$tag: ${CloseAll.TEXTS.joinToString(" / ") { "'$it'" }} düğmesi, kart ya da 'boş' yazısı görülmedi " +
+                                "(${CleanPlan.CLOSE_ALL_MS / 1000.0} sn) · pencereler: $pkgs · ekranda: $seen · " +
+                                if (retry) "ana ekrana dönülüp yeniden açılacak" else "okunamadı, geçildi")
+                            if (retry) {
+                                ourClickAt = now
+                                performGlobalAction(GLOBAL_ACTION_HOME)
+                                reopenAt = now + RecentsRetry.HOME_MS
+                                return@cleanPoll false
+                            }
+                            if (tag == "Son uygulamalar") cleanNotes += "son uygulamalar okunamadı ('Tümünü kapat' bulunamadı)"
+                            res = null
                             return@cleanPoll true
                         }
                         else -> return@cleanPoll false
@@ -6907,15 +6880,10 @@ class MartiAccessibilityService : AccessibilityService() {
      * Martı'nın durumu (Müsait / Meşgul) değiştirilmez; yalnız süreci durur.
      */
     private fun cleanForceStop(g: Int, next: () -> Unit) {
-        // 16.12 kaydı: Martı Meşgul doğrulanmadan / bilinmezken, Android Auto bağlıyken Haritalar ve YouTube Music de
-        // durmaya zorlanıyordu; plan şerit bitiminde bir kez kuruluyordu. Şimdi bu adımın başında durum yeniden okunur.
-        val (targets, skippedFs) = ForceStop.select(
-            // 16.12 kaydı (21:02): available=false perdenin doğrulanmamış basışından gelmişti; artık yalnız bu temizliğin
-            // Meşgul adımının ekranda gördüğü Meşgul sayılır
-            prefs.martiPackage, martiBusy = cleanBusySeen, carConnected = Car.connected == true,
-            stillIdle = cleanPlanNow().mode == CleanPlan.Mode.FULL,
-        )
-        skippedFs.forEach { cleanLog("Durmaya zorla atlandı: $it") }
+        // 17.12 sürücü isteği ("acile bastığımda her şeyi kapatacak"): koşul yok. Martı Meşgul doğrulanmasa da, iş sürse
+        // de, araç bağlı olsa da üçü de durur. Meşgul doğrulanmadıysa kayda yazılır (sunucuda Müsait kalmış olabilir).
+        val targets = ForceStop.targets(prefs.martiPackage)
+        if (!cleanBusySeen) cleanLog("Durmaya zorla: Martı'da Meşgul doğrulanmadı, yine de durduruluyor (Martı'yı açınca durumu kontrol et)")
         val results = ArrayList<String>()
         fun step(i: Int) {
             if (g != cleanGen || !cleaning) return
@@ -7029,7 +6997,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 next()
                 return@shadeCheck
             }
-            recentsRun(g, 1, "Son kontrol") { r ->
+            recentsRun(g, 1, "Son kontrol", maxOpens = 1) { r ->
                 val v = CleanVerdict.line(names, clearable, r)
                 cleanVerdict = v
                 val cards = r?.let { if (it.clean) "0 kart" else "${maxOf(it.cards, it.names.size)} kart" + if (it.names.isNotEmpty()) " (${it.names.joinToString(", ")})" else "" } ?: "okunamadı"

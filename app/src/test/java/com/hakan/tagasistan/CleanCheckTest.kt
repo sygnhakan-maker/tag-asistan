@@ -128,4 +128,17 @@ class CleanCheckTest {
         assertTrue(CleanVerdict.line(emptyList(), true, clean).contains("silinebilir bildirim"))
         assertTrue(CleanVerdict.line(emptyList(), false, null).contains("okunamadı"))
     }
+
+    /** 17.12 23:41 kaydı: ne düğme ne kart ne "boş" yazısı — okunamadı; bir kez yeniden açılır, sonra bırakılır. */
+    @Test fun sonUygulamalarOkunamazsaYenidenAcilir() {
+        assertTrue(RecentsRetry.reopen(opens = 1, maxOpens = 2, elapsedMs = 6_000))
+        assertFalse(RecentsRetry.reopen(opens = 2, maxOpens = 2, elapsedMs = 6_000))
+        assertFalse(RecentsRetry.reopen(opens = 1, maxOpens = 1, elapsedMs = 6_000))      // son kontrol: tek açılış
+        assertFalse(RecentsRetry.reopen(opens = 1, maxOpens = 2, elapsedMs = RecentsRetry.NO_REOPEN_AFTER_MS))
+        assertEquals("hiç düğüm yok", RecentsRetry.sample(emptyList()))
+        val s = RecentsRetry.sample(listOf(N("Haritalar", null, "com.sec.android.app.launcher:id/iconview_titleView", "android.widget.TextView")))
+        assertTrue(s.startsWith("1 düğüm") && s.contains("TextView·iconview_titleView·Haritalar"))
+        // Okunamayan son uygulamalar (null) "tamamen temiz" sayılmaz
+        assertTrue(CleanVerdict.line(emptyList(), false, null).contains("okunamadı"))
+    }
 }
