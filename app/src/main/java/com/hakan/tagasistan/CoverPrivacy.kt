@@ -60,7 +60,7 @@ class CoverPrivacy(
 
     // ------------------------------------------------------------ üst: yuvarlak Acil / Geri, saat
 
-    private fun classicBtn() = roundBtn(Ico.Kind.MORE, "Klasik", Ui.FG, Color.argb(50, 255, 255, 255)) { onClassic() }.apply {
+    private fun classicBtn() = roundBtn(Ico.Kind.MORE, "Diğer", Ui.FG, Color.argb(50, 255, 255, 255)) { onClassic() }.apply {
         getChildAt(0).setOnLongClickListener { onExit(); true }
     }
 

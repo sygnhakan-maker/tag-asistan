@@ -8,7 +8,7 @@ class App : Application() {
         super.onCreate()
         Ui.init(this)
         try {
-            if (Prefs(this).migrateCoverStyle()) Recorder.log(this, "PERDE", "Görünüm yeni tasarıma (Karışım) alındı · v0.9.69")
+            if (Prefs(this).migrateCoverStyle()) Recorder.log(this, "PERDE", "Görünüm Normal perdeye alındı (Ayrıntılı kaldırıldı)")
         } catch (_: Throwable) {}
     }
 }

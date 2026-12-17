@@ -1,5 +1,7 @@
 # Co-Pilot (TAG Asistan)
 
+> **v0.9.72** · Perdede yalnız iki mod kaldı: **Normal** ve **Gizli**. "Karışım" adı Normal oldu, "Ayrıntılı" (eski perde) seçeneği ayarlardan kaldırıldı; eskiden Ayrıntılı seçiliyse açılışta Normal'e alınır. Gizli moddaki "Klasik" düğmesinin adı "Diğer" oldu.
+>
 > **v0.9.71** · Perdede iş kartı (teklif / yolculuk) artık hep en üstte: yolcu mesajı ve telefon bildirimleri kartın altına diziliyor (Karışım ve Gizlilik görünümlerinde).
 >
 > **v0.9.70** · Yanlış "Yolcu yazısız bir şey gönderdi" uyarısı düzeltildi: Adresteyim'den sonra Martı sohbete kendi satırını ("Arkadaşından aldığın kodu girip, yolculuğu başlatabilirsin") yazınca rozet artıyor, sohbet o an ilk kez okunduğunda üstteki eski yazısız satır yeni sanılıp yolcudan mesaj gelmiş gibi sesli uyarı veriliyordu. Artık Martı'nın satırı tanınıyor; onun üstündeki yazısız satır için uyarı verilmiyor, altına gelen (gerçekten yeni) yazısız satırda uyarı sürüyor.

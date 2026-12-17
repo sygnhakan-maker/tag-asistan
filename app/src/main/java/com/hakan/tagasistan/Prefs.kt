@@ -245,12 +245,10 @@ class Prefs(private val context: Context) {
     /**
      * v0.9.69 (bir kez): normal perde yeni cam tasarıma (Karışım) alınır. 17.12 kaydı (20:42): görünüm "Ayrıntılı"da
      * kalmıştı, v0.9.67'nin yeni perdesi kurulsa da görünmüyordu. Gizlilikten dönülecek görünüm de Karışım olur.
-     * Sürücü sonradan Ayarlar'dan yeniden Ayrıntılı'yı seçerse dokunulmaz. Değişiklik yapıldıysa true.
+     * Değişiklik yapıldıysa true.
      */
-    internal fun resetCoverStyleMoveForTest() = putS("coverStyleMoved", "")
     fun migrateCoverStyle(): Boolean {
-        if (str("coverStyleMoved", "") == "69") return false
-        putS("coverStyleMoved", "69")
+        // v0.9.72: perdede yalnız iki mod var (Normal / Gizli); "Ayrıntılı" seçeneği kaldırıldı, her açılışta bakılır
         var changed = false
         if (coverStyle == "klasik") { coverStyle = "karisim"; changed = true }
         if (coverStylePrev == "klasik") { coverStylePrev = "karisim"; changed = true }

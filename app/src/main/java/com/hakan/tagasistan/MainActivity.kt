@@ -974,7 +974,7 @@ class MainActivity : Activity() {
 
         SetPage(P.COVER, "Ekran ve ses", "Perde ve baloncuk", Ico.Kind.LOCK,
             "perde kilit ekranı arka plan resim baloncuk balon hızlı temizlik üç dokunuş temizle gizle gizlilik tema görünüm karbon metal cam asfalt widget") {
-            "Perde ${onOff(prefs.cover)}" + (if (prefs.coverStyle == "gizli") " · Gizlilik" else "") +
+            "Perde ${onOff(prefs.cover)}" + (if (prefs.coverStyle == "gizli") " · Gizli" else "") +
                 " · baloncuk ${onOff(prefs.bubble)} · ${BubbleSkin.Theme.of(prefs.bubbleTheme).label}" },
         SetPage(P.SOUND, "Ekran ve ses", "Ses ve gizli mod", Ico.Kind.SPEAKER,
             "ses konuşma hız sesli oku motor teklif mesaj gizli bildirim sesi yolcu duymasın") {
@@ -1356,14 +1356,14 @@ class MainActivity : Activity() {
             col.addView(sw("Perde modu", prefs.cover) {
                 prefs.cover = it; MartiAccessibilityService.instance?.applyPrefs()
             })
-            // v0.9.53 görünüm: Karışım (varsayılan) / Ayrıntılı (eski perde) / Gizlilik (kilit ekranı gibi)
+            // v0.9.72 görünüm: yalnız iki mod, Normal (varsayılan) / Gizli (kilit ekranı gibi)
             col.addView(section("Görünüm"))
             col.addView(styleChooser())
             if (prefs.coverStyle == "karisim") {
-                col.addView(tv("Karışım, Gizlilik görünümünün tasarımıyla çizilir ama her şey kendi adıyla yazılır: sol üstte Acil, sağ üstte Geri, ortada saat; beklerken Bugün net, Günlük hedef, Saatlik net ve Çevrim içi kutuları; teklifte net kazanç ve ₺/km; iş sürerken iş kartı (aşama, kalan süre, yolcuya ve yolculuk km'si, tutar, net). Telefona gelen bildirimler ve yolcunun mesajı kart olarak üstte görünür; bildirime dokununca kalkar. En altta büyük ana düğme ve yuvarlak kısayollar; \"Gizle\" Gizlilik görünümüne geçer, seyrek eylemler (iptal, geri al) \"Diğer\"de. İptal sebebi, kod ve selfie ayrıntılı perdede açılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+                col.addView(tv("Normal perdede her şey kendi adıyla yazılır: sol üstte Acil, sağ üstte Geri, ortada saat; beklerken Bugün net, Günlük hedef, Saatlik net ve Çevrim içi kutuları; teklifte net kazanç ve ₺/km; iş sürerken iş kartı (aşama, kalan süre, yolcuya ve yolculuk km'si, tutar, net). Telefona gelen bildirimler ve yolcunun mesajı kart olarak üstte görünür; bildirime dokununca kalkar. En altta büyük ana düğme ve yuvarlak kısayollar; \"Gizle\" Gizlilik görünümüne geçer, seyrek eylemler (iptal, geri al) \"Diğer\"de. İptal sebebi, kod ve selfie ayrıntılı perdede açılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
             }
             if (prefs.coverStyle == "gizli") {
-                col.addView(tv("Gizlilikte perde telefonun kilit ekranı gibi durur. Yanındaki yolcu sıradan araçlar ve bildirimler görür; sen aynı bilgiyi okursun. Teklif \"fiyat alarmı\" olarak gelir: AL = Kabul et, GEÇ = Reddet. Acil sol üstte, Geri sağ üstte. İptal sebebi, kod ve selfie klasik perdede açılır; \"Klasik\" düğmesi o an için klasik perdeyi gösterir.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+                col.addView(tv("Gizli modda perde telefonun kilit ekranı gibi durur. Yanındaki yolcu sıradan araçlar ve bildirimler görür; sen aynı bilgiyi okursun. Teklif \"fiyat alarmı\" olarak gelir: AL = Kabul et, GEÇ = Reddet. Acil sol üstte, Geri sağ üstte. İptal sebebi, kod ve selfie kendi ekranında açılır; \"Diğer\" düğmesi o anki işin öteki düğmelerini gösterir.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
                 col.addView(label("Gizlilikte ne görünsün"))
                 col.addView(sw("Portföy = günün neti", prefs.privPortfolio) { prefs.privPortfolio = it })
                 col.addView(sw("Adımlar = günlük hedefin yüzdesi", prefs.privSteps) { prefs.privSteps = it })
@@ -1397,9 +1397,9 @@ class MainActivity : Activity() {
         col.addView(tv("İş yokken: 1,5 sn \"Temizleniyor · vazgeçmek için dokun\" şeridi çıkar; sonra sesler kesilir, perde ve baloncuk gizlenir, Martı Meşgul'e alınır, müzik duraklar, navigasyon kapanır, bildirimler silinir, son uygulamalar kapatılır, ana ekrana dönülür ve vardiya Mola'ya geçer. Asistan \"temizlik modu\"nda bekler; vardiyayı başlatınca döner.\n\nİş sürerken: yalnız perde ve baloncuk gizlenir, sesler kesilir, bildirimler silinir, ana ekrana dönülür. Martı kapatılmaz; Martı, Haritalar ve vardiya açık kalır. Co-Pilot'u açınca ya da yeni mesaj / iptal / kod gelince perde geri gelir.\n\nTeklif ekrandayken üç dokunuş hiçbir şey yapmaz.\n\nYapılamayanlar: süren (kalıcı) bildirimler — Martı'nın, Haritalar'ın, çalan müziğin — silinemez; uygulamalar zorla durdurulamaz (yalnız son uygulamalardan kapatılır). Bildirim silmek için Kurulum'dan bildirim erişimi ver. Kapalıyken baloncuk eskisi gibi çalışır (tek dokunuş perde, çift dokunuş uygulama).", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
     }
 
-    /** Perde görünümü seçimi: üç küçük önizleme kutusu (Karışım / Ayrıntılı / Gizlilik); seçili olan yeşil çerçeveli. */
+    /** Perde görünümü seçimi: iki önizleme kutusu (Normal / Gizli; v0.9.72: Ayrıntılı kaldırıldı); seçili olan yeşil çerçeveli. */
     private fun styleChooser(): View = Kit.hbox(this).apply {
-        listOf("karisim" to "Karışım", "klasik" to "Ayrıntılı", "gizli" to "Gizlilik").forEachIndexed { i, (key, name) ->
+        listOf("karisim" to "Normal", "gizli" to "Gizli").forEachIndexed { i, (key, name) ->
             val on = prefs.coverStyle == key
             val tile = Kit.vbox(this@MainActivity).apply {
                 gravity = Gravity.CENTER_HORIZONTAL

@@ -646,12 +646,13 @@ class ScreenTest {
         val p = Prefs(ctx)
         try {
             p.coverStyle = "gizli"; p.coverStylePrev = "klasik"
-            p.resetCoverStyleMoveForTest()   // uygulama açılırken bir kez çalıştı
             assertTrue(p.migrateCoverStyle())
             assertEquals("gizli", p.coverStyle); assertEquals("karisim", p.coverStylePrev)
+            // v0.9.72: yalnız iki mod var; "Ayrıntılı" bir daha seçili kalamaz
             p.coverStyle = "klasik"
-            assertTrue("ikinci kez çalıştı", !p.migrateCoverStyle())
-            assertEquals("klasik", p.coverStyle)
+            assertTrue(p.migrateCoverStyle())
+            assertEquals("karisim", p.coverStyle)
+            assertTrue("değişiklik yokken true döndü", !p.migrateCoverStyle())
         } finally { p.coverStyle = "klasik"; p.coverStylePrev = "" }
     }
 
@@ -670,7 +671,7 @@ class ScreenTest {
             assertEquals("klasik", Prefs(ctx).coverStylePrev)
             assertPainted(draw(c.rootForTest, "perde_kompakt_gizli", 822, 1782))
             assertTrue("gizlilik açılmadı", c.privacyForTest.visibility == View.VISIBLE)
-            val klasik = find(c.privacyForTest) { it.contentDescription == "Klasik" }
+            val klasik = find(c.privacyForTest) { it.contentDescription == "Diğer" }
             assertTrue("Klasik düğmesi yok", klasik != null)
             ShadowLooper.idleMainLooper(3, java.util.concurrent.TimeUnit.SECONDS)
             klasik!!.performLongClick()

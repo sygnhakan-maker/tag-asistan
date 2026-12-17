@@ -1753,7 +1753,7 @@ class Cover(
         onAcil = { v -> guarded { quickClean(v) } },
         onClassic = {
             classicKind = lastKind
-            Recorder.log(ctx, "PERDE", "Karışım: bu durum için ayrıntılı perdeye geçildi")
+            Recorder.log(ctx, "PERDE", "Normal: bu iş için öteki düğmeler açıldı (Diğer)")
             lastState?.let { syncPrivacy(it) }
         },
         onPrivacy = { guarded { togglePrivacy() } })
@@ -1775,8 +1775,8 @@ class Cover(
             v.alpha = 0f; v.visibility = View.VISIBLE
             v.animate().alpha(1f).setDuration(Ui.Motion.BASE).setInterpolator(Ui.Motion.ease()).start()
         } else v.visibility = View.GONE
-        Recorder.log(ctx, "PERDE", "Karışım görünümü " + (if (want) "açık" else "kapalı") +
-            (if (!want && style == "karisim") " (bu durum ayrıntılı perdede)" else ""))
+        Recorder.log(ctx, "PERDE", "Normal görünüm " + (if (want) "açık" else "kapalı") +
+            (if (!want && style == "karisim") " (bu durum kendi ekranında)" else ""))
     }
 
     private fun syncPrivacy(s: State) {
@@ -2503,7 +2503,7 @@ class Cover(
     private fun togglePrivacy() {
         val p = Prefs(ctx)
         if (p.coverStyle == "gizli") {
-            p.coverStyle = p.coverStylePrev.takeIf { it == "karisim" || it == "klasik" } ?: "klasik"
+            p.coverStyle = p.coverStylePrev.takeIf { it == "karisim" || it == "klasik" } ?: "karisim"
             classicKind = if (p.coverStyle == "karisim") lastKind else null
             Recorder.log(ctx, "PERDE", "Gizlilik perdeden kapatıldı · görünüm ${p.coverStyle}")
         } else {
