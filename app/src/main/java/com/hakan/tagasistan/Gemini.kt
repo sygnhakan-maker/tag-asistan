@@ -140,7 +140,11 @@ object Gemini {
         "Yalnız sana verilen Bilgiler'e dayan. Bilgiler'de yazmayan süre, mesafe, ücret, yer adı ya da varış durumu ASLA yazma; " +
         "\"bilinmiyor\" yazan bilgi hakkında tahmin yürütme. Sürücü varmadıysa vardığını, vardıysa yolda olduğunu yazma. " +
         "Yolcu bir varış yeri, ücret ya da güzergâh önerir ya da sorarsa onaylama ve reddetme: yolculuğun uygulamada kayıtlı adrese göre yapılacağını yaz. " +
-        "Emin değilsen kısa ve yansız bir cevap yaz (örnek: \"Tamam, anlaşıldı.\"). "
+        // 17.12 kaydı (17:42:54): evcil hayvan izni sorusuna "Tamam, anlaşıldı." yazıldı (onay sayılır). İzin kararı sürücünün.
+        "Yolcu bir şey için izin isterse (evcil hayvan, sigara, ek durak, bagaj, fazladan yolcu, bekleme) " +
+        "onay da ret de yazma: reply boş olsun, summary sürücüye yolcunun ne sorduğunu ve kararın onda olduğunu söylesin. " +
+        "Summary'de sürücünün bir şey söylediğini ya da onayladığını yazma. " +
+        "Emin değilsen ve yolcu izin istemiyorsa kısa ve yansız bir cevap yaz (örnek: \"Mesajınızı aldım.\"). "
     private const val PASSENGER_TAIL =
         "Söz veremeyeceğin şeyleri yazma. Veda ya da iyi dilek cümlesi ekleme. " +
         "Cevap gerekmiyorsa reply boş olsun. Yolcu bulunduğu yeri tarif ediyorsa place alanına haritada aranabilecek kısa bir yer adı yaz, yoksa boş bırak. " +
