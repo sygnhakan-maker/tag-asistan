@@ -44,7 +44,9 @@ class CleanNotifListener : NotificationListenerService() {
                 if (CoverNotices.accepts(s.packageName, title, text, s.isOngoing,
                         s.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0, own = s.packageName == packageName,
                         marti = false, maps = s.packageName == "com.google.android.apps.maps"))
-                    CoverNotices.post(s.packageName, title, big.ifBlank { text }, System.currentTimeMillis())
+                    // 17.12 kaydı: perdeye konan bildirim denetlenebilsin diye kayda yalnız paket adı yazılır
+                    if (CoverNotices.post(s.packageName, title, big.ifBlank { text }, System.currentTimeMillis()))
+                        Recorder.log(this, "PERDE", "Bildirim perdeye alındı: ${s.packageName} (bildirim erişimi)")
                 return
             }
             if (s.isOngoing) return

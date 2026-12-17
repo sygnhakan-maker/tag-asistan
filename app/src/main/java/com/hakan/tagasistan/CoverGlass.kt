@@ -169,9 +169,19 @@ class CoverGlass(private val ctx: Context) {
      * Telefonun gelen bildirimleri [box] içine dizilir (en yenisi üstte, en çok [max]; kalanı "+N bildirim daha").
      * Karta dokununca o bildirim perdeden kalkar.
      */
-    fun fillNotices(box: LinearLayout, all: List<CoverNotices.Notice>, max: Int, now: Long, compact: Boolean = false) {
+    fun fillNotices(box: LinearLayout, all: List<CoverNotices.Notice>, max: Int, now: Long, compact: Boolean = false,
+                    bodyless: Boolean = false) {
         box.removeAllViews()
         all.take(max).forEachIndexed { i, n ->
+            // 17.12 kaydı (21:31:16): Gizli görünümde yolcu yanındayken bildirim metni (banka, kişi adı) görünüyordu;
+            // [bodyless] iken yalnız uygulama adı ve zaman ("Yeni bildirim") gösterilir
+            if (bodyless) {
+                val v = notice(Ico.Kind.BELL, Ui.ACCENT, appLabel(n.pkg) + " · " + CoverNotices.ago(n.at, now), "", "Yeni bildirim",
+                    image = appIcon(n.pkg), bodyLines = 1) { CoverNotices.remove(n.id) }
+                v.contentDescription = "Bildirim: ${appLabel(n.pkg)} · kapatmak için dokun"
+                box.addView(v, lp(top = if (i > 0) 8 else 0))
+                return@forEachIndexed
+            }
             // Kompakt (iş sürerken): başlık üst satıra çıkar, metin tek satır
             val app = appLabel(n.pkg) + " · " + CoverNotices.ago(n.at, now)
             val v = if (compact) notice(Ico.Kind.BELL, Ui.ACCENT, listOf(n.title, app).filter { it.isNotBlank() }.joinToString(" · "), "",

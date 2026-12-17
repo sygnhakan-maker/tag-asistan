@@ -17,7 +17,7 @@ class Fix1712dTest {
         // Tutar ücretle tam aynı: nakit alma
         val exact = FinishRemind.text("Nakit", 215.0, 215.0)
         assertFalse(exact.contains("Nakit 215 lira al"))
-        assertTrue(exact.contains("Havaleyle") && exact.contains("nakit alma"))
+        assertTrue(exact.contains("havalesi geldi") && exact.contains("nakit alma", true))
         // 13:54:45 ₺600 ↔ 575 TL'lik iş: eşleşme kesin değil, iki ihtimal de söylenir
         val loose = FinishRemind.text("Nakit", 575.0, 600.0)
         assertTrue(loose.contains("600") && loose.contains("olabilir") && loose.contains("havale yapmadıysa nakit 575 lira al"))

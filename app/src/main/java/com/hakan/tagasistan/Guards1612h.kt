@@ -53,12 +53,26 @@ object CleanBusy {
         SKIP_CLOSED,
     }
 
-    /** [martiSeenAt]: Martı penceresinin son görüldüğü an (0: bu servis oturumunda hiç). */
-    fun start(martiTop: Boolean, available: Boolean?, martiSeenAt: Long, now: Long): Start = when {
+    /** Servis bu kadar yeniyse ve Martı hiç görülmediyse durum "bilinmiyor"dur, "kapalı" değil. */
+    const val FRESH_SERVICE_MS = 60_000L
+
+    /**
+     * [martiSeenAt]: Martı penceresinin son görüldüğü an (0: bu servis oturumunda hiç). [serviceStartedAt]: servisin
+     * bağlandığı an (0: bilinmiyor). [availableRestored]: durum bu oturumda görülmedi, önceki oturumdan geri yüklendi.
+     */
+    fun start(martiTop: Boolean, available: Boolean?, martiSeenAt: Long, now: Long, serviceStartedAt: Long = 0L,
+              availableRestored: Boolean = false): Start = when {
         martiTop -> Start.READ
         available == true -> Start.BRING
+        // 17.12 kaydı (v0.9.71 incelemesi): önceki oturumdan geri yüklenen Meşgul 15 dk'ya kadar eski olabilir
+        // (servis kapalıyken sürücü Müsait'e geçmiş olabilir); SKIP_BUSY Martı'yı ekrana bakmadan durmaya zorluyordu.
+        // Geri yüklenen Meşgul ekrandan doğrulanır: Martı öne alınır.
+        available == false && availableRestored -> Start.BRING
         available == false -> Start.SKIP_BUSY
         martiSeenAt > 0L && now - martiSeenAt in 0..SEEN_MS -> Start.BRING
+        // 17.12 kaydı (21:46:37, güncellemeden 8 sn sonra): servis yeni başladığı için Martı hiç görülmemişti,
+        // temizlik Müsait duran Martı'yı "kapalı" sandı. Servis yeniyken Martı öne alınıp ekrandan okunur.
+        martiSeenAt <= 0L && serviceStartedAt > 0L && now - serviceStartedAt in 0..FRESH_SERVICE_MS -> Start.BRING
         else -> Start.SKIP_CLOSED
     }
 }

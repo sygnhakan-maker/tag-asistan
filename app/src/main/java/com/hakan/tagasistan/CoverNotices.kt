@@ -38,9 +38,42 @@ object CoverNotices {
         return title.isNotBlank() || text.isNotBlank()
     }
 
+    /**
+     * 17.12 kaydı (21:31:16, yolcu araçtayken): banka bildirimi perdede tam metniyle (gönderenin adı, hesap
+     * bakiyesi) kart oldu. Banka paketinin ([Recorder.isBank]) bildirimi yalnız özetle gösterilir ("265 TL geldi"; başlık
+     * ve kişi adı taşınmaz); her bildirimde "bakiye" geçen kısım ([BankParser.amount]'taki kesimle aynı) atılır.
+     * Kartın kimliği ([idOf]) ham başlıktan kalır: telefonda silinince perdeden de kalkar.
+     */
+    fun shown(pkg: String, title: String, text: String): Pair<String, String> {
+        if (Recorder.isBank(pkg)) return "" to bankSummary("$title · $text")
+        return cutBalance(title) to cutBalance(text)
+    }
+
+    /** Banka bildiriminin perdedeki özeti: yalnız yön ve tutar (kişi adı, hesap, bakiye yok). */
+    fun bankSummary(raw: String): String {
+        val tx = BankParser.parse(raw)
+        val tl = tx.amount?.takeIf { it > 0 }?.let { kotlin.math.round(it).toLong().toString() + " TL" }
+        return when {
+            tl == null -> "Yeni hesap hareketi"
+            tx.type == BankParser.Type.IN || tx.type == BankParser.Type.OWN_DEPOSIT -> "$tl geldi"
+            tx.type == BankParser.Type.OUT_CARD -> "$tl harcama"
+            tx.type == BankParser.Type.OUT_TRANSFER -> "$tl gönderildi"
+            else -> "Yeni hesap hareketi"
+        }
+    }
+
+    private val balanceCut = Regex("""(?i)([iİI]şlem sonras[ıi]\s+)?(hesap\s+)?bakiye""")
+
+    /** "bakiye" ve sonrası atılır (kalan sondaki noktalama temizlenir). */
+    fun cutBalance(s: String): String {
+        val m = balanceCut.find(s) ?: return s
+        return s.substring(0, m.range.first).trimEnd(' ', '.', ',', ':', ';', '-', '·')
+    }
+
     /** Bildirimi ekler ya da aynı gönderenin eskisini günceller. Görünen bir şey değiştiyse true. */
     fun post(pkg: String, title: String, text: String, now: Long): Boolean {
-        val n = Notice(idOf(pkg, title), pkg, title.trim(), text.trim(), now)
+        val (st, sx) = shown(pkg, title, text)
+        val n = Notice(idOf(pkg, title), pkg, st.trim(), sx.trim(), now)
         val changed = synchronized(list) {
             val i = list.indexOfFirst { it.id == n.id }
             // İki kaynaktan (erişilebilirlik + dinleyici) aynı bildirim iki kez gelir: içerik aynıysa yenilenmez

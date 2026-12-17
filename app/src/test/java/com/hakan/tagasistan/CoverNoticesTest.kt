@@ -39,7 +39,8 @@ class CoverNoticesTest {
         assertTrue(CoverNotices.post("com.whatsapp", "Ayşe", "Neredesin?", 2_000))
         assertTrue(CoverNotices.post("com.enparabank.retail", "Para girişi", "400 TL", 3_000))
         val l = CoverNotices.fresh(4_000)
-        assertEquals(listOf("Para girişi", "Ayşe"), l.map { it.title })   // en yeni başta
+        // en yeni başta; banka kartı başlıksız, yalnız özetle (Fix1712mTest)
+        assertEquals(listOf("", "Ayşe"), l.map { it.title })
         assertEquals("Neredesin?", l[1].text)
         assertEquals(3, changes)
         CoverNotices.remove(CoverNotices.idOf("com.whatsapp", "ayşe"))

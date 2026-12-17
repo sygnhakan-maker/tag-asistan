@@ -319,7 +319,7 @@ class CoverPrivacy(
         val newKind = (if (offer) "o" else if (s.idle) "i" else "r") != lastSig.take(1)
         lastSig = (if (offer) "o" else if (s.idle) "i" else "r") + sig
 
-        glassKit.fillNotices(noticeBox, notices, if (offer) 1 else 2, now)
+        glassKit.fillNotices(noticeBox, notices, if (offer) 1 else 2, now, bodyless = true)   // 17.12 kaydı: yalnız uygulama adı
 
         val busy = s.idle && s.big.startsWith("Meşgul")
         focusTv.text = when { s.idle && busy -> "◐  Odak: kapalı"; s.idle || offer -> "●  Odak: açık"; else -> "●  Antrenman" }

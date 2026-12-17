@@ -96,7 +96,9 @@ object FinishRemind {
             val b = bankAmount.roundToInt()
             val exact = fare != null && fare > 0 && kotlin.math.abs(fare - bankAmount) <= 1.0
             return when {
-                exact || !cash || fare == null || fare <= 0 -> "Varıştaysan Bitir'e bas. Havaleyle $b lira geldi, bu işin gibi. Yolcu havale yaptıysa nakit alma."
+                // 17.12 kaydı (21:39:10): tutar ücretle tam tutarken de "bu işin gibi" diye çekingen söyleniyordu
+                exact -> "Varıştaysan Bitir'e bas. Bu işin havalesi geldi, $b lira. Nakit alma."
+                !cash || fare == null || fare <= 0 -> "Varıştaysan Bitir'e bas. Havaleyle $b lira geldi, bu işin gibi. Yolcu havale yaptıysa nakit alma."
                 else -> "Varıştaysan Bitir'e bas. Havaleyle $b lira geldi, bu işin olabilir. Yolcu havale yapmadıysa nakit ${fare.roundToInt()} lira al."
             }
         }

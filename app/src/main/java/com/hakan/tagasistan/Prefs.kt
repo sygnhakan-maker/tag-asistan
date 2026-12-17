@@ -56,6 +56,13 @@ class Prefs(private val context: Context) {
         get() = sp.getLong("cleanRunningAt", 0L)
         set(v) { sp.edit().putLong("cleanRunningAt", v).commit() }
 
+    // 17.12 kaydı (21:46, güncelleme): Martı durumu ve son görülme anları servis yeniden başlayınca sıfırlanıyordu;
+    // telefona yazılır, [ServiceMemory] ile geri yüklenir
+    var memAvailable: Int get() = sp.getInt("memAvailable", -1); set(v) { sp.edit().putInt("memAvailable", v).apply() }
+    var memAvailableAt: Long get() = sp.getLong("memAvailableAt", 0L); set(v) { sp.edit().putLong("memAvailableAt", v).apply() }
+    var memMartiAt: Long get() = sp.getLong("memMartiAt", 0L); set(v) { sp.edit().putLong("memMartiAt", v).apply() }
+    var memMapsNavAt: Long get() = sp.getLong("memMapsNavAt", 0L); set(v) { sp.edit().putLong("memMapsNavAt", v).apply() }
+
     private fun f(k: String, d: Float) = sp.getFloat(k, d)
     private fun b(k: String, d: Boolean) = sp.getBoolean(k, d)
     private fun putF(k: String, v: Float) = sp.edit().putFloat(k, v).apply()

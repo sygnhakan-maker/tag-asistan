@@ -234,6 +234,8 @@ class MartiAccessibilityService : AccessibilityService() {
         set(v) {
             val was = field
             field = v; Tracker.martiAvailable = v   // "Müsait değil"ken gidilen yol boş km sayılmaz
+            // 17.12 kaydı (v0.9.71 incelemesi): bu oturumda (ekrandan / Martı olayından) yazılan durum artık geri yüklenmiş değil
+            if (!restoringMemory) availableRestored = false
             // 16.12 kaydı (04:56): ardışık kabul edilmeyen teklif sayacı Meşgul'de ve Müsait'e geçişte sıfırlanır
             if (v == false || (v == true && was != true)) missStreak = MissStreak.RESET
             // Meşgul cezası notu Müsait olunca kalkar
@@ -242,6 +244,8 @@ class MartiAccessibilityService : AccessibilityService() {
             if (v == true && selfieAbortAt > 0L) clearSelfieAbort("Müsait görüldü")
             // 17.12 inceleme kaydı: Müsait görüldüyse selfie tamamlandı; sonraki Meşgul (sürücünün / Martı'nın) "selfie yarım" sayılmaz
             if (v == true) { photoSeenAt = 0L; photoLeftAt = 0L }
+            // 17.12 kaydı (21:46:37): durum yalnız bellekteydi, güncellemeyle sıfırlandı; değişince telefona yazılır
+            if (v != was) rememberState(System.currentTimeMillis(), force = true)
         }
     /** 16.12 kaydı: son kabulden / Müsait'e geçişten beri kabul edilmeyen teklifler (bkz. [MissStreak]). */
     private var missStreak = MissStreak.RESET
@@ -291,6 +295,9 @@ class MartiAccessibilityService : AccessibilityService() {
 
     // --- haritalar / arama
     private var lastMapsNavAt = 0L
+        // 17.12 kaydı (21:46:37.403 "son 10 dk'da görülmedi", oysa 21:39:41'de görülmüştü): servis yeniden başlayınca
+        // sıfırlanıyordu; telefona da yazılır ([ServiceMemory])
+        set(v) { field = v; rememberState(v, force = false) }
     /** Haritalar'ın son navigasyon bildirimi ("Navigasyon başlatılıyor…", sokak adı). */
     private var mapsNavNotifAt = 0L
     /** Haritalar'ın "Navigasyon başlatılıyor…" bildirimi en son ne zaman geldi (yeni navigasyon başladı). */
@@ -321,6 +328,49 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Arama ekranında "Arama sonlandırıldı" en son ne zaman görüldü. */
     private var callEndedSeenAt = 0L
     private var lastMartiAt = 0L
+        set(v) { field = v; rememberState(v, force = false) }   // 17.12 kaydı: bkz. [ServiceMemory]
+    /** Servisin bağlandığı an ([CleanBusy.start]: yeni servis Martı'yı henüz görmemiş olabilir). */
+    private var serviceStartedAt = 0L
+    private var memorySavedAt = 0L
+    private var restoringMemory = false
+    /** Durum önceki oturumdan geri yüklendi ve bu oturumda henüz ekrandan / Martı olayıyla yazılmadı ([CleanBusy.start]). */
+    private var availableRestored = false
+
+    /**
+     * 17.12 kaydı (21:46, v0.9.71 güncellemesi): Martı durumu, Martı'nın ve Haritalar navigasyonunun son görülme
+     * anı telefona yazılır (durum değişince hemen, son görülme anları en çok 30 sn'de bir).
+     */
+    private fun rememberState(now: Long, force: Boolean) {
+        if (restoringMemory || !::prefs.isInitialized) return
+        if (!force && !ServiceMemory.shouldSave(memorySavedAt, now)) return
+        memorySavedAt = now
+        try {
+            prefs.memAvailable = ServiceMemory.encode(available)
+            prefs.memAvailableAt = now
+            if (lastMartiAt > 0L) prefs.memMartiAt = lastMartiAt
+            if (lastMapsNavAt > 0L) prefs.memMapsNavAt = lastMapsNavAt
+        } catch (_: Exception) {}
+    }
+
+    /** Servis yeniden başladı: [ServiceMemory.VALID_MS] içinde yazılmış durum ve son görülme anları geri yüklenir. */
+    private fun restoreMemory() {
+        val now = System.currentTimeMillis()
+        serviceStartedAt = now
+        restoringMemory = true
+        try {
+            val av = ServiceMemory.restoreAvailable(prefs.memAvailable, prefs.memAvailableAt, now)
+            val marti = ServiceMemory.restoreAt(prefs.memMartiAt, now)
+            val nav = ServiceMemory.restoreAt(prefs.memMapsNavAt, now)
+            if (av != null) { available = av; availableRestored = true }
+            if (marti > 0L) lastMartiAt = marti
+            if (nav > 0L) lastMapsNavAt = nav
+            if (av != null || marti > 0L || nav > 0L) Recorder.log(this, "ASISTAN", "Önceki oturumdan geri yüklendi: Martı " +
+                (when (av) { true -> "Müsait"; false -> "Meşgul"; null -> "durumu bilinmiyor" }) +
+                (if (marti > 0L) ", ${(now - marti) / 1000} sn önce görülmüş" else "") +
+                (if (nav > 0L) ", navigasyon ${(now - nav) / 1000} sn önce görülmüş" else ""))
+        } catch (_: Exception) {
+        } finally { restoringMemory = false }
+    }
     private val recentPackages = ArrayDeque<String>()
     private val idleReset = Runnable { showIdle() }
 
@@ -375,6 +425,7 @@ class MartiAccessibilityService : AccessibilityService() {
             onJump = { st, p, v -> onVolumeJump(st, p, v) },
             onChange = { u -> onAudioChange(u) }).also { it.start() }
         Recorder.log(this, "ASISTAN", "Servis başladı · ${BuildConfigInfo.version(this)}")
+        restoreMemory()
         resumeCleanAfterRestart()
         restoreFlow()
         if (phase != Tracker.Phase.NONE) h.postDelayed(jobTick, 1000)
@@ -2731,7 +2782,7 @@ class MartiAccessibilityService : AccessibilityService() {
         if (car != null) dropCarWas = car
         val legFrom = FinishRemind.legFrom(pickedUpAt, dropLegFrom)
         val eta = FinishRemind.etaArriveAt(Nav.mapsEtaMin, Nav.mapsAt, legFrom)
-        // GG.AA kaydı 17.12 (19:25:24, yolculuğun 9,5. dk'sı): AA kopması varış sayıldı. Kopma anında varışa yakın
+        // 17.12 kaydı (19:25:24, yolculuğun 9,5. dk'sı): AA kopması varış sayıldı. Kopma anında varışa yakın
         // görünmüyorsa (ETA'nın %80'i geçmedi, kalan > 500 m) işaret sayılmaz; bu işaretle verilen hatırlatma da işi
         // harcamaz, "Varışa Az Kaldı" / ETA gelince yine hatırlatılır (araç işareti yalnız bir kez).
         val carLost = FinishRemind.carLostSignal(dropCarLostAt, now).takeIf {
@@ -2741,9 +2792,12 @@ class MartiAccessibilityService : AccessibilityService() {
         if (carLost > 0L && why == FinishRemind.WHY_CAR) finishRemindCarDone = true else finishRemindDone = true
         if (prefs.sleeping || cleaning) return
         // 17.12 kaydı (14:01:00): havaleyle ödenmiş işte "Nakit 575 lira al" deniyordu; bu işe eşleşen havale söze katılır
-        val msg = FinishRemind.text(payMethod, tripFare, activeJobId()?.let { Payments.bankAmount(this, it) })
+        val bank = activeJobId()?.let { Payments.bankAmount(this, it) }
+        val msg = FinishRemind.text(payMethod, tripFare, bank)
         Recorder.log(this, "YOLCULUK", "Bitir hatırlatması ($why): $msg · Bitir'e basılmadı")
-        speaker?.say(msg)
+        // 17.12 kaydı (21:39:10): gizli modda havale / nakit bilgisi sessiz kayda düşüyordu (çift tahsilat riski).
+        // Para içeren hatırlatma gizli modda da söylenir, parasızı bildirim sesiyle duyurulur ([FinishSpeech])
+        speaker?.say(msg, always = FinishSpeech.aloud(payMethod, tripFare, bank), chime = true)
         CarNotify.post(this, CarNotify.ID_JOB, msg, important = true)
     }
     private fun routeLog(s: String) = Recorder.log(this, "ROTA", s)
@@ -5269,7 +5323,7 @@ class MartiAccessibilityService : AccessibilityService() {
         try {
             startActivity(
                 Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(number)))
-                    // GG.AA kaydı 17.12: araç bağlıyken arama hoparlörde başlatılıp ses arabadan alınıyordu
+                    // 17.12 kaydı: araç bağlıyken arama hoparlörde başlatılıp ses arabadan alınıyordu
                     .putExtra(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, CallAudio.startOnSpeaker(prefs.callRoute, Car.connected))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
@@ -5320,7 +5374,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Arama sesi ayardaki yerde mi? */
     private fun callRouteOk(): Boolean = when (prefs.callRoute) {
-        // GG.AA kaydı 17.12: araç/BT bağlıyken ses arabada kalır, hoparlör beklenmez
+        // 17.12 kaydı: araç/BT bağlıyken ses arabada kalır, hoparlör beklenmez
         0 -> CallAudio.keepInCar(Car.connected, bluetoothIsOn()) || speakerIsOn()
         1 -> !speakerIsOn() && bluetoothIsOn() != false
         else -> true
@@ -5330,7 +5384,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun applyCallRoute(why: String) {
         when (prefs.callRoute) {
             0 -> {
-                // GG.AA kaydı 17.12 (18:53:34, 19:13:56 "Açık, <araç BT> | Kapalı, Hoparlör" → Hoparlör'e basıldı): araç
+                // 17.12 kaydı (18:53:34, 19:13:56 "Açık, <araç BT> | Kapalı, Hoparlör" → Hoparlör'e basıldı): araç
                 // ya da Bluetooth bağlıyken Hoparlör'e basılmaz, görüşme arabada kalır
                 if (CallAudio.keepInCar(Car.connected, bluetoothIsOn())) {
                     Recorder.log(this, "ARAMA", "Araç/BT bağlı: ses arabada bırakıldı ($why)"); return
@@ -6484,11 +6538,11 @@ class MartiAccessibilityService : AccessibilityService() {
         var found = false
         // 16.12 incelemesi: Martı kapalıyken (durum bilinmiyor) adım Martı'yı soğuk açıp 5 sn'de düşüyordu; Martı önde
         // değilken yalnız Müsait ya da yakın zamanda görüldüyse öne alınır ([CleanBusy])
-        when (CleanBusy.start(martiTop(), available, lastMartiAt, t0)) {
+        when (CleanBusy.start(martiTop(), available, lastMartiAt, t0, serviceStartedAt, availableRestored)) {
             CleanBusy.Start.READ -> {}
             CleanBusy.Start.BRING -> { cleanLaunch = true; try { bringMarti() } finally { cleanLaunch = false } }
             CleanBusy.Start.SKIP_BUSY -> {
-                cleanBusySeen = true   // durum Martı'nın kendi bildiriminden / ekrandan Meşgul (eski davranış: durmaya zorlanır)
+                cleanBusySeen = true   // durum bu oturumda Martı'nın kendi bildiriminden / ekrandan Meşgul (eski davranış: durmaya zorlanır)
                 cleanLog("Meşgul adımı: Martı önde değil, durum zaten Meşgul · Martı açılmadı")
                 next(); return
             }
