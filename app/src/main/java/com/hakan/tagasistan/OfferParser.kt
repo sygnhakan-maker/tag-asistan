@@ -41,15 +41,23 @@ data class Verdict(
 
     /** Kısa sesli uyarı: önce karar, sonra km başı kazanç. */
     fun speech(queued: Boolean = false): String {
+        val sb = StringBuilder(speechHead(queued))
+        if (pickupTooFar && offer.pickupKm != null) {
+            // 17.12 kaydı (15:45:07): 4,2 km (sınır 4) "Yolcu 4 kilometre uzakta" diye okundu, sınırın içinde sanıldı.
+            // Sınır aşımında mesafe ondalığıyla söylenir.
+            sb.append(" Yolcu ${spokenDistanceExact(offer.pickupKm)} uzakta.")
+        }
+        return sb.toString()
+    }
+
+    /** Sesli uyarının başı: "[Sıradaki. ]Kârlı iş. Kilometre başı net 33 lira." (yolcu uzaklığı eklenmeden). */
+    fun speechHead(queued: Boolean = false): String {
         val sb = StringBuilder()
         if (queued) sb.append("Sıradaki. ")
         sb.append(label()).append(". ")
         // 16.12 kaydı (03:21): sınıf nete göre verildiği hâlde brüt söyleniyordu ("Zarar iş. Kilometre başı 25 lira",
         // net 20). Artık net söylenir; eşikler değişmedi.
         sb.append("Kilometre başı net ${netPerKm.roundToInt()} lira.")
-        if (pickupTooFar && offer.pickupKm != null) {
-            sb.append(" Yolcu ${spokenDistance(offer.pickupKm)} uzakta.")
-        }
         return sb.toString()
     }
 
@@ -75,6 +83,10 @@ data class Verdict(
         fun spokenDistance(km: Double): String =
             if (km < 1.0) "${((km * 1000) / 100).roundToInt() * 100} metre"
             else "${km.roundToInt()} kilometre"
+
+        /** Sınırla karşılaştırılan mesafe: ondalığıyla ("4,2 kilometre"); 1 km altı yine metre. */
+        fun spokenDistanceExact(km: Double): String =
+            if (km < 1.0) spokenDistance(km) else "${fmtKm(km)} kilometre"
 
         fun roundTo10(v: Double): Int = ((v / 10).roundToInt()) * 10
     }

@@ -261,6 +261,22 @@ class Prefs(private val context: Context) {
     var autoMinFare: Float get() = f("autoMinFare", 0f); set(v) = putF("autoMinFare", v)
     var autoMinNetTl: Float get() = f("autoMinNetTl", 0f); set(v) = putF("autoMinNetTl", v)
     var autoMinNetPerKm: Float get() = f("autoMinNetPerKm", 0f); set(v) = putF("autoMinNetPerKm", v)
+    // --- Otomatik reddet ([AutoReject]) ve Martı'dan okunan Çağrı Kabul Oranı ([AcceptRate]) ---
+    /**
+     * 17.12 kaydı: zarar işte Martı'nın reddet (X) düğmesine basılsın. Varsayılan KAPALI, güvenli modda kapalı.
+     * Oran eşiğin ([autoRejectMinRate]) altındaysa, okunamadıysa ya da eskiyse basılmaz.
+     */
+    var autoReject: Boolean get() = !safeMode && b("autoReject", false); set(v) = putB("autoReject", v)
+    /** Otomatik ret için Çağrı Kabul Oranı en az (%; 0..100). */
+    var autoRejectMinRate: Int
+        get() = sp.getInt("autoRejectMinRate", 75).coerceIn(0, 100)
+        set(v) = sp.edit().putInt("autoRejectMinRate", v.coerceIn(0, 100)).apply()
+    /** Martı ekranından en son okunan Çağrı Kabul Oranı (−1 = bilinmiyor) ve okunduğu an. */
+    var martiAcceptRate: Int get() = sp.getInt("martiAcceptRate", -1); set(v) = sp.edit().putInt("martiAcceptRate", v).apply()
+    var martiAcceptRateAt: Long get() = sp.getLong("martiAcceptRateAt", 0L); set(v) = sp.edit().putLong("martiAcceptRateAt", v).apply()
+    /** Son okumadan beri asistanın gördüğü kabul edilmeyen teklif / yaptığı otomatik ret sayısı (yeni okumada sıfırlanır). */
+    var missedSinceRate: Int get() = sp.getInt("missedSinceRate", 0); set(v) = sp.edit().putInt("missedSinceRate", v).apply()
+    var rejectsSinceRate: Int get() = sp.getInt("rejectsSinceRate", 0); set(v) = sp.edit().putInt("rejectsSinceRate", v).apply()
     val autoRules: AutoAccept.Rules
         get() = AutoAccept.Rules(
             good = autoGood, ok = autoOk, maxPickupKm = maxPickupKm.toDouble(),

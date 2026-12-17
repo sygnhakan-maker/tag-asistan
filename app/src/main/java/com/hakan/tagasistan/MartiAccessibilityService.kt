@@ -82,6 +82,34 @@ class MartiAccessibilityService : AccessibilityService() {
     private var acceptAt = 0L
     /** Otomatik kabulün kurulduğu an (16.12 kaydı: daha önce başlamış baloncuk dokunuşu iptal saymasın diye). */
     private var acceptSetAt = 0L
+    // --- 17.12 kaydı: kabul olmayınca söyle ([OfferLost]) ve otomatik reddet ([AutoReject]; varsayılan kapalı)
+    /** "Kabul edilemedi" en son hangi teklif (offerSeq) için söylendi / doğrulaması kuruldu (teklif başına tek bildirim). */
+    private var lostSaidSeq = 0L
+    private var lostCheckSeq = 0L
+    /** "Kabul edilemedi" denirken bekleyen kabulü iptal edilen teklif (aynı teklif dönerse kabul yeniden kurulur) ve yeniden kurulan teklif. */
+    private var lostCancelSeq = 0L
+    private var lostCancelKey: String? = null
+    private var rearmedSeq = 0L
+    /** Sürücü bekleyen otomatik kabulü hangi teklifte baloncuktan iptal etti (o teklif için "kabul edilemedi" denmez). */
+    private var acceptDroppedSeq = 0L
+    /** Martı'nın "Bu talep artık geçerli değil" şeridi hangi teklif kalkarken görüldü. */
+    private var goneBannerSeq = 0L
+    /** Sıradaki teklif hangi teklif numarasında "sıraya alındı". */
+    private var queuedTakenSeq = 0L
+    /** Bekleyen otomatik ret (kabul geri sayımının aynısı; KABUL ET / baloncuk / REDDET ile vazgeçilir). */
+    private var pendingReject: Runnable? = null
+    private var pendingRejectKey: String? = null
+    private var rejectSetAt = 0L
+    private var rejectAt = 0L
+    /** Otomatik ret bu teklifte neden yapılmadı (yalnız özellik açıkken ve zarar işte; iş kartında yazar). */
+    private var offerNoReject: String? = null
+    /** Asistan Martı'nın reddet (X) düğmesine en son hangi teklif için bastı; basış sonrası ekran izleniyor mu. */
+    private var rejectTapSeq = 0L
+    private var rejectWatching = false
+    /** Otomatik ret bu servis oturumunda kendini kapattı (reddetme ekranı beklenmedik). Ayar değişmez. */
+    private var rejectSelfOff = false
+    /** Bu oturumda iş yokken Martı'nın boş ekranlarında görülen yazılar ([RejectCheck]: ret sonrası "yeni yazı" ayrımı). */
+    private val idleSeen = HashSet<String>()
     private var lastUserTouchAt = 0L
     /** Sürücü Martı'nın kendi ekranına en son ne zaman elle dokundu (perde düğmeleri sayılmaz). */
     private var martiTouchAt = 0L
@@ -550,9 +578,13 @@ class MartiAccessibilityService : AccessibilityService() {
                 if (watched && !(isMarti && martiLogin) &&
                     CallPrivacy.logTouch(isDialer, phase != Tracker.Phase.NONE, passengerCallActive)) {
                     val src = event.source
+                    // 17.12 kaydı: satırda yer yoktu, Martı'nın yazısız reddet (X) düğmesine basıldığı kayıttan
+                    // anlaşılamıyordu. Düğüm sınırları eklenir.
+                    val box = try { src?.let { n -> Rect().also { r -> n.getBoundsInScreen(r) } } } catch (_: Exception) { null }
                     Recorder.log(this, "DOKUNUŞ $pkg",
                         "text=${event.text.joinToString()} desc=${event.contentDescription} " +
-                            "id=${src?.viewIdResourceName}")
+                            "id=${src?.viewIdResourceName}" +
+                            (box?.let { " sınır=[${it.left},${it.top},${it.right},${it.bottom}]" } ?: ""))
                 }
                 return
             }
@@ -642,6 +674,8 @@ class MartiAccessibilityService : AccessibilityService() {
                 if (MartiScreen.isCancelReasons(texts) || MartiScreen.isCancelConfirm(texts)) cancelScreenAt = now
                 if (prefs.martiPackage != pkg) prefs.martiPackage = pkg
                 if (stateChanged && !martiLogin) { Recorder.tree(this, root, pkg, "marti"); shot(pkg, "marti", texts) }
+                // 17.12 kaydı: Çağrı Kabul Oranı hiç okunmuyordu (yalnız Meşgul ana ekranında ve Profilim'de yazar)
+                if (!martiLogin) readAcceptRate(texts, now)
                 val offer = OfferParser.parse(texts)
                 if (offer != null) onOffer(offer, root, pkg, texts) else checkTrip(root, texts, pkg)
                 scheduleCover()
@@ -919,7 +953,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** 16.12 kaydı (20:30:59): aramaların reddedilmesi için iş var mı ([CallJob.active]). */
     private fun jobActiveForCalls(): Boolean = CallJob.active(
-        phaseActive = phase != Tracker.Phase.NONE, offerOnScreen = offerOnScreen(), pendingAccept = pendingAccept != null,
+        phaseActive = phase != Tracker.Phase.NONE, offerOnScreen = offerOnScreen(), pendingAccept = pendingAccept != null || pendingReject != null,
         acceptTapAt = acceptTapAt, now = System.currentTimeMillis())
 
     /** Son reddedilen WhatsApp aramasının anı: aynı arama bildirimi tekrar tekrar gelir (10 sn kilit). */
@@ -993,7 +1027,11 @@ class MartiAccessibilityService : AccessibilityService() {
         // Aynı teklif 5 sn'den uzun kaybolup geri geldiyse yeni teklif say (yeniden sunulmuş).
         val reoffered = offerGoneAt > 0L && now - offerGoneAt > 5000
         offerGoneAt = 0L
-        if (key == lastOfferKey && now - lastOfferAt < 90_000 && !reoffered) return
+        if (key == lastOfferKey && now - lastOfferAt < 90_000 && !reoffered) {
+            // 17.12 incelemesi: "kabul edilemedi" denip kabulü iptal edilen teklif geri geldiyse kabul yeniden kurulur
+            if (lostCancelSeq == offerSeq) rearmLostAccept(key, now, texts)
+            return
+        }
         // Önceki teklif ekrandan kalkmadan yenisi geldi: önceki kabul edilmediyse sayılır
         if (wasVisible) noteOfferMissed(now)
         offerSeq++
@@ -1054,30 +1092,42 @@ class MartiAccessibilityService : AccessibilityService() {
         resumeHalfShift("teklif geldi")
         // Otomatik kabul kuralları
         cancelAccept()
+        cancelReject()
         // Kurallar Ayarlar > Kabul'den (yolcu uzaklığı, yolculuk km'si, ücret, net, kârlı / makul)
-        val why: String? = when {
-            !Features.MARTI_AUTOMATION || !prefs.autoAccept -> "kapalı"
-            !KeepAwakeService.running -> "vardiya kapalı"
-            else -> AutoAccept.reject(v, prefs.autoRules, queuedNow, multiStop)
-        }
+        val why: String? = autoWhy(v, queuedNow, multiStop)
         offerNoAuto = why?.takeIf { prefs.autoAccept && it != "kapalı" }
         // Not: teklif gelmeden ÖNCEKİ dokunuşlar artık engel değil (v0.6.1'de selfie sonrası "Yolculuğa Hazırım"a
         // basmak 51 TL/km'lik işi kaçırttı). Sadece geri sayım sırasında Martı'ya dokunursan kabul iptal olur.
         val auto = why == null
         if (!auto && prefs.autoAccept) Recorder.log(this, "ASISTAN", "Otomatik kabul yapılmadı: $why")
+        // 17.12 kaydı: otomatik reddet (varsayılan kapalı). Yalnız iş yokken gelen, tek duraklı ZARAR işte ve Martı'daki
+        // kabul oranı eşiğin üstündeyken; bütün kapılar [AutoReject.reason]'da. Otomatik kabul kararı değişmez.
+        val rejectIn = rejectInput(v, queuedNow, multiStop, now)
+        val noReject = if (auto) "otomatik kabul var" else AutoReject.reason(rejectIn)
+        val rejecting = !auto && noReject == null
+        offerNoReject = noReject?.takeIf { !auto && AutoReject.worthTelling(rejectIn) }
+        offerNoReject?.let { Recorder.log(this, "ASISTAN", "Otomatik ret yok: $it") }
 
-        val speech = if (multiStop) (if (queuedNow) "Sıradaki. " else "") +
-            "Çoklu duraklı iş. ${offer.fareTl.roundToInt()} lira, mesafe belirsiz. Kararı sen ver."
-            else v.speech(queuedNow) + if (auto) " Kabul ediyorum." else ""
+        // 17.12 kaydı (15:45:07): kural gereği kabul yoksa sebep sese ve araç kartına da eklenir ([OfferSpeech])
+        val speech = OfferSpeech.build(v, queuedNow, multiStop, auto, prefs.autoAccept, why, rejecting)
         // Kârlı / makul / zarar işin sesi ayrı (çoklu durakta karar sürücünün: makul sesi)
         val toneLevel = if (multiStop && v.level != Verdict.Level.BAD) Verdict.Level.OK else v.level
-        if (prefs.speakOffers) speaker?.say(speech, chime = true, tone = Sounds.jobTone(toneLevel))
+        // 17.12 incelemesi: gizli modda (varsayılan açık) "Otomatik kabul yok …" / "Reddediyorum." eki yalnız ton
+        // olarak çalıyordu, hiç duyulmuyordu. İş yokken gelen teklifte bu ek varsa cümle söylenir ([OfferSpeech.aloud]);
+        // sıradaki teklifte (yolcu araçta) ve ek yokken eskisi gibi ton.
+        val aloud = OfferSpeech.aloud(queuedNow, multiStop, auto, prefs.autoAccept, why, rejecting)
+        if (prefs.speakOffers) speaker?.say(speech, always = aloud, chime = true, tone = Sounds.jobTone(toneLevel))
         else if (prefs.discreet) Sounds.newJob(this, toneLevel)
         // Araç ekranına kısa kart: zarar işler için uyarı çıkarılmaz (sessizce güncellenir)
         CarNotify.post(this, CarNotify.ID_JOB, (if (queuedNow) "Sıradaki teklif · " else "Teklif · ") +
-            (if (multiStop) "ÇOKLU DURAK, mesafe belirsiz · " else "") + v.summary() +
-            if (auto) " · kabul ediliyor" else "", important = v.level != Verdict.Level.BAD)
+            (if (multiStop) "ÇOKLU DURAK, mesafe belirsiz · " else "") + v.summary() + when {
+                auto -> " · kabul ediliyor"
+                rejecting -> " · reddediliyor"
+                offerNoAuto != null -> " · otomatik kabul yok: $offerNoAuto"
+                else -> ""
+            }, important = v.level != Verdict.Level.BAD)
         if (auto) scheduleAccept(mode, key, AcceptTiming.timerPct(texts))
+        else if (rejecting) scheduleReject(key, offerSeq, AcceptTiming.timerPct(texts))
         // Teklif perdeye beklemeden düşsün; ne kadar sürdüğü kayda yazılır
         refreshCover()
         Recorder.log(this, "PERDE", if (cover?.isShown == true) "Teklif perdede · okunduktan ${System.currentTimeMillis() - now} ms sonra"
@@ -1093,6 +1143,50 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private val backToMapsTimeout = Runnable { backToMaps() }
 
+    /** Otomatik kabulün yapılmama sebebi (kabul edilecekse null). Kurallar Ayarlar > Kabul'den; tek yer. */
+    private fun autoWhy(v: Verdict, queuedNow: Boolean, multiStop: Boolean): String? = when {
+        !Features.MARTI_AUTOMATION || !prefs.autoAccept -> "kapalı"
+        !KeepAwakeService.running -> "vardiya kapalı"
+        else -> AutoAccept.reject(v, prefs.autoRules, queuedNow, multiStop)
+    }
+
+    /**
+     * 17.12 incelemesi: [offerLostCheck] bekleyen kabulü iptal edip "kabul edilemedi" dedikten sonra aynı teklif
+     * 5 sn içinde ekrana dönerse kabul yeniden kurulmuyordu (eski kodda geri sayım sürer, süre dolunca basılırdı).
+     * Karar [OfferLost.rearm]: teklif başına bir kez, kurallar hâlâ "kabul" diyorsa ve sürücü karar vermediyse. Kabul
+     * kararı / eşikler değişmez: teklif geldiği andaki hesabın aynısı ([autoWhy]); basış anında teklif yine doğrulanır.
+     */
+    private fun rearmLostAccept(key: String, now: Long, texts: List<String>) {
+        val seq = offerSeq
+        val cancelled = lostCancelSeq == seq && lostCancelKey == key
+        lostCancelSeq = 0L; lostCancelKey = null   // karar teklif başına bir kez verilir
+        val v = offerVerdict ?: return
+        val queuedNow = phase != Tracker.Phase.NONE
+        val go = OfferLost.rearm(OfferLost.Back(
+            cancelledForThis = cancelled, alreadyRearmed = rearmedSeq == seq,
+            pending = pendingAccept != null || pendingReject != null,
+            stillAuto = autoWhy(v, queuedNow, offerMultiStop) == null,
+            sameState = queuedNow == offerQueued,
+            skipped = skippedKey == key,
+            acceptTapped = acceptTapKey == key && now - acceptTapAt < OfferLost.TAP_FRESH_MS,
+            driverActed = acceptDroppedSeq == seq || (lastOfferAt > 0L && martiTouchAt >= lastOfferAt),
+        ))
+        if (!go) { Recorder.log(this, "ASISTAN", "Teklif yeniden ekranda: otomatik kabul yeniden kurulmadı"); return }
+        rearmedSeq = seq
+        lostSaidSeq = 0L   // yeniden kurulan kabul de düşerse sürücüye yine söylenir
+        Recorder.log(this, "ASISTAN", "Teklif yeniden ekranda ('kabul edilemedi' denmişti): otomatik kabul yeniden kuruluyor")
+        val text = OfferLost.BACK_SPEECH + OfferSpeech.ACCEPT
+        speaker?.say(text, always = !queuedNow, chime = true, tone = Sounds.jobTone(v.level))
+        CarNotify.post(this, CarNotify.ID_JOB, "Teklif yeniden geldi · " + v.summary() + " · kabul ediliyor", important = true)
+        if (statusNote == OfferLost.CLOSED || statusNote == OfferLost.WITHDRAWN) sayStatus("")
+        val mode = when (v.level) {
+            Verdict.Level.GOOD -> Bubble.Mode.GOOD
+            Verdict.Level.OK -> Bubble.Mode.OK
+            Verdict.Level.BAD -> Bubble.Mode.BAD
+        }
+        scheduleAccept(mode, key, AcceptTiming.timerPct(texts))
+    }
+
     /**
      * 16.12 kaydı (04:45×2, 04:47, 04:56×2 → 04:56:50 Meşgul cezası): teklif kabul edilmeden bitti (REDDET, süresi
      * doldu, yenisi geldi). İş yokken sayılır; [MissStreak.WARN_AT]. kabul edilmeyen teklifte bir kez sesli + araç kartı
@@ -1105,6 +1199,8 @@ class MartiAccessibilityService : AccessibilityService() {
         val (next, warn) = missStreak.onMissed(offerSeq)
         if (next == missStreak) return
         missStreak = next
+        // 17.12 kaydı: Martı'ya göre kabul edilmeyen her teklif oranı düşürür; son okumadan beri kaçanlar sayılır ([AutoReject])
+        prefs.missedSinceRate = prefs.missedSinceRate + 1
         if (!warn) return
         // Sürücü teklifi Martı'da kendisi kabul etmiş ya da teklif bir anlığına kaybolmuş olabilir: 4 sn sonra hâlâ iş yok,
         // teklif ekranda değil ve sayaç sıfırlanmadıysa uyarılır
@@ -1159,6 +1255,278 @@ class MartiAccessibilityService : AccessibilityService() {
         pendingAcceptKey = null
     }
 
+    // ------------------------------------------------------------------ 17.12: kabul olmayınca söyle
+
+    /**
+     * 17.12 kaydı (15:43:02): bekleyen otomatik kabul varken teklif kalktı; geri sayım 2,6 sn boşa saydı, sürücüye
+     * hiçbir şey söylenmedi. [OfferLost.VERIFY_MS] sonra bakılır: iş başlamadıysa, teklif dönmediyse, Kabul'e
+     * basılmadıysa, sürücü geçmediyse bekleyen kabul iptal edilir ve sürücüye söylenir. Teklif başına tek doğrulama.
+     */
+    private fun offerLostLater(seq: Long, key: String, why: String) {
+        if (seq == 0L || lostSaidSeq == seq || lostCheckSeq == seq) return
+        lostCheckSeq = seq
+        val wasQueued = offerQueued
+        h.postDelayed({ offerLostCheck(seq, key, why, wasQueued) }, OfferLost.VERIFY_MS)
+    }
+
+    private fun offerLostCheck(seq: Long, key: String, why: String, wasQueued: Boolean) {
+        if (lostCheckSeq == seq) lostCheckSeq = 0L
+        val now = System.currentTimeMillis()
+        val t = mt()   // olay kısıtına takılmış olabilir: ekran bir kez daha okunur
+        val onScreen = OfferParser.parse(t)?.let { keyOf(it) == key } == true
+        if (MartiScreen.isRequestGone(t)) goneBannerSeq = seq
+        val silent = OfferLost.silent(OfferLost.In(
+            sameOffer = seq == offerSeq,
+            alreadySaid = lostSaidSeq == seq,
+            // Doğrulama yalnız kabul kuruluyken / basılırken kurulur; sürücü baloncuktan iptal ettiyse söylenmez
+            planned = acceptDroppedSeq != seq,
+            offerBack = offerVisible || onScreen,
+            jobStarted = !wasQueued && phase != Tracker.Phase.NONE,
+            queuedTaken = queuedTakenSeq == seq || t.any { it.contains("sıraya alındı", true) },
+            tripScreen = !wasQueued && isTripScreen(t),
+            acceptTapped = acceptTapKey == key && now - acceptTapAt < OfferLost.TAP_FRESH_MS,
+            skipped = skippedKey == key,
+            rejected = rejectTapSeq == seq,
+            // Sürücü bu teklif ekrandayken Martı'ya kendi dokunduysa (kendi kabul etmiş olabilir; iş birkaç sn sonra başlar)
+            driverTouchedMarti = martiTouchAt >= lastOfferAt && lastOfferAt > 0L && seq == offerSeq,
+        ))
+        if (silent != null) {
+            Recorder.log(this, "ASISTAN", "Teklif kalktı ($why): 'kabul edilemedi' denmedi · $silent")
+            return
+        }
+        lostSaidSeq = seq
+        // Aynı teklif geri gelirse kabul yeniden kurulabilsin ([rearmLostAccept])
+        if (pendingAcceptKey == key) { cancelAccept(); lostCancelSeq = seq; lostCancelKey = key }
+        val text = OfferLost.text(goneBannerSeq == seq)
+        Recorder.log(this, "ASISTAN", "$text ($why) · bekleyen otomatik kabul iptal edildi")
+        // Gizli mod varsayılan açık: iş yokken (araçta yolcu yok) sözle söylenir; sıradaki teklifte yalnız iptal sesi
+        speaker?.say(text, always = !wasQueued, chime = true, tone = Tones.Kind.CANCEL)
+        CarNotify.post(this, CarNotify.ID_JOB, text, important = true)   // "kabul ediliyor" kartının üstüne yazar
+        noteFor(text, 20_000)
+        if (phase == Tracker.Phase.NONE) showIdle()
+        scheduleCover()
+    }
+
+    /** Perde notu: [ms] sonra (başka not yazılmadıysa) kendiliğinden kalkar. */
+    private fun noteFor(text: String, ms: Long) {
+        sayStatus(text)
+        h.postDelayed({ if (statusNote == text) sayStatus("") }, ms)
+    }
+
+    // ------------------------------------------------------------------ 17.12: Çağrı Kabul Oranı ve otomatik reddet
+
+    /**
+     * 17.12 kaydı: Martı'nın Çağrı Kabul Oranı okunur ([AcceptRate]; baştaki "51%" ters göstergedir, gerçek oran "%49").
+     * Geçerli okumada oran, okuma anı yazılır ve "okumadan beri" sayaçları sıfırlanır. Değer değişince kayda tek satır.
+     */
+    private fun readAcceptRate(texts: List<String>, now: Long) {
+        val rate = AcceptRate.parse(texts) ?: return
+        // 17.12 incelemesi: karar saf işlevde ve testli ([AcceptRate.onRead]); aynı değer 30 sn içinde yeniden yazılmaz
+        val read = AcceptRate.onRead(prefs.martiAcceptRate, prefs.martiAcceptRateAt, rate, now)
+        if (!read.write) return
+        prefs.martiAcceptRate = rate
+        prefs.martiAcceptRateAt = now
+        prefs.missedSinceRate = 0
+        prefs.rejectsSinceRate = 0
+        read.log?.let { Recorder.log(this, "ORAN", it) }
+    }
+
+    private fun rejectInput(v: Verdict, queuedNow: Boolean, multiStop: Boolean, now: Long) = AutoReject.In(
+        enabled = prefs.autoReject, automation = Features.MARTI_AUTOMATION,
+        shiftRunning = KeepAwakeService.running, sleeping = prefs.sleeping, cleaning = cleaning,
+        phaseNone = phase == Tracker.Phase.NONE, queued = queuedNow, multiStop = multiStop, level = v.level,
+        // Otomatik kabul ayarı kapalı olsa da kurallardan hesaplanır: yalnız "zarar iş" sebebi reddedilir
+        acceptWhy = AutoAccept.reject(v, prefs.autoRules, queuedNow, multiStop),
+        rate = prefs.martiAcceptRate, rateAt = prefs.martiAcceptRateAt, now = now,
+        missedSinceRead = prefs.missedSinceRate, rejectsSinceRead = prefs.rejectsSinceRate,
+        missStreak = missStreak.missed, minRate = prefs.autoRejectMinRate, selfDisabled = rejectSelfOff,
+        canVerify = idleSeen.isNotEmpty(),
+    )
+
+    /** Otomatik ret geri sayımı: kabul geri sayımıyla aynı bekleme; KABUL ET / baloncuk / REDDET ile vazgeçilir. */
+    private fun scheduleReject(key: String, seq: Long, timerPct: Int?) {
+        cancelReject()
+        val setting = (prefs.acceptDelaySec * 1000).toLong().coerceIn(1000L, 10_000L)
+        val delay = AutoReject.delayMs(setting, timerPct)
+        val r = Runnable {
+            pendingReject = null
+            pendingRejectKey = null
+            doReject(key, seq)
+            scheduleCover()
+        }
+        pendingReject = r
+        pendingRejectKey = key
+        rejectSetAt = System.currentTimeMillis()
+        rejectAt = rejectSetAt + delay
+        h.postDelayed(r, delay)
+        Recorder.log(this, "ASISTAN", "Otomatik ret ${delay / 1000.0} sn sonra · Martı kabul oranı %${prefs.martiAcceptRate}" +
+            " (okumadan beri kaçan ${prefs.missedSinceRate}, otomatik ret ${prefs.rejectsSinceRate}) · eşik %${prefs.autoRejectMinRate}" +
+            (timerPct?.let { " · teklif süresi %$it" } ?: ""))
+        scheduleCover()
+        val tick = object : Runnable {
+            override fun run() { if (pendingReject === r) { scheduleCover(); h.postDelayed(this, 500) } }
+        }
+        h.postDelayed(tick, 500)
+    }
+
+    private fun cancelReject() {
+        pendingReject?.let { h.removeCallbacks(it) }
+        pendingReject = null
+        pendingRejectKey = null
+    }
+
+    /** Sürücü bekleyen otomatik retten vazgeçti (KABUL ET, baloncuk, REDDET). */
+    private fun dropReject(why: String) {
+        if (pendingReject == null) return
+        cancelReject()
+        Recorder.log(this, "ASISTAN", "Otomatik ret vazgeçildi: $why")
+    }
+
+    /** Ayar sayfasındaki durum satırı için: oran dışındaki o anki reddetmeme sebebi ([AutoReject.liveWhy]); yoksa null. */
+    fun rejectBlocker(): String? =
+        AutoReject.liveWhy(rejectSelfOff, KeepAwakeService.running, missStreak.missed, idleSeen.isNotEmpty())
+
+    private fun screenSize(): Pair<Int, Int> = try {
+        val dm = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealMetrics(dm)
+        dm.widthPixels to dm.heightPixels
+    } catch (_: Exception) { 0 to 0 }
+
+    /** Martı ağacının saf kopyası ([RejectButton] için). Süre aşılırsa / ağaç çok büyükse null (o zaman basılmaz). */
+    private fun snapshot(root: AccessibilityNodeInfo?): RejectButton.Node? {
+        root ?: return null
+        val end = System.currentTimeMillis() + SCAN_MS
+        var count = 0
+        var cut = false
+        fun copy(n: AccessibilityNodeInfo, depth: Int): RejectButton.Node {
+            if (depth > 45 || ++count > 1500 || System.currentTimeMillis() > end) cut = true
+            val r = Rect(); n.getBoundsInScreen(r)
+            val kids = ArrayList<RejectButton.Node>()
+            if (!cut) for (i in 0 until n.childCount) { val c = n.getChild(i) ?: continue; kids += copy(c, depth + 1); if (cut) break }
+            return RejectButton.Node(n.text?.toString(), n.contentDescription?.toString(), n.isClickable,
+                r.left, r.top, r.right, r.bottom, kids, n.isEnabled, n)
+        }
+        val out = try { copy(root, 0) } catch (_: Exception) { return null }
+        return if (cut) null else out
+    }
+
+    /** Otomatik ret yapılamadı: hiçbir şeye basılmadı, karar sürücünün. */
+    private fun rejectFailed(why: String, root: AccessibilityNodeInfo?) {
+        Recorder.log(this, "ASISTAN", "Otomatik ret: BASILMADI · $why")
+        Recorder.tree(this, root, prefs.martiPackage, "ret_basilmadi")
+        offerNoReject = "reddedemedim, karar senin"
+        speaker?.say(AutoReject.FAIL_SPEECH, always = true)
+        scheduleCover()
+    }
+
+    /**
+     * Martı'nın reddet (X) düğmesine basar. Önce teklif yeniden doğrulanır ([doAccept] kalıbı), düğme YAPIYLA bulunur
+     * ([RejectButton]); aday tek değilse ya da şartlardan biri tutmuyorsa basılmaz. Yalnız ACTION_CLICK: koordinatlı
+     * dokunuş / kaydırma yok; Kabul et'e ya da başka hiçbir düğmeye basılmaz. Sonrası [watchReject].
+     */
+    private fun doReject(expectedKey: String, seq: Long) {
+        val root = martiRoot()
+        val texts = textsOf(root)
+        val cur = OfferParser.parse(texts)
+        if (cur == null || keyOf(cur) != expectedKey || seq != offerSeq) {
+            Recorder.log(this, "ASISTAN", "Otomatik ret: teklif değişti ya da kapandı, basılmadı")
+            return
+        }
+        // Bekleme sırasında durum değişmiş olabilir: kapılar basmadan hemen önce bir kez daha
+        // 17.12 incelemesi: sürücünün ret kurulduktan sonraki Martı dokunuşu da durdurur ([AutoReject.tapStop])
+        val setAt = rejectSetAt
+        fun stopNow(): String? = AutoReject.tapStop(AutoReject.Tap(
+            enabled = Features.MARTI_AUTOMATION && prefs.autoReject, selfDisabled = rejectSelfOff,
+            shiftRunning = KeepAwakeService.running, sleeping = prefs.sleeping, cleaning = cleaning,
+            phaseNone = phase == Tracker.Phase.NONE,
+            acceptTapped = acceptTapKey == expectedKey && System.currentTimeMillis() - acceptTapAt < OfferLost.TAP_FRESH_MS,
+            skipped = skippedKey == expectedKey,
+            martiTouched = setAt > 0L && martiTouchAt >= setAt,
+        ))
+        val stop = stopNow()
+        if (stop != null) { Recorder.log(this, "ASISTAN", "Otomatik ret: basılmadı · $stop"); return }
+        val (sw, sh) = screenSize()
+        val snap = snapshot(root)
+        if (snap == null) { rejectFailed("Martı ekranı okunamadı", root); return }
+        val found = RejectButton.find(snap, sw, sh)
+        val x = found.node
+        val node = x?.ref as? AccessibilityNodeInfo
+        if (x == null || node == null) { rejectFailed(found.why ?: "düğüm bulunamadı", root); return }
+        // Kopya ile basış arasında ağaç değişmiş olabilir (Martı kartı yeni teklifle yeniden çizebilir).
+        // 17.12 incelemesi: eski denetim aynı düğümün ÖNBELLEKTEKİ alanlarını okuyordu, hiç tetiklenmezdi. Düğüm
+        // önce yenilenir (refresh); yenilenemiyorsa ya da adaydan farklıysa basılmaz ([RejectButton.unchanged]).
+        val alive = try { node.refresh() } catch (_: Exception) { false }
+        if (!alive) { rejectFailed("X düğmesi basmadan önce ekrandan kalktı ${x.bounds()}", root); return }
+        val r = Rect(); node.getBoundsInScreen(r)
+        val fresh = RejectButton.Node(node.text?.toString(), node.contentDescription?.toString(), node.isClickable,
+            r.left, r.top, r.right, r.bottom, List(node.childCount.coerceIn(0, 8)) { x }, node.isEnabled)
+        if (!RejectButton.unchanged(x, fresh)) {
+            rejectFailed("düğüm basmadan önce değişti ${x.bounds()} → ${fresh.bounds()}", root)
+            return
+        }
+        // Ekran bir kez daha okunur: teklif hâlâ reddedilecek teklif mi, sürücü bu arada bir şey yaptı mı
+        val again = OfferParser.parse(textsOf(martiRoot()))
+        if (again == null || keyOf(again) != expectedKey || seq != offerSeq) {
+            Recorder.log(this, "ASISTAN", "Otomatik ret: basmadan hemen önce teklif değişti ya da kapandı, basılmadı")
+            return
+        }
+        stopNow()?.let { Recorder.log(this, "ASISTAN", "Otomatik ret: basılmadı · $it"); return }
+        if (!clickNode(node)) { rejectFailed("X düğmesi basışı kabul etmedi ${x.bounds()}", root); return }
+        rejectTapSeq = seq
+        rejectWatching = true
+        Recorder.log(this, "ASISTAN", "Otomatik ret: X'e basıldı ${x.bounds()} · kart ${found.card?.bounds()} · ekran izleniyor")
+        prefs.rejectsSinceRate = prefs.rejectsSinceRate + 1
+        // Otomatik ret de "kabul edilmeyen teklif"tir: ardışık sayaca ve okumadan beri kaçanlara yazılır
+        noteOfferMissed(System.currentTimeMillis())
+        watchReject(seq, expectedKey, texts, 0)
+    }
+
+    /**
+     * X'e basınca Martı'nın ne yaptığı kayıtlarda HİÇ gözlenmedi: basıştan sonra ekran izlenir ([RejectCheck]). Teklif
+     * kalkıp bilinen boş ekran geldiyse "Reddedildi". Teklif duruyorsa ya da tanınmayan bir pencere / onay / sebep ekranı
+     * çıktıysa HİÇBİR ŞEYE basılmaz: ağaç dökümü alınır, sürücüye söylenir ve otomatik ret bu oturum için kapatılır.
+     */
+    private fun watchReject(seq: Long, key: String, offerTexts: List<String>, step: Int) {
+        val at = AutoReject.WATCH_MS
+        val wait = at[step] - (if (step == 0) 0L else at[step - 1])
+        h.postDelayed({
+            if (!rejectWatching || rejectTapSeq != seq) return@postDelayed
+            val root = martiRoot()
+            val t = textsOf(root)
+            val cur = OfferParser.parse(t)
+            // Yerine yeni teklif geldiyse (başka anahtar ya da yeni sıra numarası) reddedilen teklif kalkmıştır
+            val newOffer = seq != offerSeq || (cur != null && keyOf(cur) != key)
+            val res = if (phase != Tracker.Phase.NONE) RejectCheck.Result(RejectCheck.Outcome.UNKNOWN, listOf("iş başladı"))
+                else if (newOffer) RejectCheck.Result(RejectCheck.Outcome.GONE)
+                else RejectCheck.check(t, offerTexts, idleSeen)
+            if (res.outcome == RejectCheck.Outcome.GONE) {
+                rejectWatching = false
+                Recorder.log(this, "ASISTAN", "Otomatik ret: X'e basıldı · teklif kalktı" + if (newOffer) " (yeni teklif geldi)" else "")
+                // 17.12 incelemesi: gizli modda yalnız bildirim tonuydu; ret iş yokken yapılır (araçta yolcu yok), söylenir
+                if (!newOffer) speaker?.say(AutoReject.DONE_SPEECH, always = true)
+                scheduleCover()
+                return@postDelayed
+            }
+            if (step + 1 < at.size) { watchReject(seq, key, offerTexts, step + 1); return@postDelayed }
+            rejectWatching = false
+            rejectSelfOff = true
+            val what = when (res.outcome) {
+                RejectCheck.Outcome.STILL -> "teklif hâlâ ekranda"
+                RejectCheck.Outcome.UNREADABLE -> "Martı ekranı okunamadı"
+                else -> "tanınmayan ekran" + if (res.fresh.isNotEmpty()) " · yeni yazılar: " + res.fresh.take(4).joinToString(" | ") { it.take(60) } else ""
+            }
+            Recorder.log(this, "ASISTAN", "Otomatik ret: X'e basıldı ama sonuç beklenmedik ($what) · HİÇBİR ŞEYE BASILMADI · " +
+                "otomatik ret bu oturum için kapatıldı (ayar değişmedi)")
+            Recorder.tree(this, root, prefs.martiPackage, "ret_beklenmedik")
+            shot(prefs.martiPackage, "ret_beklenmedik")
+            speaker?.say(AutoReject.OFF_SPEECH, always = true)
+            CarNotify.post(this, CarNotify.ID_JOB, AutoReject.OFF_CARD, important = true)
+            offerNoReject = AutoReject.OFF_WHY
+            noteFor(AutoReject.OFF_CARD, 30_000)
+        }, wait)
+    }
+
     private fun findAcceptNode(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? =
         root?.let { findNodeWhere(it) { s -> OfferParser.isAcceptLabel(s) } }
 
@@ -1170,12 +1538,15 @@ class MartiAccessibilityService : AccessibilityService() {
             val now = OfferParser.parse(textsOf(root))
             if (now == null || keyOf(now) != expectedKey) {
                 Recorder.log(this, "ASISTAN", "Teklif değişti ya da kapandı, kabul edilmedi")
+                // 17.12 kaydı (15:43:05.740): bu dal sessizdi; sürücüye söylenir (doğrulamadan sonra, teklif başına bir kez)
+                offerLostLater(offerSeq, expectedKey, "kabul anında teklif ekranda değildi")
                 return
             }
         }
         val node = findAcceptNode(root)
         if (node == null) {
             Recorder.log(this, "ASISTAN", "Kabul et butonu bulunamadı (teklif kapanmış olabilir)")
+            lastOfferKey?.let { offerLostLater(offerSeq, it, "Kabul et butonu bulunamadı") }
             return
         }
         acceptTapAt = System.currentTimeMillis()
@@ -1254,6 +1625,14 @@ class MartiAccessibilityService : AccessibilityService() {
         // v0.9.33: Martı'ya dokunmak otomatik kabulü artık iptal etmez (13.12 21:01: başka uygulamada kaydırmakta olan
         // parmak, teklif ekrana gelince Martı'ya değdi ve kabul düştü). İptal yalnız iş kartındaki REDDET ile olur;
         // Martı'da teklifi kendin kapatırsan ekrandaki teklif değiştiği için zaten basılmaz.
+        // 17.12 incelemesi: otomatik RET için kural ters, güvenli taraf: sürücü ret geri sayımı sırasında Martı'nın
+        // kendi "Kabul et"ine basabilir (basış → yolculuk ekranı 1,5 sn; o arada phase NONE, teklif kartı ağaçta olabilir)
+        // ve süre dolunca az önce kabul ettiği teklifte X'e basılırdı. Martı'ya dokunuş bekleyen reddi düşürür.
+        if (pendingReject != null) {
+            dropReject("Martı'ya dokundun")
+            offerNoReject = "Martı'ya dokundun, karar senin"
+            scheduleCover()
+        }
         if (now < peekUntil) peekUntil = now + PEEK_MS
     }
 
@@ -1368,8 +1747,20 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun checkTrip(root: AccessibilityNodeInfo, texts: List<String>, pkg: String) {
         val now = System.currentTimeMillis()
-        if (offerVisible) { offerGoneAt = now; noteOfferMissed(now) }
+        if (offerVisible) {
+            offerGoneAt = now; noteOfferMissed(now)
+            // 17.12 kaydı (15:43:02): bekleyen kabul varken teklif kalktı, geri sayım boşa saydı, sürücüye söylenmedi
+            val key = lastOfferKey
+            if (key != null && pendingAccept != null && pendingAcceptKey == key)
+                offerLostLater(offerSeq, key, "teklif ekrandan kalktı")
+            if (pendingReject != null) { cancelReject(); Recorder.log(this, "ASISTAN", "Otomatik ret iptal: teklif kendiliğinden kalktı") }
+        }
         offerVisible = false
+        // "Bu talep artık geçerli değil" şeridi teklif kalktıktan hemen sonra görülürse talep Martı tarafında düşmüştür
+        if (offerGoneAt > 0L && now - offerGoneAt < 3000 && MartiScreen.isRequestGone(texts)) goneBannerSeq = offerSeq
+        // Ret sonrası "yeni yazı" ayrımı için: iş yokken görülen olağan boş ekranların yazıları ([RejectCheck])
+        if (phase == Tracker.Phase.NONE && !rejectWatching && idleSeen.size < RejectCheck.MAX_SEEN &&
+            MartiScreen.isIdle(texts) && !MartiScreen.isUnknownBlocker(texts)) idleSeen.addAll(texts)
         martiNeedsUser = needsUser(texts)
         // 16.12 kaydı (19:05:27–52): giriş ekranında perde üç kez indi, durum akışı Geri'ye bastı. Hiçbir şeye basılmaz.
         if (MartiScreen.isLogin(texts)) { onMartiLogin("ekran"); return }
@@ -1499,6 +1890,8 @@ class MartiAccessibilityService : AccessibilityService() {
             queuedAddr = lastOfferLegs.firstOrNull()?.short ?: ""
             lastVerdict = null
             cancelAccept()
+            cancelReject()
+            queuedTakenSeq = offerSeq   // 17.12 kaydı: bu teklif için "kabul edilemedi" denmez
             Recorder.log(this, "YOLCULUK", "Sıradaki iş alındı · ${queued?.summary() ?: "teklif bilgisi yok"}")
             // Martı sıradaki işi kabul edince zilini susturmuyor: bak, hâlâ çalıyorsa sustur
             RingWatch.afterQueuedAccept(this)
@@ -1685,6 +2078,7 @@ class MartiAccessibilityService : AccessibilityService() {
         h.removeCallbacks(jobTick); h.postDelayed(jobTick, 1000)
         clearConversation()
         cancelAccept()
+        cancelReject()
         h.removeCallbacks(idleReset)
         bubble?.setMode(Bubble.Mode.BUSY)
         Recorder.log(this, "YOLCULUK", "$why · ${v?.summary() ?: "teklif bilgisi yok"}")
@@ -1825,7 +2219,7 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     /** Teklif ekranda ya da otomatik kabul sayıyor (geçilen / 1 dk'dan bayat teklif sayılmaz; [cleanPlanNow] ile aynı ölçü). */
-    private fun offerOnScreen(): Boolean = pendingAccept != null || bubble?.isExpanded == true ||
+    private fun offerOnScreen(): Boolean = pendingAccept != null || pendingReject != null || bubble?.isExpanded == true ||
         (offerVisible && skippedKey != lastOfferKey && System.currentTimeMillis() - lastOfferAt < 60_000)
 
     private fun resetTrip() {
@@ -4911,7 +5305,7 @@ class MartiAccessibilityService : AccessibilityService() {
         // Geri sayım varken her saniye yenile; peek bitince geri gel
         h.removeCallbacks(coverRefresh)
         when {
-            pendingAccept != null -> h.postDelayed(coverRefresh, 1000)
+            pendingAccept != null || pendingReject != null -> h.postDelayed(coverRefresh, 1000)
             now < peekUntil -> h.postDelayed(coverRefresh, peekUntil - now + 100)
             shift -> h.postDelayed(coverRefresh, 15_000)
         }
@@ -4954,13 +5348,17 @@ class MartiAccessibilityService : AccessibilityService() {
             Verdict.Level.BAD -> Ui.DANGER
         }
         // 16.12 kaydı: bekleme teklifin kalan süresine göre kısalabilir; geri sayım gerçek beklemeye göre
-        val total = (acceptAt - acceptSetAt).coerceAtLeast(1L).toDouble()
-        val left = (acceptAt - now).toDouble().coerceAtLeast(0.0)
+        // 17.12 kaydı: otomatik ret de aynı çubukla sayar
+        val rejecting = pendingAccept == null && pendingReject != null
+        val total = (if (rejecting) rejectAt - rejectSetAt else acceptAt - acceptSetAt).coerceAtLeast(1L).toDouble()
+        val left = ((if (rejecting) rejectAt else acceptAt) - now).toDouble().coerceAtLeast(0.0)
         val pick = v.offer.pickupKm
         val far = pick != null && prefs.maxPickupKm > 0f && pick > prefs.maxPickupKm
         val note = when {
             pendingAccept != null -> "Otomatik kabul: ${Math.ceil(left / 1000).toInt()} sn · REDDET ile vazgeç"
+            rejecting -> "Otomatik ret: ${Math.ceil(left / 1000).toInt()} sn · KABUL ET ile vazgeç"
             offerMultiStop -> "Çoklu durak: mesafe belirsiz, kararı sen ver"
+            offerNoReject != null -> "Otomatik ret yok: $offerNoReject"
             offerNoAuto != null -> "Otomatik kabul yok: $offerNoAuto"
             !prefs.autoAccept -> "Otomatik kabul kapalı"
             else -> ""
@@ -4975,7 +5373,7 @@ class MartiAccessibilityService : AccessibilityService() {
             pickupWarn = far,
             note = note,
             noteWarn = pendingAccept == null && note.isNotBlank(),
-            countdown = if (pendingAccept != null) (left / total).toFloat().coerceIn(0f, 1f) else null,
+            countdown = if (pendingAccept != null || rejecting) (left / total).toFloat().coerceIn(0f, 1f) else null,
         )
     }
 
@@ -5022,8 +5420,10 @@ class MartiAccessibilityService : AccessibilityService() {
                 Verdict.Level.OK -> Cover.YELLOW
                 Verdict.Level.BAD -> Cover.RED
             }
-            val left = ((acceptAt - now) / 1000.0).let { if (it < 0) 0.0 else it }
-            val note = if (pendingAccept != null) "Otomatik kabul: ${Math.ceil(left).toInt()} sn" else ""
+            val rejecting = pendingAccept == null && pendingReject != null   // 17.12 kaydı: otomatik ret geri sayımı
+            val left = (((if (rejecting) rejectAt else acceptAt) - now) / 1000.0).let { if (it < 0) 0.0 else it }
+            val note = if (pendingAccept != null) "Otomatik kabul: ${Math.ceil(left).toInt()} sn"
+                else if (rejecting) "Otomatik ret: ${Math.ceil(left).toInt()} sn · Kabul et ile vazgeç" else ""
             // Günün neti Martı payını zaten bütün olarak düşüyor: teklifin katkısı yalnız ücret − yakıt (paket payı iki kez düşülmesin)
             val offerNet = v.offer.fareTl - v.fuelTl
             val offerMin = v.offer.totalMin
@@ -5042,6 +5442,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 headNote = when {
                     note.isNotBlank() -> note
                     offerMultiStop -> "Çoklu durak: kararı sen ver"
+                    offerNoReject != null -> "Otomatik ret yok: $offerNoReject"
                     offerNoAuto != null -> "Otomatik kabul yok: $offerNoAuto"
                     else -> ""
                 },
@@ -5050,9 +5451,9 @@ class MartiAccessibilityService : AccessibilityService() {
                     level = v.level, netTl = v.netTl, fareTl = v.offer.fareTl, km = v.realKm,
                     netPerKm = v.netPerKm, minNetPerKm = prefs.minNetPerKm.toDouble(), goodNetPerKm = prefs.goodNetPerKm.toDouble(),
                     pickupKm = v.offer.pickupKm, tripKm = v.offer.tripKm, pickupFar = v.pickupTooFar,
-                    countdown = if (pendingAccept != null) {
+                    countdown = if (pendingAccept != null || rejecting) {
                         // 16.12 kaydı: bekleme teklifin kalan süresine göre kısalabilir; çubuk gerçek beklemeye göre
-                        val total = (acceptAt - acceptSetAt).coerceAtLeast(1L) / 1000.0
+                        val total = (if (rejecting) rejectAt - rejectSetAt else acceptAt - acceptSetAt).coerceAtLeast(1L) / 1000.0
                         (left / total).toFloat().coerceIn(0f, 1f)
                     } else null,
                     kmAdjusted = v.kmAdjusted, multiStop = offerMultiStop,
@@ -5262,6 +5663,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun userAccept() {
         lastUserTouchAt = System.currentTimeMillis()
         cancelAccept()
+        dropReject("KABUL ET'e bastın")
         Recorder.log(this, "ASISTAN", "Perdeden KABUL")
         doAccept(null)
         scheduleCover()
@@ -5270,6 +5672,8 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun userSkip() {
         lastUserTouchAt = System.currentTimeMillis()
         cancelAccept()
+        // 17.12 kaydı: REDDET eskisi gibi Martı'da hiçbir şeye basmaz; bekleyen otomatik ret de düşer (karar sürücünün)
+        dropReject("REDDET'e bastın (Martı'da bir şeye basılmadı)")
         skippedKey = lastOfferKey
         // Kabul düğmesine az önce basıldıysa iş alınmış olabilir: "Geçildi" denmez (15.12 01:02 ve 01:03 kayıtları:
         // Geç'e kabulden 1,1 ve 0,2 sn sonra basıldı, "Geçildi" dendi ama iş alınmıştı)
@@ -5391,6 +5795,19 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun onBubbleTap(tapDownAt: Long = System.currentTimeMillis()) {
+        if (pendingReject != null) {
+            // 17.12 kaydı: otomatik ret de baloncuk dokunuşuyla vazgeçirilir (kabuldeki aynı kural: [AutoAccept.tapCancels])
+            if (!AutoAccept.tapCancels(tapDownAt, rejectSetAt, bubble?.cardOpenedAt ?: 0L)) {
+                Recorder.log(this, "ASISTAN", "Baloncuk dokunuşu yok sayıldı: teklif/kart görünmeden ya da hemen ardından başladı, otomatik ret sürüyor")
+                return
+            }
+            dropReject("baloncuğa dokundun")
+            lastUserTouchAt = System.currentTimeMillis()
+            offerNoReject = "vazgeçtin, karar senin"
+            speaker?.say("Ret iptal.")
+            scheduleCover()
+            return
+        }
         if (pendingAccept != null) {
             // 16.12 kaydı: teklif/kart gelmeden başlamış ya da kart açılır açılmaz değen parmak kabulü iptal etti
             // (00:44:11). Böyle dokunuş yok sayılır; sürücünün kart göründükten sonraki bilinçli dokunuşu iptal eder.
@@ -5400,6 +5817,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 return
             }
             cancelAccept()
+            acceptDroppedSeq = offerSeq   // 17.12 kaydı: bu teklif kalkınca "kabul edilemedi" denmez (sürücü vazgeçti)
             lastUserTouchAt = System.currentTimeMillis()
             speaker?.say("Kabul iptal.")
             Recorder.log(this, "ASISTAN", "Otomatik kabul baloncuktan iptal edildi")
@@ -5475,7 +5893,7 @@ class MartiAccessibilityService : AccessibilityService() {
             (offerVisible && skippedKey != lastOfferKey && now - lastOfferAt < 60_000) ||
             (acceptTapAt > 0L && now - acceptTapAt < 20_000)
         return CleanPlan.plan(
-            phase = phase, available = available, pendingAccept = pendingAccept != null, offerVisible = offerNow,
+            phase = phase, available = available, pendingAccept = pendingAccept != null || pendingReject != null, offerVisible = offerNow,
             inCall = cleanInCall(), mapsNavRecent = lastMapsNavAt > 0L && now - lastMapsNavAt < 10 * 60_000,
             carConnected = Car.connected == true, hasNotifAccess = CleanNotifListener.ready(this),
         )
@@ -5510,7 +5928,7 @@ class MartiAccessibilityService : AccessibilityService() {
      */
     fun openCoverFromApp() {
         h.post {
-            if (pendingAccept != null) { scheduleCover(); return@post }
+            if (pendingAccept != null || pendingReject != null) { scheduleCover(); return@post }
             onBubbleTap()
         }
     }

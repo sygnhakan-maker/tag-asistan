@@ -82,6 +82,8 @@ class MainActivity : Activity() {
     private var slowAt = 0L
     private var lastOfferTv: TextView? = null
     private var pkgShort: TextView? = null
+    /** Ayarlar > Kabul: otomatik reddet durum satırını tazeler (sayfa açıkken; sayfa değişince bırakılır). */
+    private var rateLineUpd: (() -> Unit)? = null
     // Ana sayfa (Gösterge): vardiya kartı ve gün kartı parçaları
     private var shiftChip: LinearLayout? = null
     private var liveGross: Kit.Stat? = null
@@ -173,6 +175,7 @@ class MainActivity : Activity() {
         heroRing = null; heroPct = null; heroNet = null; heroLine = null; heroBars = null; heroCap = null
         weekTotal = null; actionBox = null; actionSig = ""; jobsBox = null; slowAt = 0L
         liveNet = null; liveLine = null; lastOfferTv = null; pkgShort = null
+        rateLineUpd = null
         val col = column()
         when (i) {
             0 -> buildShiftTab(col)
@@ -424,6 +427,8 @@ class MainActivity : Activity() {
         statusTv.setCompoundDrawablesRelative(Ui.icon(this, Ico.Kind.DOT, if (on) green else red, 10f), null, null, null)
 
         sleepNote?.visibility = if (prefs.sleeping) View.VISIBLE else View.GONE
+        // 17.12 incelemesi: oran satırı canlı değildi; Martı'da Meşgul ekranına bakıp dönünce "henüz okunmadı" kalıyordu
+        rateLineUpd?.invoke()
         val active = KeepAwakeService.running
         val dayOpen = WorkDay.isOpen(this)
         headPill?.let {
@@ -1193,6 +1198,43 @@ class MainActivity : Activity() {
         field("Kabulden önce bekleme (sn, 1–10)", prefs.acceptDelaySec) { prefs.acceptDelaySec = it.coerceIn(1f, 10f) }
         col.addView(tv("Kurala uymayan teklifte iş kartı nedenini yazar (ör. \"Otomatik kabul yok: yolcu 6,3 km uzakta (sınır 4)\"); " +
             "istersen KABUL ET'e kendin basarsın.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
+        // 17.12 kaydı: otomatik reddet (sürücünün isteği). Varsayılan KAPALI; açarken riskler açıkça yazılır.
+        col.addView(section("Otomatik reddet"))
+        val rateLine = tv("", 13f, false, dim).apply { setPadding(0, dp(6), 0, dp(4)) }
+        fun updRate() {
+            val at = prefs.martiAcceptRateAt
+            // 17.12 incelemesi: kapalıyken "Otomatik reddet kapalı. … şu an zarar işi reddeder" diye çelişiyordu;
+            // açıkken oran dışındaki engelleri (oturumda kapandı, vardiya kapalı, üst üste kaçan teklif) saymıyordu.
+            val svc = MartiAccessibilityService.instance
+            val other = when {
+                prefs.safeMode -> "güvenli mod açık"
+                svc == null -> "asistan servisi kapalı"
+                else -> svc.rejectBlocker()
+            }
+            val status = AutoReject.statusLine(prefs.martiAcceptRate, at,
+                java.text.SimpleDateFormat("HH:mm", tr).format(java.util.Date(at)), System.currentTimeMillis(),
+                prefs.missedSinceRate, prefs.rejectsSinceRate, prefs.autoRejectMinRate, prefs.autoReject, other)
+            if (rateLine.text.toString() != status) rateLine.text = status
+        }
+        rateLineUpd = { updRate() }
+        col.addView(swConfirm("Otomatik reddet (zarar işler)", prefs.autoReject,
+            "Otomatik reddet, zarar işte Martı'nın reddet (X) düğmesine senin yerine basar. Martı'ya göre reddedilen de " +
+                "cevapsız kalan da Çağrı Kabul Oranı'nı düşürür; Martı bunu fark ederse hesabın askıya alınabilir. " +
+                "Oran eşiğin altındaysa, okunamadıysa ya da 3 saatten eskiyse reddetmez; üst üste 2 teklif kabul edilmediyse " +
+                "ve bir okumayla 3 retten sonra da durur. Yalnız iş yokken gelen, tek duraklı zarar işlerde çalışır. " +
+                // 17.12 incelemesi: bekleme teklifin kalan süresine göre 1 sn'ye kadar kısalır; metin bunu söylemiyordu
+                "Basmadan önce ${prefs.acceptDelaySec.roundToInt()} sn beklenir (teklifin süresi azsa daha kısa, en az 1 sn); " +
+                "iş kartında KABUL ET'e ya da baloncuğa basarsan, ya da Martı'nın ekranına dokunursan vazgeçer. X'e basınca Martı beklenmedik bir ekran açarsa hiçbir şeye basmaz, sana söyler ve kendini kapatır. Açılsın mı?"
+        ) { prefs.autoReject = it; updRate() })
+        col.addView(label("Kabul oranı en az (%)"))
+        col.addView(num(prefs.autoRejectMinRate.toFloat()).also { e -> onText(e) { t ->
+            (if (t.isBlank()) 75f else flt(t))?.let { prefs.autoRejectMinRate = it.roundToInt().coerceIn(0, 100); updRate() }
+        } })
+        col.addView(rateLine)
+        col.addView(tv("Martı'daki Çağrı Kabul Oranı yalnız Meşgul ekranında ve Profilim'de yazar; asistan oradan okur. " +
+            "Reddetmediği işte iş kartı nedenini yazar (ör. \"Otomatik ret yok: oran %52, eşik %75\"). " +
+            "İş kartındaki REDDET düğmesi eskisi gibi Martı'da hiçbir şeye basmaz.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
+        updRate()
         upd()
     }
 
