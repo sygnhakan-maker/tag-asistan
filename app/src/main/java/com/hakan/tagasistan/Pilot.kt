@@ -8,7 +8,11 @@ package com.hakan.tagasistan
  * Her kuralın yanında hangi kayıttan çıktığı yazar.
  */
 object MapsScreen {
-    enum class Kind { NONE, NAV, PREVIEW, ARRIVED, SEARCHING, OTHER }
+    /**
+     * [STOP_MENU]: 17.12 kaydı (14:05:31): çok duraklı navigasyonda "Navigasyonu kapat"a basınca açılan "Sonraki durağı
+     * kaldır / Navigasyondan çık" seçim penceresi. OTHER sayılıyordu; Haritalar "temiz" sanıldı, pencere açık kaldı.
+     */
+    enum class Kind { NONE, NAV, PREVIEW, ARRIVED, SEARCHING, OTHER, STOP_MENU }
 
     data class View(
         val kind: Kind, val hedef: String = "", val km: Double? = null, val etaMin: Int? = null,
@@ -16,7 +20,8 @@ object MapsScreen {
         val search: Boolean = false,
     ) {
         /** Rota ile ilgili bir şey açık (kapatılmadan yeni rota istenmez). */
-        val routeUi get() = kind == Kind.NAV || kind == Kind.PREVIEW || kind == Kind.ARRIVED || kind == Kind.SEARCHING
+        val routeUi get() = kind == Kind.NAV || kind == Kind.PREVIEW || kind == Kind.ARRIVED || kind == Kind.SEARCHING ||
+            kind == Kind.STOP_MENU   // 17.12 kaydı: durak/çıkış seçim penceresi de rota katmanıdır (temiz sayılmaz)
     }
 
     private val etaRe = Regex("""hedefinize varacaksınız:\s*(?:(\d+)\s*sa\.?\s*)?(\d+)\s*dk""", RegexOption.IGNORE_CASE)
@@ -48,8 +53,16 @@ object MapsScreen {
     fun isArrived(t: List<String>) =
         t.any { it.trim().startsWith("Varış noktası:", true) || it.trim().equals("Yeniden Başlat", true) }
 
+    /** Çok duraklı navigasyonun "Sonraki durağı kaldır / Navigasyondan çık" penceresi açık mı. */
+    fun isStopMenu(t: List<String>) =
+        t.any { it.trim().equals(EXIT_NAV, true) || it.trim().equals("Sonraki durağı kaldır", true) }
+
+    const val EXIT_NAV = "Navigasyondan çık"
+
     fun parse(t: List<String>): View {
         if (t.isEmpty()) return View(Kind.NONE)
+        // 17.12 kaydı (14:05:31): pencere navigasyonun üstünde açılır (modal), o yüzden en önce
+        if (isStopMenu(t)) return View(Kind.STOP_MENU)
         val start = t.any { it.equals("Başla", true) || it.equals("Başlat", true) }
         val navOn = t.any { it.equals("Navigasyonu kapat", true) }
         val hedef = t.firstOrNull { it.startsWith("Hedef,", true) }?.substringAfter(",")?.trim().orEmpty()

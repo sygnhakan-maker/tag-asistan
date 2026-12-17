@@ -48,6 +48,9 @@ object CallPrivacy {
         // arama ekranı düğmeleri (16.12 inceleme: [EKRAN …incallui] satırı da maskelenir; düğme adları okunur kalsın)
         "klavye", "tus", "takimi", "kapat", "ekle", "bekle", "beklet", "sessize", "al", "bluetooth", "kaydet", "kayit",
         "keypad", "speaker", "mute", "hold", "add", "end", "telefon", "phone", "kisiler", "contacts", "son",
+        // 17.12 kaydı (14:18:35): çevirici tuş takımı ve arama sonucu yazıları (EKRAN satırının devamı da maskelenir)
+        "abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz", "telesekreter", "ayrintilar", "kaydedilmemis",
+        "yildiz", "isareti", "basamagi", "sil",
     )
 
     private fun fold(s: String) = s.lowercase(TR).replace('ı', 'i').replace('ç', 'c').replace('ğ', 'g')
@@ -58,6 +61,8 @@ object CallPrivacy {
     /** Alandaki her ad sözcüğü baş harfine iner ("Hasan Demir" → "H. D."); genel sözcükler, rakamlar, maskeler kalır. */
     fun maskField(s: String): String = s.replace(wordRe) { m ->
         val w = m.value.trimEnd('.')
+        // 17.12 kaydı (14:18:35): tek harf zaten baş harftir (çevirici tuşları ",A,B,C" okunur kalsın)
+        if (w.length == 1) return@replace m.value
         if (fold(w) in generic) m.value else w.take(1).uppercase(TR) + "."
     }
 
@@ -70,8 +75,28 @@ object CallPrivacy {
     // 17.12 kaydı (21:04:51.199): "[DOKUNUŞ …dialer] text=<rehber adı>, *** *** ** 98" satırında ad açıktı; maskLine
     // yalnız EKRAN ve BİLDİRİM satırlarını tanıyordu. Arama paketinde text= ve desc= değerleri maskelenir, id= kalır.
     private val touchRe = Regex("""\[DOKUNUŞ ([^\]\s]+)] text=([\s\S]*?) desc=([\s\S]*?) id=""")
+    private val nextStampRe = Regex("""\n\[\d{2}:\d{2}:\d{2}\.\d{3}] \[""")
+    private val anyHeadRe = Regex("""^\[(?:EKRAN|DOKUNUŞ|BİLDİRİM) ([^\]\s]+)] ?(.*)""")
+
+    /**
+     * 17.12 kaydı (14:18:35.988): olaylar.txt'de çok satırlı EKRAN kaydının devam satırları damgasızdır; satır satır
+     * yeniden maskelemede ([Recorder.remaskLine]) tanınmıyordu. Damgalı satır arama paketinin EKRAN / DOKUNUŞ /
+     * BİLDİRİM satırıysa sonraki damgasız satırlar da [maskField]'den geçer.
+     */
+    class Continuation {
+        private var call = false
+        /** Damgalı satır görüldü ([body]: damgası çıkarılmış satır): sonraki devam satırları arama paketinin mi. */
+        fun head(body: String) {
+            val m = anyHeadRe.find(body)
+            call = m != null && isCallNotif(m.groupValues[1], listOf(m.groupValues[2]))
+        }
+        /** Damgasız devam satırı: arama paketininse adlar baş harfe iner. */
+        fun cont(line: String): String = if (call) maskField(line) else line
+    }
+
     private val treeHeadRe = Regex("""^# ([^\s·]+) · """)
-    private val treeAttrRe = Regex("""( (?:text|desc)=")([^"\n]*)(")""")
+    // 17.12 kaydı (14:18:36 agac/…_arama.txt satır 41, 43): çok satırlı desc="Ad Soyad\n…" eşleşmiyordu, ad açık kaldı
+    private val treeAttrRe = Regex("""( (?:text|desc)=")([^"]*)(")""")
 
     /** Arama paketinin ağaç dökümü ("# paket · sebep …" ile başlar) ise text= / desc= değerleri maskelenir. */
     fun maskTree(dump: String): String {
@@ -94,7 +119,9 @@ object CallPrivacy {
         }
         screenRe.find(line)?.takeIf { isCallPackage(it.groupValues[1]) }?.let { sm ->
             val from = sm.range.last + 1
-            val to = line.indexOf('\n', from).let { if (it < 0) line.length else it }
+            // 17.12 kaydı (14:18:35.988): ekran yazısı yeni satıra geçince ("…| Y.\nAyrıntılar | Ad Soyad") devamı açık
+            // kalıyordu. Satırın tamamı, metinde başka kayıt satırı varsa onun saat damgasına kadar maskelenir.
+            val to = nextStampRe.find(line, from)?.range?.first ?: line.length
             return line.substring(0, from) + maskField(line.substring(from, to)) + line.substring(to)
         }
         val m = headRe.find(line) ?: return line

@@ -83,9 +83,22 @@ object FinishRemind {
      */
     fun legFrom(pickedUpAt: Long, stopPassedAt: Long): Long = maxOf(pickedUpAt, stopPassedAt)
 
-    /** Hatırlatma yazısı; nakit işte (mevcut ödeme bilgisinden) tutar eklenir. */
-    fun text(payMethod: String?, fare: Double?): String {
+    /**
+     * Hatırlatma yazısı; nakit işte (mevcut ödeme bilgisinden) tutar eklenir.
+     * 17.12 kaydı (13:54:45 ₺600 "13:05 işinin ödemesi (havale)", 14:01:00 "Nakit 575 lira al."): bu işe havale
+     * eşleşmişse ([bankAmount], PAYMENTS'ta job == işin kabul anı) nakit tutarı söylenmez. Tutar ücretle tam (±1 TL)
+     * tutmuyorsa eşleşme kesin değildir: iki ihtimal de söylenir. Yalnız söz değişir; ödeme kaydı ve eşleştirme aynı.
+     */
+    fun text(payMethod: String?, fare: Double?, bankAmount: Double? = null): String {
         val cash = payMethod?.contains("Nakit", true) == true
+        if (bankAmount != null && bankAmount > 0) {
+            val b = bankAmount.roundToInt()
+            val exact = fare != null && fare > 0 && kotlin.math.abs(fare - bankAmount) <= 1.0
+            return when {
+                exact || !cash || fare == null || fare <= 0 -> "Varıştaysan Bitir'e bas. Havaleyle $b lira geldi, bu işin gibi. Yolcu havale yaptıysa nakit alma."
+                else -> "Varıştaysan Bitir'e bas. Havaleyle $b lira geldi, bu işin olabilir. Yolcu havale yapmadıysa nakit ${fare.roundToInt()} lira al."
+            }
+        }
         return "Varıştaysan Bitir'e bas" + if (cash && fare != null && fare > 0) ". Nakit ${fare.roundToInt()} lira al." else "."
     }
 }

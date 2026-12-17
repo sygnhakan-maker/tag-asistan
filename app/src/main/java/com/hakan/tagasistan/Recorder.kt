@@ -135,8 +135,13 @@ object Recorder {
      * 16.12 kaydı: zip'i yeni sürüm gönderdi ama satırları eski sürüm yazmıştı; gönderen adı açık kaldı (maske yalnız
      * yazarken uygulanıyordu). Gönderimde olaylar.txt satır satır yeniden maskelenir (saat damgasına dokunulmaz).
      */
-    fun remaskLine(line: String): String {
+    fun remaskLine(line: String, cont: CallPrivacy.Continuation? = null): String {
         val st = stampRe.find(line)?.value ?: ""
+        // 17.12 kaydı (14:18:35.988): çok satırlı arama ekranı kaydının damgasız devam satırları da maskelenir
+        if (cont != null) {
+            if (st.isNotEmpty()) cont.head(line.substring(st.length))
+            else return mask(cont.cont(line))
+        }
         return st + mask(line.substring(st.length))   // mask() arama bildirimi başlığını da kapsar (CallPrivacy)
     }
 
@@ -338,7 +343,8 @@ object Recorder {
                     // 16.12 kaydı: eski sürümün yazdığı satırlar zip'e maskesiz giriyordu. Metin dosyaları güncel maskeyle
                     // yeniden maskelenip yazılır (telefondaki dosya değişmez). olaylar.txt büyük olabilir: satır satır.
                     if (f.name == "olaylar.txt") {
-                        f.bufferedReader().useLines { ls -> ls.forEach { zip.write((remaskLine(it) + "\n").toByteArray()) } }
+                        val cont = CallPrivacy.Continuation()
+                        f.bufferedReader().useLines { ls -> ls.forEach { zip.write((remaskLine(it, cont) + "\n").toByteArray()) } }
                     } else if (f.extension.equals("txt", true)) zip.write(mask(f.readText()).toByteArray())
                     else f.inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()

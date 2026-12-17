@@ -2273,7 +2273,8 @@ class MartiAccessibilityService : AccessibilityService() {
             FinishRemind.carLostSignal(dropCarLostAt, now), now) ?: return
         finishRemindDone = true
         if (prefs.sleeping || cleaning) return
-        val msg = FinishRemind.text(payMethod, tripFare)
+        // 17.12 kaydı (14:01:00): havaleyle ödenmiş işte "Nakit 575 lira al" deniyordu; bu işe eşleşen havale söze katılır
+        val msg = FinishRemind.text(payMethod, tripFare, activeJobId()?.let { Payments.bankAmount(this, it) })
         Recorder.log(this, "YOLCULUK", "Bitir hatırlatması ($why): $msg · Bitir'e basılmadı")
         speaker?.say(msg)
         CarNotify.post(this, CarNotify.ID_JOB, msg, important = true)
@@ -2844,6 +2845,8 @@ class MartiAccessibilityService : AccessibilityService() {
         val t = textsOf(root)
         val v = MapsScreen.parse(t)
         val label = when {
+            // 17.12 kaydı (14:05:31): çok duraklı navigasyonda "Navigasyonu kapat" bu pencereyi açar; navigasyon tümden kapatılır
+            v.kind == MapsScreen.Kind.STOP_MENU && t.any { it.trim().equals(MapsScreen.EXIT_NAV, true) } -> MapsScreen.EXIT_NAV
             t.any { it.equals("Navigasyonu kapat", true) } -> "Navigasyonu kapat"
             v.routeUi && t.any { it.equals("Kapat", true) } -> "Kapat"
             else -> null
@@ -3094,6 +3097,11 @@ class MartiAccessibilityService : AccessibilityService() {
                     routeLog("Yol tarifi açılmadı · üstteki uygulama: ${topPackage() ?: "?"} · Haritalar: " +
                         (if (t.isEmpty()) "ekranda yok" else t.take(4).joinToString(" / ").take(80)))
                     rootOf(MAPS)?.let { Recorder.tree(this, it, MAPS, "rota_acilmadi") }
+                    // 17.12 kaydı (14:06:33): durak/çıkış seçim penceresi sürücünün ekranında açık kalmasın (yalnız pencere kapanır)
+                    if (topPackage() == MAPS && MapsScreen.isStopMenu(t)) {
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                        routeLog("Haritalar: durak seçim penceresi Geri ile kapatıldı")
+                    }
                     giveUp("Yol tarifi açılmadı: Martı'dan sen aç", "Yol tarifi açılmadı. Martı'dan sen aç.")
                 }),
             st("Rotayı doğrula", quick = true, act = {
