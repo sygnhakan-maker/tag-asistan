@@ -207,6 +207,9 @@ object CoverPlan {
     const val WEEK_BARS_DP = 56f
     const val WEEK_BARS_MAX_DP = 110f
 
+    /** v0.9.63: iş / teklif kartında boş yer varken satır arasına en çok eklenen boşluk (dp); kart şişmez. */
+    const val CARD_GAP_MAX_DP = 4f
+
     /** Boş yer paylaşılırken iki satır arasına en çok eklenen boşluk (dp). */
     const val FLEX_GAP_MAX_DP = 24f
 

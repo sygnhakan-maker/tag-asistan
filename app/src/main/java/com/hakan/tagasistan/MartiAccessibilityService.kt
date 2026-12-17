@@ -5620,7 +5620,8 @@ class MartiAccessibilityService : AccessibilityService() {
             else -> ""
         }
         val pickupShort = MartiScreen.shortAddress(Nav.pickupAddr)
-        val dropShort = MartiScreen.shortAddress(Nav.dropAddr)
+        // Adres yerine Martı'nın düğme yazısı okunduysa ("Yol tarifi") kartta adres diye gösterilmez
+        val dropShort = MartiScreen.shortAddress(Nav.dropAddr).takeUnless { it.trim().equals("Yol tarifi", ignoreCase = true) } ?: ""
         return when (phase) {
             Tracker.Phase.PICKUP -> Cover.State(
                 caption = "Yolcuya gidiyorsun",

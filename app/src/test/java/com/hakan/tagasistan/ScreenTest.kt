@@ -350,9 +350,8 @@ class ScreenTest {
         assertTrue("ana kart görünmüyor", card.visibility == View.VISIBLE && card.height > 0)
         if (whole) {
             assertTrue("ana kart kesiliyor: kart ${card.height / d} dp, alan ${view.height / d} dp", card.height <= view.height + 1)
-            // Kart alanı boş kalmıyor: kart Bugün şeridine kadar uzanıyor (sahipsiz boşluk yok)
-            if (state.extra.isBlank() && !state.idle)
-                assertTrue("kartın altında boşluk: ${(view.height - card.height) / d} dp", view.height - card.height <= (6 * d).toInt())
+            // v0.9.63: kart boş yeri doldurmak için şişmez; satır araları en çok 4 dp açılır
+            // (ölçüsü [kartSismez] testinde)
         }
         c.cardTextsForTest.filter { shown(it, root) && it.height > 0 }.forEach { t ->
             val top = topIn(t, root)
@@ -573,6 +572,21 @@ class ScreenTest {
         cardButtons = listOf(Cover.Btn("Nakit ödendi", Ico.Kind.CASH, Cover.GREEN) {}),
         shortcuts = listOf(Cover.Btn("Yol tarifi", Ico.Kind.NAV) {}, Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) {},
             Cover.Btn("Ara", Ico.Kind.PHONE) {}, Cover.Btn("Harita", Ico.Kind.PIN) {}))
+
+    /** v0.9.63: yazışma ve arama yokken iş kartı boş yeri doldurmak için şişmez; içeriği kadar kalır. */
+    @Test fun kartSismez() {
+        val c = cover()
+        val st = rideWithCalls.copy(extra = "", chat = emptyList(), lines = listOf("Tutar: ₺348", "Varış: Pendik, Marmara Caddesi no 40"),
+            stats = listOf("19:41" to "varış saati", "9 dk" to "yolda"))
+        c.render(st)
+        ShadowLooper.idleMainLooper()
+        applyInsets(c, 24, 24)
+        assertPainted(draw(c.rootForTest, "perde_kart_sismez", 822, 1782))
+        val d = ctx.resources.displayMetrics.density
+        val h = c.mainCardForTest.height / d
+        assertTrue("iş kartı şişmiş: $h dp", h in 120f..245f)
+        assertTrue("kart alanında yer yok", c.cardsForTest.height > c.mainCardForTest.height)
+    }
 
     /** v0.9.62: perdedeki kilit düğmesi Gizlilik görünümünü açar; "Klasik"e uzun basınca önceki görünüme dönülür. */
     @Test fun perdedenGizlilik() {

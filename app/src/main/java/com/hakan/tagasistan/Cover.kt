@@ -1519,10 +1519,11 @@ class Cover(
             setVPad(todayStrip, STRIP_PAD_DP, (sp.pad * density).toInt())
         } else {
             if (mainCard.visibility != View.VISIBLE) return
+            // v0.9.63: kart içeriği kadar kalır, boş yeri doldurmak için şişmez; satır araları en çok 4 dp açılır
             val gaps = cardGapViews.filter { shownIn(it, mainCard) }
-            val sp = CoverPlan.spread(slack, 0f, gaps.size, 2)
-            gaps.forEach { setGap(it, (sp.gap * density).toInt()) }
-            setVPad(mainCard, cardPadDp, (sp.pad * density).toInt())
+            if (gaps.isEmpty()) return
+            val gap = minOf(slack / gaps.size, CoverPlan.CARD_GAP_MAX_DP)
+            gaps.forEach { setGap(it, (gap * density).toInt()) }
         }
     }
 
@@ -1591,7 +1592,7 @@ class Cover(
                 (if (mainCard.measuredHeight > scroll.measuredHeight) " · UYARI: kart yine de sığmıyor" else " · kesilme yok") +
                 (if (rainOff) " · yağmur satırı gizlendi" else "") + cd
             fill && panoOn == true -> "Ana kart tam · boşluk Bugün panosuna verildi (+${(slackPx / density).toInt()} dp, haftalık çubuk ${weekBars.heightDp.toInt()} dp)"
-            fill -> "Ana kart tam · boşluk karta verildi (+${(slackPx / density).toInt()} dp)" + cd
+            fill -> "Ana kart tam · içeriği kadar (altında ${(slackPx / density).toInt()} dp boş)" + cd
             else -> "Ana kart tam · boşluk yok (kart alanı $area dp)" + (if (rainOff) " · yağmur satırı gizlendi" else "") + cd
         })
     }
