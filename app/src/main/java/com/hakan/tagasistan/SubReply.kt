@@ -231,6 +231,13 @@ object SubReply {
         else -> BusyAct.NOW
     }
 
+    /**
+     * Abone işi bitti (sürücü kapattı ya da abone iptal etti): Martı yeniden Müsait'e alınsın mı (v0.9.84)? Yalnız
+     * Meşgul'e bu iş için asistan aldıysa ([weSetBusy]); sürücü molaya kendi çıktıysa dokunulmaz.
+     */
+    fun availableAfter(enabled: Boolean, weSetBusy: Boolean, shiftActive: Boolean, sleeping: Boolean, martiJob: Boolean): Boolean =
+        enabled && weSetBusy && shiftActive && !sleeping && !martiJob
+
     /** Aynı bildirim yeniden yayınlanınca (WhatsApp cevabımızdan sonra bildirimi günceller) ikinci kez cevaplanmaz. */
     class Dedup(private val windowMs: Long = 10L * 60 * 1000) {
         private val seen = HashMap<String, Long>()

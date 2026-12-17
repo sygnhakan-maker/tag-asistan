@@ -1412,7 +1412,7 @@ class MainActivity : Activity() {
         col.addView(tv("Vardiya kapalıyken \"şu an çalışmıyorum\", yolcun varken \"şu kadar dakika sonra müsaitim, sıraya alayım\", uzaktaysan \"beklerseniz gelirim\" yazılır. Araç isteği olmayan mesajlara cevap yazılmaz, sana haber verilir. Güvenli modda çalışmaz.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
         if (Features.MARTI_AUTOMATION) {
             col.addView(sw("Abone işi onaylanınca Martı'yı Meşgul'e al", prefs.subBusyOnConfirm) { prefs.subBusyOnConfirm = it })
-            col.addView(tv("Martı yolcun varsa o iş bitince alınır. Müsait'e dönüş sende: perdeden \"Müsait ol\".", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+            col.addView(tv("Martı yolcun varsa o iş bitince alınır. Abone işini ana sayfadan kapatınca (ya da abone iptal edince) Martı yeniden Müsait'e alınır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
         }
         fun money(title: String, v: Float, save: (Float) -> Unit) {
             col.addView(label(title))
@@ -1528,12 +1528,17 @@ class MainActivity : Activity() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${p.lat},${p.lon}")).setPackage("com.google.android.apps.maps"))
         } catch (_: Exception) { toast("Haritalar açılamadı") }
         AlertDialog.Builder(this).setTitle("Abone işi · ${j.name}")
-            .setItems(arrayOf("Alışa rota aç", "Varışa rota aç", "WhatsApp'ta aç", "İşi kapat")) { _, i ->
+            .setItems(arrayOf("Alışa rota aç", "Varışa rota aç", "WhatsApp'ta aç", "İşi bitir")) { _, i ->
                 when (i) {
                     0 -> nav(j.pickup)
                     1 -> nav(j.drop)
                     2 -> try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Portfolio.waLink(j.phone, "")))) } catch (_: Exception) { toast("WhatsApp açılamadı") }
-                    else -> { prefs.subJob = ""; showTab(0) }
+                    else -> {
+                        prefs.subJob = ""
+                        val svc = MartiAccessibilityService.instance
+                        if (svc != null) svc.subJobEnded("sürücü kapattı") else prefs.subBusySet = false
+                        showTab(0)
+                    }
                 }
             }.setNegativeButton("Kapat", null).show()
     }

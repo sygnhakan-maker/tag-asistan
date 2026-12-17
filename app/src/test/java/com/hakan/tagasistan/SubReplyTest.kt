@@ -187,6 +187,16 @@ class SubReplyTest {
         assertEquals(SubReply.BusyAct.SKIP, act(job = false, marti = true))
     }
 
+    @Test fun martiBackToAvailableWhenJobEnds() {
+        assertTrue(SubReply.availableAfter(enabled = true, weSetBusy = true, shiftActive = true, sleeping = false, martiJob = false))
+        // Sürücü molaya kendi çıktıysa dokunulmaz
+        assertFalse(SubReply.availableAfter(true, weSetBusy = false, shiftActive = true, sleeping = false, martiJob = false))
+        assertFalse(SubReply.availableAfter(false, true, true, false, false))
+        assertFalse(SubReply.availableAfter(true, true, shiftActive = false, sleeping = false, martiJob = false))
+        assertFalse(SubReply.availableAfter(true, true, true, sleeping = true, martiJob = false))
+        assertFalse(SubReply.availableAfter(true, true, true, false, martiJob = true))
+    }
+
     @Test fun jobRoundTripAndDedup() {
         val j = SubReply.Job("905321234567", "Ahmet Yılmaz", kadikoy, atasehir, 350, 9L)
         assertEquals(j, SubReply.decodeJob(SubReply.encodeJob(j)))
