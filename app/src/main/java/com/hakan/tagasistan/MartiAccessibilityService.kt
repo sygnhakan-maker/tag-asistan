@@ -5474,6 +5474,11 @@ class MartiAccessibilityService : AccessibilityService() {
         return legMin
     }
 
+    private fun clockAfter(now: Long, min: Int): String {
+        val c = java.util.Calendar.getInstance().apply { timeInMillis = now + min * 60_000L }
+        return "%02d:%02d".format(c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE))
+    }
+
     /** v0.9.62 perdedeki yolculuk ayrıntıları (varış / alış saati, yolda geçen süre, işin neti, net ₺/km). */
     private fun rideStats(now: Long, dropoff: Boolean) = CoverPlan.rideStats(dropoff, now,
         if (routeOwner.manual && !dropoff) null else etaMin(), pickedUpAt,
@@ -5641,7 +5646,10 @@ class MartiAccessibilityService : AccessibilityService() {
         return when (phase) {
             Tracker.Phase.PICKUP -> Cover.State(
                 caption = "Yolcuya gidiyorsun",
-                headNote = (if (routeOwner.manual) "" else listOfNotNull(etaText(), distanceText()).joinToString(" · ")).ifBlank { "Yolda" },
+                headNote = (if (routeOwner.manual) "" else listOfNotNull(distanceText(),
+                    etaMin()?.let { "alış " + clockAfter(now, it) }).joinToString(" · ")).ifBlank { "Yolda" },
+                eta = if (routeOwner.manual) null else etaMin(), etaUnit = "dk · yolcuya",
+                progress = if (routeOwner.manual) null else CoverPlan.rideProgress(now - (Tracker.activeJob()?.first ?: now), etaMin()),
                 big = who.ifBlank { "Yolcu" },
                 lines = listOfNotNull(
                     // v0.9.11: yolcuya giderken de işin tutarı görünsün
@@ -5675,7 +5683,9 @@ class MartiAccessibilityService : AccessibilityService() {
             )
             Tracker.Phase.DROPOFF -> Cover.State(
                 caption = if (job.stop > 0) "Yolcu araçta · ${job.stop}. durağa" else "Yolcu araçta",
-                headNote = listOfNotNull(etaText()?.let { "Varış $it" }, distanceText()).joinToString(" · ").ifBlank { "Yolda" },
+                headNote = listOfNotNull(distanceText(), etaMin()?.let { "varış " + clockAfter(now, it) }).joinToString(" · ").ifBlank { "Yolda" },
+                eta = etaMin(), etaUnit = "dk kaldı",
+                progress = if (pickedUpAt > 0L) CoverPlan.rideProgress(now - pickedUpAt, etaMin()) else null,
                 big = who.ifBlank { "Yolculuk" },
                 stats = rideStats(now, true),
                 lines = listOfNotNull(dropShort.ifBlank { null }?.let { (if (job.stop > 0) "${job.stop}. durak: " else "Varış: ") + it },

@@ -89,6 +89,13 @@ class Cover(
         val glance: OfferGlance? = null,
         /** v0.9.62 yolculuk ayrıntıları: küçük kutular (değer → etiket), en çok dört ([CoverPlan.rideStats]). */
         val stats: List<Pair<String, String>> = emptyList(),
+        /**
+         * v0.9.66: kalan süre (dk) biliniyorsa iş kartının en büyük yazısı olur ("16 dk kaldı"); ad ve ödeme türü
+         * tutarın altına iner, [progress] (0..1) ince çubukla çizilir, [stats] tek satıra iner.
+         */
+        val eta: Int? = null,
+        val etaUnit: String = "dk kaldı",
+        val progress: Float? = null,
     )
 
     /**
@@ -140,11 +147,14 @@ class Cover(
         private const val CARD_PAD_DP = 12
         private const val STRIP_PAD_DP = 8
         /** v0.9.62 eylem yuvası (dp): asıl eylem 80 → 64, karolar 76 → 58, ikinci sıra 56 → 46, aralar 12 → 8. */
-        private const val HERO_DP = 64f
-        private const val HERO_TIGHT_DP = 56f
+        private const val HERO_DP = 60f
+        private const val HERO_TIGHT_DP = 52f
         private const val TILE_DP = 58f
         private const val TILE_TIGHT_DP = 52f
-        private const val CHIP_DP = 46f
+        /** v0.9.66: geniş ekranda (≥ 384 dp, dikey) karolar yatay: simge solda, yazı yanında. */
+        private const val TILE_WIDE_DP = 48f
+        private const val TILE_WIDE_TIGHT_DP = 44f
+        private const val CHIP_DP = 42f
         private const val DOCK_GAP_DP = 8
         /** Dikeyde bilgi sütununun en az boyu (dp): başlık + biraz kart; altına inerse eylem yuvası 64 dp'ye iner. */
         private const val MAIN_MIN_DP = 300
@@ -162,8 +172,9 @@ class Cover(
         // Kutular yarı saydam nötr koyu: duvar kâğıdı altından belli olur, yazı beyaz + gölgeli kalır.
         // Düğmeler renkli değil: hepsi saydam beyaz cam; ana düğme biraz daha belirgin.
         // Durum (yeşil/sarı/kırmızı) yalnız düğmenin içindeki küçük simgede ve kısa yazıda görünür.
-        private val CARD = Ui.withAlpha(Ui.SURFACE, 170)
-        private val EDGE = Color.argb(26, 255, 255, 255)
+        // v0.9.66: kartlar ve düğmeler neredeyse opak (duvar kâğıdı içlerinden görünmez, yazı her resimde okunur)
+        private val CARD = Ui.withAlpha(Ui.SURFACE, 236)
+        private val EDGE = Color.argb(38, 255, 255, 255)
         private val KEY = Color.argb(30, 255, 255, 255)
         private val KEY_PRIMARY = Color.argb(58, 255, 255, 255)
         private val PILL = Ui.withAlpha(Ui.SURFACE, 170)
@@ -296,7 +307,7 @@ class Cover(
     // ------------------------------------------------------------ arka plan
 
     private val bgImage = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
-    private val scrim = View(ctx).apply { setBackgroundColor(Color.argb(112, 0, 0, 0)); visibility = View.GONE }
+    private val scrim = View(ctx).apply { setBackgroundColor(Color.argb(150, 0, 0, 0)); visibility = View.GONE }
     private var bgKey = "-"
     private var hasWallpaper = false
 
@@ -660,6 +671,13 @@ class Cover(
         addView(legTv, mlp())
     }
 
+    /** v0.9.66: kalan süre, kartın en büyük yazısı ("16" büyük, "dk kaldı" küçük ve soluk). */
+    private val etaTv = tv(Ui.Type.HERO, FG).apply { maxLines = 1; visibility = View.GONE }
+    /** Yolun geride kalan kısmı: ince çubuk. */
+    private val rideBar = Kit.SplitBar(ctx).apply { visibility = View.GONE }
+    /** Ayrıntılar tek satırda (yolda geçen süre · net · ₺/km). */
+    private val detailTv = tv(Ui.Type.LABEL, DIM).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END; visibility = View.GONE }
+
     /** Tek bakışta para: işin tutarı (yolcuya giderken / yolculukta). Beklerken günün neti yalnız Bugün panosunda. */
     private val moneyTv = tv(Ui.Type.FIGURE_L, FG).apply { maxLines = 1; gravity = Gravity.END }
     private val moneyCap = tv(Ui.Type.CAPTION, FAINT).apply { maxLines = 1; gravity = Gravity.END; setPadding(0, dp(4), 0, 0) }
@@ -670,6 +688,7 @@ class Cover(
     private val heroRow = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         addView(bigTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(etaTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         addView(moneyCol, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(12) })
     }
 
@@ -709,7 +728,7 @@ class Cover(
         addView(countBar, mlp(bottom = 8))
         addView(offerBox)
         addView(idleRow)
-        addView(heroRow); addView(statsRow, mlp(top = 8)); addView(linesTv); addView(projTv); addView(payTv); addView(noteTv)
+        addView(heroRow); addView(rideBar, mlp(top = 8)); addView(statsRow, mlp(top = 8)); addView(linesTv); addView(detailTv, mlp(top = 6)); addView(projTv); addView(payTv); addView(noteTv)
         addView(cardBtnRow)
     }
 
@@ -1309,7 +1328,8 @@ class Cover(
             if (p.topMargin != t) { p.topMargin = t; r.box.layoutParams = p }
             firstRow = false
         }
-        val head = fit.todayHead || sideTodayOff
+        // v0.9.66: iş / teklif sürerken Bugün şeridi yok; günün neti saatin yanında tek rakam
+        val head = fit.todayHead || sideTodayOff || (!lastIdle && !plan.landscape && todayHeadTv.text.isNotEmpty())
         show(todayStrip, wantStrip && !head)
         show(todayHeadTv, wantStrip && head && todayHeadTv.text.isNotEmpty())
     }
@@ -1382,7 +1402,7 @@ class Cover(
     }
 
     /** Boşluk paylaşımında araları açılan satırlar (görünenler): ana kartta ve bekleme panosunda. */
-    private val cardGapViews: List<View> by lazy { listOf(offerBox, ratesRow, legBar, heroRow, statsRow, linesTv, projTv, payTv, noteTv) }
+    private val cardGapViews: List<View> by lazy { listOf(offerBox, ratesRow, legBar, heroRow, rideBar, statsRow, linesTv, detailTv, projTv, payTv, noteTv) }
     private val panoGapViews: List<View> by lazy { listOf(todayStatsTv, todayGrossTv, weekBars) }
 
     private fun shownIn(v: View, top: View): Boolean {
@@ -1483,7 +1503,7 @@ class Cover(
             if (mainCard.measuredHeight <= viewPx) break
             val done = when (row) {
                 CoverPlan.Row.NOTE -> hideRow(noteTv)
-                CoverPlan.Row.STATS -> hideRow(statsRow)
+                CoverPlan.Row.STATS -> { val a = hideRow(statsRow); val b = hideRow(detailTv); val c = hideRow(rideBar); a || b || c }
                 CoverPlan.Row.ADDRESS -> {
                     lines--
                     if (lines <= 0) hideRow(linesTv) else {
@@ -1656,7 +1676,7 @@ class Cover(
         fun setH(v: View, hPx: Int) { val p = v.layoutParams; if (p != null && p.height != hPx) { p.height = hPx; v.layoutParams = p } }
         val heroH = dp((if (dockTight()) HERO_TIGHT_DP else HERO_DP).toInt())
         for (i in 0 until heroBtnBox.childCount) setH(heroBtnBox.getChildAt(i), heroH)
-        val tileH = dp((if (dockTight()) TILE_TIGHT_DP else TILE_DP).toInt())
+        val tileH = dp(tileH().toInt())
         for (i in 0 until tileBox.childCount) (tileBox.getChildAt(i) as? android.view.ViewGroup)?.let { row ->
             for (j in 0 until row.childCount) row.getChildAt(j).let { setH(it, tileH); (it as? LinearLayout)?.let { t -> styleTile(t, dockTight()) } }
         }
@@ -1950,6 +1970,7 @@ class Cover(
         s.caption, s.big, s.bigColor.toString(), s.lines.joinToString("¦"), s.note, s.today, s.extra,
         s.pay, s.payColor.toString(), btnSig(s.cardButtons), btnSig(s.shortcuts),
         s.chat.joinToString("¦"), s.headNote, s.verdict, s.idle.toString(), s.stats.joinToString("¦"),
+        s.eta.toString(), s.etaUnit, s.progress?.let { (it * 50).toInt() }.toString(),
     ).joinToString("|")
 
 
@@ -2027,10 +2048,28 @@ class Cover(
         // Para: işin tutarı satırdan büyük rakama taşınır. Beklerken günün neti yalnız Bugün panosunda (tek yerde).
         val fareLine = if (offer) null else s.lines.firstOrNull { it.startsWith("Tutar:") }
         val restLines = s.lines.filter { it != fareLine }
-        if (fareLine != null) { moneyTv.text = fareLine.removePrefix("Tutar:").trim(); moneyCap.text = "iş tutarı" }
-        else { moneyTv.text = ""; moneyCap.text = "" }
+        // v0.9.66: kalan süre biliniyorsa o büyük yazılır; ad ve ödeme türü tutarın altına iner
+        val ride = !offer && !s.idle && !s.cancelPicking && s.eta != null
+        if (fareLine != null) { moneyTv.text = fareLine.removePrefix("Tutar:").trim(); moneyCap.text = if (ride) s.big else "iş tutarı" }
+        else { moneyTv.text = ""; moneyCap.text = if (ride) s.big else "" }
         moneyTv.setTextColor(FG)
-        show(moneyCol, moneyTv.text.isNotBlank() && g == null)
+        show(moneyTv, moneyTv.text.isNotBlank())
+        moneyCap.setTextColor(if (ride) DIM else FAINT)
+        show(moneyCol, (moneyTv.text.isNotBlank() || (ride && s.big.isNotBlank())) && g == null)
+        if (ride) {
+            val num = s.eta.toString(); val txt = num + " " + s.etaUnit
+            etaTv.text = SpannableString(txt).apply {
+                setSpan(RelativeSizeSpan(0.36f), num.length, txt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ForegroundColorSpan(DIM), num.length, txt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            etaTv.contentDescription = txt
+            val p = s.progress
+            if (p != null) rideBar.set(p to soft(Ui.ACCENT), (1f - p) to Ui.SURFACE3)
+            show(rideBar, p != null)
+            detailTv.text = CoverPlan.rideLine(s.stats)
+        } else show(rideBar, false)
+        show(etaTv, ride)
+        show(detailTv, ride && detailTv.text.isNotBlank())
         if (g == null && !offer) {
             Ui.style(bigTv, Ui.Type.TITLE, if (s.bigColor != FG) soft(s.bigColor) else FG)
             bigTv.textSize = 30f
@@ -2051,7 +2090,7 @@ class Cover(
         show(idleRow, idleLine)
         show(mainC.head, !idleLine)
         mainCard.minimumHeight = if (idleLine) dp(Ui.TOUCH.toInt()) else 0
-        show(bigTv, s.big.isNotBlank() && g == null && !idleLine)
+        show(bigTv, s.big.isNotBlank() && g == null && !idleLine && !ride)
         show(heroRow, g == null && !idleLine && (s.big.isNotBlank() || moneyTv.text.isNotBlank()))
         linesAll = restLines
         linesTv.text = restLines.joinToString("\n")
@@ -2060,7 +2099,7 @@ class Cover(
         show(linesTv, restLines.isNotEmpty())
         projTv.text = proj
         show(projTv, proj.isNotBlank() && g == null)
-        setStats(if (offer || s.idle || s.cancelPicking) emptyList() else s.stats)
+        setStats(if (offer || s.idle || s.cancelPicking || ride) emptyList() else s.stats)
         show(statsRow, statsRow.childCount > 0)
         payTv.text = s.pay
         payTv.setTextColor(if (s.payColor != FG) soft(s.payColor) else FG)
@@ -2321,9 +2360,9 @@ class Cover(
     private fun heroButton(sl: Slot) = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
         val c = if (sl.btn.color == 0 || sl.btn.color == GRAY) FG else sl.btn.color
-        background = Ui.pressable(ctx, Ui.withAlpha(c, 58), Ui.R_ACTION, Ui.withAlpha(c, 200), strokeDp = 2f)
+        background = Ui.pressable(ctx, Ui.withAlpha(Ui.blend(Ui.SURFACE, c, 0.26f), 244), Ui.R_ACTION, Ui.withAlpha(c, 220), strokeDp = 1.5f)
         sl.btn.icon?.let { addView(ImageView(ctx).apply { setImageDrawable(Ico(it, soft(c), 2.4f)) },
-            LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(10) }) }
+            LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) }) }
         addView(tv(Ui.Type.BUTTON, FG).apply {
             text = sl.btn.label; textSize = 20f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         })
@@ -2376,16 +2415,31 @@ class Cover(
         b.animate().scaleX(f).setDuration(Ui.Motion.BASE).setInterpolator(android.view.animation.LinearInterpolator()).start()
     }
 
-    /** Ana eylem karosu: üstte simge, altta yazı; 76 dp. */
+    /** Geniş dikey ekranda karolar yatay (simge solda), dar ekranda ve yatayda dikey (simge üstte). */
+    private fun tileWide(): Boolean {
+        val w = (if (root.width > 0) root.width else ctx.resources.displayMetrics.widthPixels) / density
+        return !plan.landscape && w >= 384f && ctx.resources.configuration.fontScale <= 1.15f
+    }
+
+    private fun tileH(): Float = when {
+        tileWide() -> if (dockTight()) TILE_WIDE_TIGHT_DP else TILE_WIDE_DP
+        else -> if (dockTight()) TILE_TIGHT_DP else TILE_DP
+    }
+
+    /** Ana eylem karosu: geniş ekranda simge solda, yazı yanında (48 dp); dar ekranda üstte simge, altta yazı. */
     private fun tileButton(sl: Slot) = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-        background = Ui.pressable(ctx, Ui.withAlpha(Ui.SURFACE2, 235), Ui.R_ACTION, EDGE)
+        val wide = tileWide()
+        tag = if (wide) "yatay" else null
+        orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL; gravity = Gravity.CENTER
+        background = Ui.pressable(ctx, Ui.withAlpha(Ui.SURFACE2, 244), if (wide) 16f else Ui.R_ACTION, EDGE)
         sl.btn.icon?.let { addView(ImageView(ctx).apply { setImageDrawable(Ico(it, iconTint(sl.btn.color), 2.2f)) },
-            LinearLayout.LayoutParams(dp(28), dp(28))) }
+            LinearLayout.LayoutParams(dp(if (wide) 18 else 28), dp(if (wide) 18 else 28)).apply { if (wide) marginEnd = dp(6) }) }
         addView(tv(Ui.Type.BUTTON, FG).apply {
             text = sl.btn.label; gravity = Gravity.CENTER; maxLines = 1
-            setAutoSizeTextTypeUniformWithConfiguration(10, 16, 1, TypedValue.COMPLEX_UNIT_SP)
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            if (wide) textSize = 14f
+            else setAutoSizeTextTypeUniformWithConfiguration(10, 16, 1, TypedValue.COMPLEX_UNIT_SP)
+        }, if (wide) LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            else LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         styleTile(this, dockTight())
         contentDescription = sl.btn.label
         isClickable = true
@@ -2394,6 +2448,7 @@ class Cover(
 
     /** Karo ölçüleri: 64 dp'lik sıkı yuvada simge küçülür, yazı kalan yere sığar (büyük yazı ölçeğinde de kesilmez). */
     private fun styleTile(t: LinearLayout, tight: Boolean) {
+        if (t.tag == "yatay") { t.setPadding(dp(6), 0, dp(6), 0); return }
         t.setPadding(dp(6), dp(if (tight) 4 else 6), dp(6), dp(if (tight) 3 else 4))
         (t.getChildAt(0) as? ImageView)?.let { iv ->
             val p = iv.layoutParams as LinearLayout.LayoutParams
@@ -2408,7 +2463,7 @@ class Cover(
         setPadding(dp(8), 0, dp(8), 0)
         val danger = sl?.btn?.label?.lowercase(tr)?.contains("iptal") == true
         val ink = if (danger) SOFT_RED else DIM
-        background = Ui.pressable(ctx, Ui.withAlpha(Ui.SURFACE, 200), Ui.R_PILL, EDGE)
+        background = Ui.pressable(ctx, Ui.withAlpha(Ui.SURFACE, 236), Ui.R_FULL, EDGE)
         icon?.let { addView(ImageView(ctx).apply { setImageDrawable(Ico(it, ink, 2f)) },
             LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) }) }
         addView(tv(Ui.Type.LABEL, ink).apply {
@@ -2430,7 +2485,7 @@ class Cover(
         val label = if (on) "Gizliliği kapat" else "Perdeyi gizle"
         return FrameLayout(ctx).apply {
             tag = "dar"
-            background = Ui.pressable(ctx, Ui.withAlpha(if (on) Ui.SUCCESS else Ui.SURFACE, if (on) 60 else 200), Ui.R_PILL,
+            background = Ui.pressable(ctx, if (on) Ui.withAlpha(Ui.blend(Ui.SURFACE, Ui.SUCCESS, 0.26f), 244) else Ui.withAlpha(Ui.SURFACE, 236), Ui.R_FULL,
                 if (on) Ui.withAlpha(Ui.SUCCESS, 200) else EDGE)
             addView(ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.LOCK, if (on) soft(Ui.SUCCESS) else DIM, 2f)) },
                 FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
@@ -2501,7 +2556,7 @@ class Cover(
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp((if (dockTight()) HERO_TIGHT_DP else HERO_DP).toInt())))
         val perRow = if (hero == null && rest.size == 4) 2 else 3
         rest.chunked(perRow).forEachIndexed { i, chunk ->
-            tileBox.addView(rowOf(chunk.map { tileButton(it) }, if (dockTight()) TILE_TIGHT_DP else TILE_DP), mlp().apply {
+            tileBox.addView(rowOf(chunk.map { tileButton(it) }, tileH()), mlp().apply {
                 topMargin = if (i > 0 || hero != null) gap else 0
             })
         }

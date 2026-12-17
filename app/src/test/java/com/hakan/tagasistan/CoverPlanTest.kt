@@ -189,4 +189,16 @@ class CoverPlanTest {
         assertEquals(listOf("-₺35" to "net"), CoverPlan.rideStats(false, now, null, 0L, -35.2, null, 0.0))
         assertEquals(emptyList<Pair<String, String>>(), CoverPlan.rideStats(true, now, null, 0L, null, null, null))
     }
+
+    /** v0.9.66: tek satır ayrıntı ve yolun ilerlemesi. */
+    @Test fun yolculukSatiriVeIlerleme() {
+        assertEquals("9 dk yolda · net ₺212 · ₺24/km",
+            CoverPlan.rideLine(listOf("19:41" to "varış saati", "9 dk" to "yolda", "₺212" to "net", "₺24" to "net / km")))
+        assertEquals("net ₺402 · 16,3 km yolculuk", CoverPlan.rideLine(listOf("18:40" to "alış saati", "₺402" to "net", "16,3 km" to "yolculuk")))
+        assertEquals("", CoverPlan.rideLine(emptyList()))
+        assertEquals(0.36f, CoverPlan.rideProgress(9 * 60_000L, 16)!!, 0.001f)
+        assertEquals(null, CoverPlan.rideProgress(60_000L, null))
+        assertEquals(null, CoverPlan.rideProgress(-5L, 10))
+        assertEquals(0.02f, CoverPlan.rideProgress(0L, 30)!!, 0.001f)
+    }
 }

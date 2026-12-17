@@ -162,6 +162,27 @@ object CoverPlan {
         return l.take(4)
     }
 
+    /**
+     * v0.9.66 iş kartının tek satır ayrıntısı (kalan süre büyük yazıldığında): saat kutuları başlık notuna taşındığı
+     * için burada yok. Örn. "9 dk yolda · net ₺212 · ₺24/km".
+     */
+    fun rideLine(stats: List<Pair<String, String>>): String = stats.mapNotNull { (v, l) ->
+        when (l) {
+            "varış saati", "alış saati" -> null
+            "yolda" -> "$v yolda"
+            "net" -> "net $v"
+            "net / km" -> "$v/km"
+            else -> "$v $l"
+        }
+    }.joinToString(" · ")
+
+    /** Yolun ne kadarı geride kaldı (0..1): geçen süre / (geçen + kalan). Bilinmiyorsa null. */
+    fun rideProgress(elapsedMs: Long, etaMin: Int?): Float? {
+        if (etaMin == null || etaMin <= 0 || elapsedMs < 0) return null
+        val left = etaMin * 60_000f
+        return (elapsedMs / (elapsedMs + left)).coerceIn(0.02f, 0.98f)
+    }
+
     // ------------------------------------------------------------ başlık biçimi (tek satır / kısa / alt alta)
 
     /**

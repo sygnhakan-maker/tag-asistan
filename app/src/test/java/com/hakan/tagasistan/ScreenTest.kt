@@ -569,6 +569,7 @@ class ScreenTest {
         chat = listOf("Sen: Merhaba, yoldayım. Yaklaşık 14 dk sonra oradayım", "Sen: Merhaba, sizi almama yaklaşık 350 metre kaldı",
             "Yolcu: (yazısız bir şey gönderdi: sesli mesaj ya da konum olabilir, Martı'da bak)"),
         stats = listOf("19:16" to "varış saati", "12 dk" to "yolda", "₺402" to "net", "₺25" to "net / km"),
+        eta = 50, progress = 0.2f,
         cardButtons = listOf(Cover.Btn("Nakit ödendi", Ico.Kind.CASH, Cover.GREEN) {}),
         shortcuts = listOf(Cover.Btn("Yol tarifi", Ico.Kind.NAV) {}, Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) {},
             Cover.Btn("Ara", Ico.Kind.PHONE) {}, Cover.Btn("Harita", Ico.Kind.PIN) {}))
@@ -577,7 +578,8 @@ class ScreenTest {
     @Test fun kartSismez() {
         val c = cover()
         val st = rideWithCalls.copy(extra = "", chat = emptyList(), lines = listOf("Tutar: ₺348", "Varış: Pendik, Marmara Caddesi no 40"),
-            stats = listOf("19:41" to "varış saati", "9 dk" to "yolda"))
+            stats = listOf("19:41" to "varış saati", "9 dk" to "yolda", "₺212" to "net", "₺24" to "net / km"), eta = 16, progress = 0.36f,
+            headNote = "6,9 km · varış 19:41")
         c.render(st)
         ShadowLooper.idleMainLooper()
         applyInsets(c, 24, 24)
@@ -585,6 +587,11 @@ class ScreenTest {
         val d = ctx.resources.displayMetrics.density
         val h = c.mainCardForTest.height / d
         assertTrue("iş kartı şişmiş: $h dp", h in 120f..245f)
+        // v0.9.66: iş sürerken Bugün şeridi yok, net saatin yanında; kalan süre kartın en büyük yazısı
+        assertTrue("Bugün şeridi iş sürerken görünüyor", c.todayForTest.visibility != View.VISIBLE)
+        assertTrue("günün neti başlıkta yok", c.todayHeadForTest.visibility == View.VISIBLE)
+        val eta = find(c.mainCardForTest) { it.contentDescription == "16 dk kaldı" }
+        assertTrue("kalan süre görünmüyor", eta != null && eta.height > 0 && eta.width > 0)
         assertTrue("kart alanında yer yok", c.cardsForTest.height > c.mainCardForTest.height)
     }
 
