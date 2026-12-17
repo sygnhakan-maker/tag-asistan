@@ -103,6 +103,8 @@ object OfferLost {
         val rejected: Boolean = false,
         /** Sürücü teklif ekrandayken Martı'ya kendi dokundu (Martı'da kendi kabul etmiş / kapatmış olabilir). */
         val driverTouchedMarti: Boolean = false,
+        /** Kabul'e basıldıktan sonra Martı "Bu talep artık geçerli değil" dedi ([TapLost]): basış işi almadı. */
+        val bannerAfterTap: Boolean = false,
     )
 
     /** "Kabul edilemedi" DENMEME sebebi (kayda yazılır); söylenecekse null. */
@@ -112,7 +114,9 @@ object OfferLost {
         !i.planned -> "otomatik kabul kurulu değildi / sürücü vazgeçti"
         i.rejected -> "asistan reddetti"
         i.skipped -> "sürücü geçti"
-        i.acceptTapped -> "Kabul'e basıldı"
+        // 17.12 kaydı (15:48:59.5 → 15:49:00.9): Kabul'e basıldı, ardından "Bu talep artık geçerli değil" geldi; sürücüye son
+        // "Kabul ediyorum" denmişti, düzeltilmedi. Şerit basıştan sonra görüldüyse basış susturmaz (iş başladıysa yine susar).
+        i.acceptTapped && !i.bannerAfterTap -> "Kabul'e basıldı"
         i.driverTouchedMarti -> "sürücü Martı'ya dokundu"
         i.jobStarted || i.tripScreen -> "iş başladı"
         i.queuedTaken -> "sıraya alındı"

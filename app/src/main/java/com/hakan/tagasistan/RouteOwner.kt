@@ -169,10 +169,14 @@ class RouteOwner {
      * neden sayılmadığı. Yalnız şu durumda varış sayılır: navigasyon son [ARRIVE_NAV_MS] içinde görüldü, arada önizleme /
      * arama ekranı görülmedi ve navigasyon kapatılmadı, okunan son kalan mesafe (varsa) küçüktü.
      */
-    fun arrivedPlausible(now: Long): String? {
+    // 17.12 kaydı (16:12:44): asistanın yolcu araması 1:39 sürdü, navigasyon bu yüzden görülemedi; varış ekranı
+    // "110 sn önce görüldü" diye reddedildi. Görüşme ([callBeganAt]–[callEndAt]) varsa yaş bittiği andan ölçülür ([ArriveAfterCall]).
+    fun arrivedPlausible(now: Long, callBeganAt: Long = 0L, callEndAt: Long = 0L): String? {
         if (manual) return "rota sende"
         if (navAt == 0L) return "bu bacakta navigasyon hiç görülmedi"
-        if (now - navAt > ARRIVE_NAV_MS) return "navigasyon en son ${(now - navAt) / 1000} sn önce görüldü"
+        val ref = ArriveAfterCall.navRef(navAt, callBeganAt, callEndAt, ARRIVE_NAV_MS)
+        if (now - ref > ARRIVE_NAV_MS) return "navigasyon en son ${(now - navAt) / 1000} sn önce görüldü" +
+            if (ref != navAt) " (görüşme ${(now - ref) / 1000} sn önce bitti)" else ""
         if (otherAt >= navAt) return "arada önizleme / arama ekranı görüldü"
         if (closedAt >= navAt) return "navigasyon kapatılmıştı"
         if ((lastKm != null || lastEta != null) && !small(lastKm, lastEta))
@@ -305,11 +309,13 @@ object AutoCall {
      */
     // 16.12 kaydı (02:01:26): 550 m'de yine "yaklaşık 350 metre" yazıldı (mesafe eşikle sınırlanıyordu); sınır kaldırıldı,
     // gerçek mesafe 50 m'ye yuvarlanıp yazılır.
-    fun nearText(meters: Double?): String {
+    // 17.12 kaydı (16:10:32): kabul mesajından sonra yolcuya yine "Merhaba" ile başlayan mesaj gitti. Bu işte yolcuya
+    // daha önce mesaj gittiyse ([greeted]) "Merhaba, " yazılmaz.
+    fun nearText(meters: Double?, greeted: Boolean = false): String {
         val d = meters?.takeIf { it > 0.0 }
-        if (d == null || d < NEAR_NO_DISTANCE_M) return "Merhaba, birazdan oradayım."
-        val r = Math.round(d / 50.0) * 50
-        return "Merhaba, sizi almama yaklaşık $r metre kaldı."
+        val body = if (d == null || d < NEAR_NO_DISTANCE_M) "birazdan oradayım."
+        else "sizi almama yaklaşık ${Math.round(d / 50.0) * 50} metre kaldı."
+        return if (greeted) body.replaceFirstChar { it.uppercase() } else "Merhaba, $body"
     }
 
     /**

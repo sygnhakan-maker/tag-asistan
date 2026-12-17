@@ -652,13 +652,26 @@ class MartiAccessibilityService : AccessibilityService() {
                 // (15.12 03:09 kaydı: 4,5 km uzakta, navigasyon kapatılmışken varış sayıldı), bkz. [RouteOwner.arrivedPlausible]
                 if (v.kind == MapsScreen.Kind.ARRIVED && phase == Tracker.Phase.PICKUP && job.navAt > 0L && now - job.navAt > 20_000 &&
                     mapsNavSeenAt > job.navAt && (!job.nearDone || job.arriveWait) && !arrived && !arriveStarted) {
-                    val no = routeOwner.arrivedPlausible(now)
+                    // 17.12 kaydı (16:12:44): görüşme sürerken navigasyon görülemedi, varış ekranı "110 sn önce" diye reddedildi.
+                    // Navigasyonun yaşı görüşme bittikten sonra ölçülür ([ArriveAfterCall]).
+                    val no = routeOwner.arrivedPlausible(now, callBeganAt, if (callOn) now else lastCallEndAt)
                     // 16.12 kaydı: Adresteyim mesafeyi bekliyorken Haritalar varış ekranını gösterirse beklemeden basılır
                     if (no == null && job.arriveWait) arriveNow("Haritalar varış ekranını gösterdi")
                     else if (no == null) nearReached("Haritalar varış ekranını gösterdi (kalan mesafe okunamadan varıldı)")
-                    else if (now - arriveIgnoredAt > 60_000) {
-                        arriveIgnoredAt = now
-                        Recorder.log(this, "YOLCULUK", "Haritalar'ın varış ekranı varış sayılmadı: $no")
+                    else {
+                        if (now - arriveIgnoredAt > 60_000) {
+                            arriveIgnoredAt = now
+                            Recorder.log(this, "YOLCULUK", "Haritalar'ın varış ekranı varış sayılmadı: $no")
+                        }
+                        // 17.12 kaydı (16:12:44): Adresteyim beklerken varış ekranı reddedildi, sürücüye "sen bas" denmedi.
+                        // Körlemesine basılmaz; Adresteyim beklemesi başına bir kez söylenir.
+                        if (job.arriveWait && !job.arriveBlindWarned) {
+                            job.arriveBlindWarned = true
+                            Recorder.log(this, "YOLCULUK", "Varış ekranı varış sayılmadı, Adresteyim'e basılmadı: sürücü uyarıldı")
+                            sayStatus(ArriveBlind.STATUS)
+                            speaker?.say(ArriveBlind.SPEECH, chime = true)
+                            CarNotify.post(this, CarNotify.ID_JOB, ArriveBlind.CARD, important = true)
+                        }
                     }
                 }
             }
@@ -1039,6 +1052,8 @@ class MartiAccessibilityService : AccessibilityService() {
         lastOfferAt = now
         skippedKey = null
         available = true
+        // 17.12 kaydı: teklif geldi = Müsait; Meşgul hatırlatması ve perde notu biter ([BusyRemind])
+        endBusyRemind("teklif geldi (Müsait)")
         peekUntil = 0L      // teklif gelince perde geri gelsin
         // Alıştaki iş düşmüşken gelen teklif "sıradaki" değildir (15.12 17:47: "Bu talep artık geçerli değil" ekranında
         // gelen yeni teklif sıradaki diye okundu): önce düşen iş kapanır.
@@ -1262,14 +1277,14 @@ class MartiAccessibilityService : AccessibilityService() {
      * hiçbir şey söylenmedi. [OfferLost.VERIFY_MS] sonra bakılır: iş başlamadıysa, teklif dönmediyse, Kabul'e
      * basılmadıysa, sürücü geçmediyse bekleyen kabul iptal edilir ve sürücüye söylenir. Teklif başına tek doğrulama.
      */
-    private fun offerLostLater(seq: Long, key: String, why: String) {
+    private fun offerLostLater(seq: Long, key: String, why: String, afterTap: Boolean = false) {
         if (seq == 0L || lostSaidSeq == seq || lostCheckSeq == seq) return
         lostCheckSeq = seq
         val wasQueued = offerQueued
-        h.postDelayed({ offerLostCheck(seq, key, why, wasQueued) }, OfferLost.VERIFY_MS)
+        h.postDelayed({ offerLostCheck(seq, key, why, wasQueued, afterTap) }, if (afterTap) TapLost.VERIFY_MS else OfferLost.VERIFY_MS)
     }
 
-    private fun offerLostCheck(seq: Long, key: String, why: String, wasQueued: Boolean) {
+    private fun offerLostCheck(seq: Long, key: String, why: String, wasQueued: Boolean, afterTap: Boolean = false) {
         if (lostCheckSeq == seq) lostCheckSeq = 0L
         val now = System.currentTimeMillis()
         val t = mt()   // olay kısıtına takılmış olabilir: ekran bir kez daha okunur
@@ -1289,6 +1304,8 @@ class MartiAccessibilityService : AccessibilityService() {
             rejected = rejectTapSeq == seq,
             // Sürücü bu teklif ekrandayken Martı'ya kendi dokunduysa (kendi kabul etmiş olabilir; iş birkaç sn sonra başlar)
             driverTouchedMarti = martiTouchAt >= lastOfferAt && lastOfferAt > 0L && seq == offerSeq,
+            // 17.12 kaydı (15:49:00.884): basıştan sonra "Bu talep artık geçerli değil" görüldü ([TapLost])
+            bannerAfterTap = afterTap && goneBannerSeq == seq,
         ))
         if (silent != null) {
             Recorder.log(this, "ASISTAN", "Teklif kalktı ($why): 'kabul edilemedi' denmedi · $silent")
@@ -1760,6 +1777,14 @@ class MartiAccessibilityService : AccessibilityService() {
         offerVisible = false
         // "Bu talep artık geçerli değil" şeridi teklif kalktıktan hemen sonra görülürse talep Martı tarafında düşmüştür
         if (offerGoneAt > 0L && now - offerGoneAt < 3000 && MartiScreen.isRequestGone(texts)) goneBannerSeq = offerSeq
+        // 17.12 kaydı (15:48:59.530 → 15:49:00.884): Kabul'e basıldıktan sonra talep düştü, sürücüye son "Kabul ediyorum"
+        // denmişti ve düzeltilmedi. Basıştan hemen sonra şerit görüldüyse "kabul edilemedi" doğrulaması kurulur ([TapLost]).
+        val tapKey = acceptTapKey
+        if (tapKey != null && TapLost.check(tapKey == lastOfferKey, now - acceptTapAt, MartiScreen.isRequestGone(texts),
+                phase == Tracker.Phase.NONE, offerQueued)) {
+            goneBannerSeq = offerSeq
+            offerLostLater(offerSeq, tapKey, "Kabul'e basıldıktan sonra talep düştü", afterTap = true)
+        }
         // Ret sonrası "yeni yazı" ayrımı için: iş yokken görülen olağan boş ekranların yazıları ([RejectCheck])
         if (phase == Tracker.Phase.NONE && !rejectWatching && idleSeen.size < RejectCheck.MAX_SEEN &&
             MartiScreen.isIdle(texts) && !MartiScreen.isUnknownBlocker(texts)) idleSeen.addAll(texts)
@@ -1790,6 +1815,9 @@ class MartiAccessibilityService : AccessibilityService() {
             if (screenStatus && available != true) {
                 available = true
                 Recorder.log(this, "ASISTAN", "Durum Martı ekranından okundu: Müsait" + if (card) " (değerlendirme kartı açık)" else "")
+                // 17.12 kaydı (15:58 → 15:59): sürücü Martı'nın içinden Müsait'e geçti; 3. hatırlatmadan sonra tick
+                // kurulmadığı için "Meşgul" notu perdede kalıyordu, sonraki kendi Meşgul'ünde de eski hatırlatma sürüyordu.
+                endBusyRemind("Müsait görüldü")
             } else if (!screenStatus && available == true && now - statusSetAt > 3000) {
                 available = false
                 Recorder.log(this, "ASISTAN", "Durum Martı ekranından okundu: Meşgul" + if (card) " (değerlendirme kartı açık)" else "")
@@ -1800,6 +1828,11 @@ class MartiAccessibilityService : AccessibilityService() {
                     Recorder.log(this, "ASISTAN", "Uyarı: Martı'da durum Meşgul (asistan basmadı) · otomatik Müsait'e alınmadı")
                     Tones.play(this)
                     CarNotify.post(this, CarNotify.ID_JOB, "Martı'da durum Meşgul", important = true)
+                    // 17.12 kaydı (15:49:04 → 15:59:01): tek ton + kart yetmedi, sürücü ~10 dk Meşgul kaldı. Meşgul sürdükçe
+                    // sesli hatırlatma ([BusyRemind]). Otomatik Müsait'e basılmaz.
+                    busyRemindFrom = now; busyReminds = 0; busyRemindAt = 0L
+                    h.removeCallbacks(busyRemindTick)
+                    h.postDelayed(busyRemindTick, BusyRemind.REMIND_MS)
                 }
             }
         }
@@ -1970,6 +2003,7 @@ class MartiAccessibilityService : AccessibilityService() {
             if (phase == Tracker.Phase.PICKUP && MartiScreen.hasCodeButton(texts) && !arrived) {
                 arrived = true
                 Recorder.log(this, "YOLCULUK", "Adresteyim gönderilmiş (Kodu Gir göründü)")
+                startWaitAfterArrive(now)
             }
         }
 
@@ -2580,6 +2614,9 @@ class MartiAccessibilityService : AccessibilityService() {
         var arriveReadAt = 0L
         /** 17.12 kaydı: mesafe okunamıyor uyarısı (Adresteyim beklemesi başına bir kez) ve son "navigasyon durdu" uyarısı. */
         var arriveBlindWarned = false
+        /** 17.12 kaydı (16:10:52): yaklaşma mesajının cevap beklemesi Adresteyim'den sonra başlar ([NearWait]); mesajın anı. */
+        var waitAfterArrive = false
+        var nearMsgAt = 0L
         var navLostWarnedAt = 0L
         /**
          * Haritalar önizlemede kaldı (ya da rota açılamadı): Başla'ya sürücü basar. Navigasyon başlayınca iş kaldığı
@@ -2616,6 +2653,8 @@ class MartiAccessibilityService : AccessibilityService() {
     private var lastCallEndAt = 0L
     /** Son görüşme konuşma sayılacak kadar sürdü mü ([TALK_MS]). Kısa çalıp kapanan arama cevapları düşürmez. */
     private var lastCallTalked = false
+    /** 17.12 kaydı: konuşma sayılan son görüşmenin bittiği an ([NearWait.talkEnd]); sonraki kısa arama bunu silmez. */
+    private var lastTalkEndAt = 0L
     private var mapsPullAt = 0L
     /** Önizlemeyi sürücü görsün diye perde kaldırıldı: navigasyon başlayınca, beklenmeyince ya da iş kapanınca geri gelir. */
     private var peekedForNav = false
@@ -2842,6 +2881,7 @@ class MartiAccessibilityService : AccessibilityService() {
             callOn = false
             lastCallEndAt = now
             lastCallTalked = now - callBeganAt >= TALK_MS
+            lastTalkEndAt = NearWait.talkEnd(lastTalkEndAt, callBeganAt, now, TALK_MS)
             if (lastCallTalked) {
                 val stale = queue.pending().filter {
                     (it.kind == JobQueue.Kind.MSG && it.why == "cevap") || (it.kind == JobQueue.Kind.CHAT_READ && it.createdAt < callBeganAt)
@@ -3104,6 +3144,22 @@ class MartiAccessibilityService : AccessibilityService() {
         arriveNow(why)
     }
 
+    /**
+     * 17.12 kaydı (16:10:52): Adresteyim beklerken ertelenen yaklaşma mesajı cevap beklemesi ([NearWait]) Adresteyim
+     * gönderilince başlar. Yolcu bu arada yazdıysa / arama kapandıysa kurulmaz.
+     */
+    private fun startWaitAfterArrive(now: Long) {
+        if (!job.waitAfterArrive) return
+        job.waitAfterArrive = false
+        val no = AutoCall.nearWaitSkip(lastPassengerMsgAt, job.nearMsgAt, noAutoCall)
+        if (no != null) {
+            Recorder.log(this, "YOLCULUK", "Adresteyim gönderildi, yaklaşma mesajına cevap beklenmeyecek ($no)")
+            return
+        }
+        job.waitFrom = now; job.waitWhy = "yaklaşma"
+        Recorder.log(this, "YOLCULUK", "Adresteyim gönderildi: yaklaşma mesajına ${replyWaitMs() / 1000} sn cevap beklenecek, gelmezse aranacak")
+    }
+
     /** Bekleyen otomatik Adresteyim sıraya girer (işte bir kez). */
     private fun arriveNow(why: String) {
         if (!job.arriveWait) return
@@ -3122,7 +3178,8 @@ class MartiAccessibilityService : AccessibilityService() {
         // Yaklaşma ayrı bir aşamadır: kabulde kapatılan arama buradaki aramayı engellemez. Ama sürücü bu alışta yolcuyla
         // az önce telefonda konuştuysa konu konuşulmuştur, yeniden aranmaz (bkz. [AutoCall.keepOffAtNear]).
         val now = System.currentTimeMillis()
-        val talkedAt = if (callOn && now - callBeganAt >= TALK_MS) now else if (lastCallTalked) lastCallEndAt else 0L
+        // 17.12 kaydı (16:01:21 konuşması, 16:10:30 yaklaşma): son görüşme kısa çıkınca önceki konuşma görülmüyordu
+        val talkedAt = if (callOn && now - callBeganAt >= TALK_MS) now else lastTalkEndAt
         if (AutoCall.keepOffAtNear(talkedAt, jobFlowAt, now)) {
             noAutoCall = true
             Recorder.log(this, "ARAMA", "Yolcuyla az önce telefonda konuştun: yaklaşınca otomatik arama yapılmayacak")
@@ -3145,7 +3202,8 @@ class MartiAccessibilityService : AccessibilityService() {
         if (job.nearMsgSent || prefs.acceptMode == Prefs.ACCEPT_NONE) return
         // 16.12 kaydı: 150 m kala "yaklaşık 350 metre kaldı" yazıldı (eşik yazılıyordu); gerçek mesafe yazılır (bkz. [AutoCall.nearText])
         enqueue(JobQueue.Kind.MSG, if (auto) "yaklaşma" else "adres",
-            text = if (auto) AutoCall.nearText(meters) else "Adrese geldim, sizi bekliyorum.", chip = "Adrese geldim.")
+            // 17.12 kaydı (16:10:32): kabul mesajından sonra yine "Merhaba" yazılıyordu
+            text = if (auto) AutoCall.nearText(meters, greeted = kabulSentAt > 0L) else "Adrese geldim, sizi bekliyorum.", chip = "Adrese geldim.")
     }
 
     /** İş kabul edildi (ya da sıradaki iş başladı): önce rota, sonra ayara göre mesaj ya da arama. */
@@ -3607,9 +3665,16 @@ class MartiAccessibilityService : AccessibilityService() {
                     job.nearMsgSent = true
                     // 16.12 kaydı: yolcu zaten yazmışken / otomatik arama kapalıyken de "cevap gelmezse aranacak" kuruluyordu
                     val no = AutoCall.nearWaitSkip(lastPassengerMsgAt, t.createdAt, noAutoCall)
+                    job.nearMsgAt = t.createdAt
                     if (no != null) {
                         job.waitFrom = 0L
                         Recorder.log(this, "YOLCULUK", "Yaklaşma mesajı gitti, cevap beklenmeyecek ($no): arama yapılmayacak")
+                    } else if (NearWait.afterArrive(t.why, job.arriveWait, arrived)) {
+                        // 17.12 kaydı (16:10:52): Adresteyim mesafeyi beklerken yolcu arandı, görüşme otomatik Adresteyim'i
+                        // engelledi. Sıra "mesaj → Adresteyim → cevap yoksa ara": bekleme Adresteyim gönderilince başlar.
+                        job.waitFrom = 0L
+                        job.waitAfterArrive = true
+                        Recorder.log(this, "YOLCULUK", "Yaklaşma mesajı gitti: cevap beklemesi Adresteyim'den sonra başlayacak")
                     } else {
                         job.waitFrom = now; job.waitWhy = "yaklaşma"
                         Recorder.log(this, "YOLCULUK", "Yaklaşma mesajına ${replyWaitMs() / 1000} sn cevap beklenecek, gelmezse aranacak")
@@ -3694,6 +3759,7 @@ class MartiAccessibilityService : AccessibilityService() {
             arrivedAt = System.currentTimeMillis()
             Recorder.log(this, "ASISTAN", "Adresteyim gönderildi")
             speaker?.say("Adresteyim gönderildi.")
+            startWaitAfterArrive(arrivedAt)
             if (!auto) nearContact(auto = false)
         })
         // Martı'nın kod ekranı burada açık bırakılmaz: açık kalınca "Yolcuyu ara" bulunamıyordu (14.12 00:11 kaydı)
@@ -4832,6 +4898,50 @@ class MartiAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * 17.12 kaydı (15:49:04 → 15:59:01): Martı kendiliğinden Meşgul'e aldı, uyarı tek ton + kart oldu, sürücü ~10 dk
+     * Meşgul kaldı. [BusyRemind.REMIND_MS] arayla en çok [BusyRemind.MAX_REMINDS] kez ses + araç kartı + perde notu.
+     * Müsait'e basılmaz (karar sürücünün).
+     */
+    private var busyRemindFrom = 0L
+    private var busyReminds = 0
+    private var busyRemindAt = 0L
+    private val busyRemindTick = object : Runnable {
+        override fun run() {
+            h.removeCallbacks(this)
+            val stop = BusyRemind.stop(available, phase == Tracker.Phase.NONE, busyByDriverAt, Tracker.shiftActive,
+                prefs.sleeping, cleaning, selfieAbortAt > 0L)
+            if (stop != null) {
+                if (statusNote == BusyRemind.NOTE) sayStatus("")
+                if (busyReminds > 0) Recorder.log(this@MartiAccessibilityService, "ASISTAN", "Meşgul hatırlatması bitti: $stop")
+                busyRemindFrom = 0L; busyReminds = 0; busyRemindAt = 0L
+                return
+            }
+            val now = System.currentTimeMillis()
+            if (BusyRemind.due(busyRemindFrom, busyReminds, busyRemindAt, now)) {
+                busyReminds++
+                busyRemindAt = now
+                Recorder.log(this@MartiAccessibilityService, "ASISTAN",
+                    "Hatırlatma $busyReminds/${BusyRemind.MAX_REMINDS}: Martı'da durum hâlâ Meşgul (asistan basmadı) · otomatik Müsait'e alınmadı")
+                speaker?.say(BusyRemind.SPEECH, always = true)
+                CarNotify.post(this@MartiAccessibilityService, CarNotify.ID_JOB, BusyRemind.CARD, important = true)
+                sayStatus(BusyRemind.NOTE)
+            }
+            // 17.12 kaydı: 3. hatırlatmadan sonra tick kurulmuyordu, not perdede kalıyordu. Artık stop gelene kadar
+            // (sessizce) bakmaya devam eder; ses / kart en çok MAX_REMINDS kez.
+            h.postDelayed(this, BusyRemind.nextDelay(busyRemindFrom, busyReminds, busyRemindAt, now))
+        }
+    }
+
+    /** Meşgul hatırlatmasını bitirir (tick iptal, sayaç sıfır, perde notu silinir). */
+    private fun endBusyRemind(why: String) {
+        val active = busyRemindFrom > 0L
+        h.removeCallbacks(busyRemindTick)
+        busyRemindFrom = 0L; busyReminds = 0; busyRemindAt = 0L
+        if (statusNote == BusyRemind.NOTE) sayStatus("")
+        if (active) Recorder.log(this, "ASISTAN", "Meşgul hatırlatması bitti: $why")
+    }
+
     private fun clearSelfieAbort(why: String) {
         h.removeCallbacks(selfieAbortTick)
         val warned = selfieAbortWarns
@@ -4851,6 +4961,9 @@ class MartiAccessibilityService : AccessibilityService() {
         }
         if (!target) availableRetryUntil = 0L
         busyByDriverAt = if (target) 0L else System.currentTimeMillis()
+        // 17.12 kaydı (15:59:01): sürücü perdeden durum seçti; Meşgul hatırlatması biter ([BusyRemind])
+        h.removeCallbacks(busyRemindTick)
+        if (statusNote == BusyRemind.NOTE) sayStatus("")
         // 17.12 kaydı: sürücü perdeden durum seçti; yarım selfie uyarısı biter (Müsait'te selfie yeniden görülürse yeniden başlar)
         if (selfieAbortAt > 0L) clearSelfieAbort("sürücü perdeden ${if (target) "Müsait" else "Meşgul"} seçti")
         val label = if (target) "Müsait" else "Meşgul"
