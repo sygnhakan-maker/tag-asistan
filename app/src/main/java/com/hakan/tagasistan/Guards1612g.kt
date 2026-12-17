@@ -258,4 +258,11 @@ object RouteRetry {
 
     fun repress(mapsTop: Boolean, kind: MapsScreen.Kind, sincePressMs: Long, navNotifAfterPress: Boolean, alreadyRetried: Boolean): Boolean =
         !alreadyRetried && mapsTop && kind == MapsScreen.Kind.OTHER && sincePressMs >= AFTER_MS && !navNotifAfterPress
+
+    /**
+     * 17.12 kaydı (13:23:03–13:23:48): yeniden basıştan sonra da Haritalar ana ekranda kaldı, adım 45 sn'yi doldurdu.
+     * Yeniden basış yapıldıysa ve Haritalar yine [AFTER_MS] boyunca ana ekrandaysa adım erken başarısız sayılır.
+     */
+    fun giveUpAfterRetry(mapsTop: Boolean, kind: MapsScreen.Kind, sincePressMs: Long, navNotifAfterPress: Boolean, alreadyRetried: Boolean): Boolean =
+        alreadyRetried && mapsTop && kind == MapsScreen.Kind.OTHER && sincePressMs >= AFTER_MS && !navNotifAfterPress
 }

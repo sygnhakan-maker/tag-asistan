@@ -222,22 +222,27 @@ object AutoCall {
 
     /** Otomatik Adresteyim bu mesafenin altında basılır (Haritalar'ın kalan mesafesi). */
     const val ARRIVE_M = 100.0
-    /** Yaklaşmadan sonra kalan mesafe bu kadar süredir okunamıyorsa Adresteyim beklemeden basılır. */
+    /** Yaklaşmadan sonra kalan mesafe bu kadar süredir okunamıyorsa sürücü uyarılır (Adresteyim'e körlemesine basılmaz). */
     const val ARRIVE_BLIND_MS = 60_000L
 
     /**
      * Yaklaşma mesajı gitti, Adresteyim bekliyor: şimdi basılsın mı? Sebebi döner (beklenecekse null).
      * 16.12 kaydı (01:44:03 ve 02:01:31): Adresteyim yaklaşma mesajıyla birlikte 350 m ve 500 m uzaktan basıldı, Martı'nın
      * bekleme sayacı yolcuya varmadan başladı. [meters]: Haritalar'dan taze okunan kalan mesafe (okunamadıysa null);
-     * [lastReadAt]: son geçerli mesafe okuması (yaklaşma anı dahil). Mesafe [ARRIVE_BLIND_MS] boyunca hiç okunamazsa
-     * eski davranışa düşülür ki Adresteyim hiç basılmadan kalmasın.
+     * [lastReadAt]: son geçerli mesafe okuması (yaklaşma anı dahil; artık yalnız [arriveBlind] kullanır).
      */
+    // 17.12 kaydı (13:09:54): navigasyon önizlemeye dönmüştü, mesafe 60 sn okunamadı diye Adresteyim körlemesine basıldı
+    // (son okuma 300 m, önizlemede 280 m; 6 dk sonra yolcuya 2,9 km). Otomatik Adresteyim yalnız geçerli bir ≤ ARRIVE_M
+    // okumasıyla (ya da Haritalar'ın inandırıcı varış ekranıyla) basılır; okunamazsa sürücü uyarılır ([arriveBlind]).
     fun arriveDue(meters: Double?, lastReadAt: Long, now: Long): String? = when {
         meters != null && meters > 0.0 ->
             if (meters <= ARRIVE_M) "Haritalar'a göre yolcuya ${Math.round(meters)} m kaldı (eşik ${ARRIVE_M.toInt()} m)" else null
-        now - lastReadAt >= ARRIVE_BLIND_MS -> "kalan mesafe ${ARRIVE_BLIND_MS / 1000} sn'dir okunamıyor"
         else -> null
     }
+
+    /** Adresteyim bekliyor ama kalan mesafe [ARRIVE_BLIND_MS] boyunca okunamadı: sürücüye "varınca sen bas" denir. */
+    fun arriveBlind(meters: Double?, lastReadAt: Long, now: Long): Boolean =
+        (meters == null || meters <= 0.0) && now - lastReadAt >= ARRIVE_BLIND_MS
 
     /** Perdede "Ara"ya basıldı: ne yapılsın? */
     enum class Tap { IGNORE, AFTER_FLOW, ENQUEUE }

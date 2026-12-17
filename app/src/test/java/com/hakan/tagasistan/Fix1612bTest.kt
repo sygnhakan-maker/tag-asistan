@@ -63,14 +63,17 @@ class Fix1612bTest {
         assertNull(AutoCall.arriveDue(300.0, near + 600_000, near + 600_000))
     }
 
+    // 17.12 kaydı: yedek artık Adresteyim'e körlemesine basmaz, sürücüyü uyarır (bkz. Fix1712cTest)
     @Test fun mesafeOkunamazsaAdresteyimYedegeDuser() {
         val near = 1_000_000L
-        assertNull(AutoCall.arriveDue(null, near, near + 20_000))
-        assertNull(AutoCall.arriveDue(null, near, near + AutoCall.ARRIVE_BLIND_MS - 1))
-        assertNotNull(AutoCall.arriveDue(null, near, near + AutoCall.ARRIVE_BLIND_MS))
+        assertFalse(AutoCall.arriveBlind(null, near, near + 20_000))
+        assertFalse(AutoCall.arriveBlind(null, near, near + AutoCall.ARRIVE_BLIND_MS - 1))
+        assertTrue(AutoCall.arriveBlind(null, near, near + AutoCall.ARRIVE_BLIND_MS))
+        assertNull(AutoCall.arriveDue(null, near, near + AutoCall.ARRIVE_BLIND_MS))
         // Son okuma tazeyse sayaç oradan başlar; okunamamış (0) mesafe okuma sayılmaz
-        assertNull(AutoCall.arriveDue(null, near + 50_000, near + 70_000))
-        assertNotNull(AutoCall.arriveDue(0.0, near, near + AutoCall.ARRIVE_BLIND_MS))
+        assertFalse(AutoCall.arriveBlind(null, near + 50_000, near + 70_000))
+        assertTrue(AutoCall.arriveBlind(0.0, near, near + AutoCall.ARRIVE_BLIND_MS))
+        assertNull(AutoCall.arriveDue(0.0, near, near + AutoCall.ARRIVE_BLIND_MS))
     }
 
     @Test fun bekleyenAdresteyimAkisKaydindaKorunur() {
