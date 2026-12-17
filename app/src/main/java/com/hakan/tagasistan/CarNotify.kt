@@ -35,6 +35,8 @@ object CarNotify {
     const val ID_PAY = 502
     const val ID_JOB = 503
     const val ID_CHAT = 504
+    /** 18.12 kaydı: reddedilen arama kartı (teklif / iş kartının üstüne yazmasın diye ayrı). */
+    const val ID_CALL = 505
 
     const val ACTION_REPLY = "com.hakan.tagasistan.ARAC_CEVAP"
     const val ACTION_READ = "com.hakan.tagasistan.ARAC_OKUNDU"
@@ -125,7 +127,7 @@ object CarNotify {
     }
 
     /** Hızlı temizlik: asistanın bütün araç kartları (eski ikinci biçim dahil) silinir. */
-    fun cancelAll(ctx: Context) = listOf(ID_TEST, ID_PAY, ID_JOB, ID_CHAT).forEach { cancel(ctx, it) }
+    fun cancelAll(ctx: Context) = listOf(ID_TEST, ID_PAY, ID_JOB, ID_CHAT, ID_CALL).forEach { cancel(ctx, it) }
 
     fun cancel(ctx: Context, id: Int) {
         try { NotificationManagerCompat.from(ctx).cancel(id); NotificationManagerCompat.from(ctx).cancel(id + 100) } catch (_: Exception) {}

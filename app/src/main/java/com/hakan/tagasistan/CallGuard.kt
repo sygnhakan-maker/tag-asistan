@@ -38,6 +38,11 @@ class CallGuard(
      * teklif, kabul bekliyor ya da az önce kabul edildi, bkz. [CallJob.active]).
      */
     private val jobActive: () -> Boolean = { true },
+    /**
+     * 18.12 kaydı (014037, 01:38:53): reddedilen telefon araması yalnız perde notuna yazılıyordu (ses ve araç kartı
+     * yoktu). Reddedilen her telefon araması buraya da bildirilir: numara, rehberde mi, iş var mı.
+     */
+    private val onRejectedCall: (number: String, contact: Boolean, jobActive: Boolean) -> Unit = { _, _, _ -> },
 ) {
     enum class Kind { MARTI, PASSENGER, CONTACT, UNKNOWN }
 
@@ -168,9 +173,10 @@ class CallGuard(
                 Recorder.log(ctx, "ARAMA", "Rehberdeki kişi arıyor: çalıyor (iş yok) · reddedilmedi, SMS gönderilmedi")
             } else {
                 val name = contactName(number) ?: "Rehberden biri"
-                reject()
+                val ok = reject()
                 val sent = sendSms(number)
                 remember(if (sent) "$name · reddedildi, SMS gitti" else "$name · reddedildi")
+                if (ok) onRejectedCall(number, true, true)   // 18.12 kaydı: sürücüye sesle ve araç kartıyla söylenir
             }
             Kind.UNKNOWN -> {
                 val key = Chat.last10(number).ifEmpty { number }
@@ -180,9 +186,10 @@ class CallGuard(
                     Recorder.log(ctx, "ARAMA", "Aynı bilinmeyen numara ikinci kez arıyor (yolcuya gidiliyor): reddedilmedi")
                     onEvent("Aynı numara ikinci kez arıyor ($masked) · yolcu olabilir, çalıyor")
                 } else {
-                    reject()
+                    val ok = reject()
                     unknownRejectedAt[key] = now
                     remember("Bilinmeyen numara ($masked) · reddedildi")
+                    if (ok) onRejectedCall(number, false, jobActive())   // 18.12 kaydı: haber verilmeden reddediliyordu
                 }
             }
         }
@@ -207,15 +214,17 @@ class CallGuard(
     }
 
     @Suppress("MissingPermission", "DEPRECATION")
-    private fun reject() {
+    private fun reject(): Boolean {
         if (Build.VERSION.SDK_INT < 28 || !has(Manifest.permission.ANSWER_PHONE_CALLS)) {
-            Recorder.log(ctx, "ARAMA", "Reddetme izni yok"); return
+            Recorder.log(ctx, "ARAMA", "Reddetme izni yok"); return false
         }
-        try {
+        return try {
             val ok = telecom().endCall()
             Recorder.log(ctx, "ARAMA", "Arama reddedildi: ${if (ok) "tamam" else "olmadı"}")
+            ok
         } catch (e: Exception) {
             Recorder.log(ctx, "ARAMA", "Reddedilemedi: ${e.message}")
+            false
         }
     }
 

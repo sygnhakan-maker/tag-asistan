@@ -423,7 +423,8 @@ class MartiAccessibilityService : AccessibilityService() {
                 }
             },
             onEvent = { line -> h.post { statusNote = line; scheduleCover(); h.postDelayed({ if (statusNote == line) sayStatus("") }, 20_000) } },
-            jobActive = { jobActiveForCalls() })
+            jobActive = { jobActiveForCalls() },
+            onRejectedCall = { number, contact, job -> h.post { onCallRejected(number, contact, job) } })
         callGuard?.start()
         applyPrefs()
         CarPanel.onCancel = { reason -> h.post { onCancelChoice(reason) } }
@@ -1073,6 +1074,20 @@ class MartiAccessibilityService : AccessibilityService() {
             notifMsgReadAt += System.currentTimeMillis()   // 17.12 kaydı: rozet artışı bununla açıklanır ([BadgeNotif])
             onPassengerMessage(body, "bildirim")
         } else requestChatRead()
+    }
+
+
+    /**
+     * 18.12 kaydı (014037, 01:38:53): bilinmeyen numara yolculukta haber verilmeden reddedildi, yalnız 20 sn'lik perde
+     * notu çıktı. Artık sesle (Gizli modda bildirim sesiyle, yazı perdede ve araçta) ve araç kartıyla söylenir.
+     * Perde dock'una düğme eklenmez; geri arama sürücünün elindedir (arama kaydından).
+     */
+    private fun onCallRejected(number: String, contact: Boolean, jobActive: Boolean) {
+        val text = MissedCall.speech(contact, jobActive)
+        // Teklif okunurken söylenirse teklif sesi yarıda kalır: teklif ekrandaysa söz 12 sn ertelenir (kart hemen gider).
+        if (offerOnScreen()) h.postDelayed({ speaker?.say(text, chime = true) }, 12_000) else speaker?.say(text, chime = true)
+        CarNotify.post(this, CarNotify.ID_CALL, "${MissedCall.masked(number)} · $text", important = true)
+        scheduleCover()
     }
 
     /** 16.12 kaydı (20:30:59): aramaların reddedilmesi için iş var mı ([CallJob.active]). */
