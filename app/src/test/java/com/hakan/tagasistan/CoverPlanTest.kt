@@ -152,4 +152,27 @@ class CoverPlanTest {
         assertEquals(1, CoverPlan.chatMaxLines(3, 4, mine = true))
         assertEquals(1, CoverPlan.chatMaxLines(1, 4, mine = false))
     }
+
+    /** v0.9.61: "Sırada ve aramalar" kartı sığmazsa yer açma sırası; en son çare gizlemek. */
+    @Test fun aramalarKartiSirasi() {
+
+        var f = CoverPlan.Fit(false, 4, CoverPlan.CLOCK_COMPACT, false)
+        assertEquals(CoverPlan.ExtraStep.WEEK, CoverPlan.extraStep(f, true, 3, true, 3, true))
+        f = f.copy(weekOff = true)
+        assertEquals(CoverPlan.ExtraStep.CHAT, CoverPlan.extraStep(f, true, 3, true, 3, true))
+        f = f.copy(chatCap = 2)
+        assertEquals(CoverPlan.ExtraStep.TODAY_HEAD, CoverPlan.extraStep(f, true, 3, true, 3, true))
+        f = f.copy(todayHead = true)
+        assertEquals(CoverPlan.ExtraStep.CHAT, CoverPlan.extraStep(f, true, 3, true, 3, true))
+        f = f.copy(chatCap = 1)
+        assertEquals(CoverPlan.ExtraStep.LINE, CoverPlan.extraStep(f, true, 3, true, 3, true))
+        assertEquals(CoverPlan.ExtraStep.TITLE, CoverPlan.extraStep(f, true, 3, true, 1, true))
+        assertEquals(CoverPlan.ExtraStep.HIDE, CoverPlan.extraStep(f, true, 3, true, 1, false))
+        // Yazışma yokken ve Bugün başlığa inemezken doğrudan satırlar kısalır
+        assertEquals(CoverPlan.ExtraStep.LINE, CoverPlan.extraStep(CoverPlan.Fit(false, 4, 1, false), false, 0, false, 2, true))
+        val all = listOf("18:25 · Gül · reddedildi", "18:11 · Oğuz · reddedildi", "17:06 · Bilinmeyen · reddedildi")
+        assertEquals(all.joinToString("\n"), CoverPlan.extraText(all, 3))
+        assertEquals(all[0] + "\n" + all[1] + " · +1 daha", CoverPlan.extraText(all, 2))
+        assertEquals(all[0] + " · +2 daha", CoverPlan.extraText(all, 1))
+    }
 }

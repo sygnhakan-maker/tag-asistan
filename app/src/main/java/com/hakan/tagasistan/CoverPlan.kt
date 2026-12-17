@@ -112,6 +112,33 @@ object CoverPlan {
         }
     }
 
+    /**
+     * "Sırada ve aramalar" kartı ana kartın altına bütün olarak sığmıyorsa sıradaki adım (kart yarım şerit olarak
+     * kesik kalmaz, görmek için kaydırmak gerekmez). Sıra: haftalık çubuklar → yazışma 2 satıra → Bugün başlığa →
+     * yazışma 1 satıra → kartın en eski satırları (en yeni / sıradaki iş kalır) → kart başlığı → kart gizlenir.
+     */
+    enum class ExtraStep { WEEK, CHAT, TODAY_HEAD, LINE, TITLE, HIDE }
+
+    fun extraStep(f: Fit, weekOn: Boolean, chatLines: Int, stripOn: Boolean, lines: Int, titleOn: Boolean): ExtraStep {
+        val cap = minOf(f.chatCap, chatLines)
+        return when {
+            weekOn && !f.weekOff -> ExtraStep.WEEK
+            cap > 2 -> ExtraStep.CHAT
+            stripOn && !f.todayHead -> ExtraStep.TODAY_HEAD
+            cap > 1 -> ExtraStep.CHAT
+            lines > 1 -> ExtraStep.LINE
+            titleOn -> ExtraStep.TITLE
+            else -> ExtraStep.HIDE
+        }
+    }
+
+    /** Kartın kısaltılmış yazısı: ilk [keep] satır; düşenlerin sayısı son satırın ucunda ("· +2 daha"). */
+    fun extraText(all: List<String>, keep: Int): String {
+        val k = keep.coerceIn(1, maxOf(1, all.size))
+        if (k >= all.size) return all.joinToString("\n")
+        return all.take(k).joinToString("\n") + " · +${all.size - k} daha"
+    }
+
     // ------------------------------------------------------------ başlık biçimi (tek satır / kısa / alt alta)
 
     /**

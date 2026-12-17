@@ -564,6 +564,52 @@ class ScreenTest {
         } finally { Prefs(ctx).coverStyle = "klasik" }
     }
 
+    private val rideWithCalls = Cover.State(caption = "Yolcu araçta", headNote = "Varış 50 dk · 16,3 km", big = "T. A. · Nakit",
+        lines = listOf("Varış: Pendik, Marmara Caddesi no 40"), pay = "Ödeme bekleniyor · ₺797", payColor = Cover.YELLOW,
+        extra = "18:25 · WhatsApp · Gül · reddedildi\n18:11 · Oğuz Abi · reddedildi, SMS gitti\n17:06 · Bilinmeyen numara (*** 96) · reddedildi",
+        chat = listOf("Sen: Merhaba, yoldayım. Yaklaşık 14 dk sonra oradayım", "Sen: Merhaba, sizi almama yaklaşık 350 metre kaldı",
+            "Yolcu: (yazısız bir şey gönderdi: sesli mesaj ya da konum olabilir, Martı'da bak)"),
+        cardButtons = listOf(Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) {}, Cover.Btn("Nakit ödendi", Ico.Kind.CHECK) {}),
+        shortcuts = listOf(Cover.Btn("Yol tarifi", Ico.Kind.NAV) {}, Cover.Btn("Ara", Ico.Kind.PHONE) {},
+            Cover.Btn("Harita", Ico.Kind.PIN) {}, Cover.Btn("Co-Pilot", Ico.Kind.WHEEL) {}))
+
+    /**
+     * v0.9.61: yolculukta "Sırada ve aramalar" kartı ana kartın altında yarım şerit olarak kesilmez; ya bütün
+     * olarak görünür ya hiç görünmez. Ana kart hep bütün, liste kaydırma gerektirmez.
+     */
+    @Test fun aramalarKartiYarimKalmaz() {
+        listOf(Triple(822, 1782, "sürücünün telefonu"), Triple(786, 1704, "393 dp"), Triple(720, 1280, "küçük ekran"),
+            Triple(640, 1136, "çok küçük")).forEachIndexed { i, (w, h, name) ->
+            val c = cover()
+            c.totals = totals(862.0, 5, 345)
+            Weather.now = Weather.Now(7, "Açık", "moon", "Yağış beklenmiyor", "", System.currentTimeMillis())
+            c.render(rideWithCalls)
+            ShadowLooper.idleMainLooper()
+            applyInsets(c, 24, 24)
+            assertPainted(draw(c.rootForTest, "perde_aramalar_$i", w, h))
+            val root = c.rootForTest
+            val view = c.cardsForTest
+            val extra = c.extraCardForTest
+            val main = c.mainCardForTest
+            assertTrue("$name: ana kart kesiliyor", main.height <= view.height + 1)
+            if (extra.visibility == View.VISIBLE) {
+                val top = topIn(extra, root); val vTop = topIn(view, root)
+                assertTrue("$name: aramalar kartı yarım: ${top + extra.height} > ${vTop + view.height}",
+                    extra.height > 0 && top >= vTop && top + extra.height <= vTop + view.height + 1)
+                val l = c.extraTextForTest.layout
+                for (k in 0 until l.lineCount) assertTrue("$name: arama satırı kesildi", l.getEllipsisCount(k) == 0)
+            }
+            if (i == 0) {
+                // Sürücünün telefonunda kartın bütün satırları görünür
+                assertTrue("aramalar kartı gizlendi", extra.visibility == View.VISIBLE)
+                assertEquals(rideWithCalls.extra, c.extraTextForTest.text.toString())
+            }
+            val today = if (c.todayForTest.visibility == View.VISIBLE) c.todayForTest else c.todayHeadForTest
+            assertTrue("$name: Bugün görünmüyor", today.visibility == View.VISIBLE && today.height > 0)
+            assertTrue("$name: yazışma görünmüyor", c.chatForTest.visibility == View.VISIBLE && c.chatForTest.height > 0)
+        }
+    }
+
     /** v0.9.52: dört dokulu tema (ve düz) sekmede ve kartta hatasız çizilir; halka ve yazılar her temada aynı. */
     @Test fun baloncukTemalari() {
         val row = LinearLayout(ctx).apply { setPadding(16, 16, 16, 16) }

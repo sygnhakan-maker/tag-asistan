@@ -1214,6 +1214,8 @@ class Cover(
     internal val weatherForTest: TextView get() = weatherTv
     internal val clockLevelForTest: Int get() = clockLevel
     internal val mainCardForTest: View get() = mainCard
+    internal val extraCardForTest: View get() = extraCard
+    internal val extraTextForTest: TextView get() = extraTv
     internal val countBarForTest: View get() = countBar
     internal val dockForTest: View get() = dock
     internal val weekBarsForTest: View get() = weekBars
@@ -1355,6 +1357,63 @@ class Cover(
         cardPadDp = CARD_PAD_DP
         setVPad(mainCard, cardPadDp, 0)
         setVPad(todayStrip, STRIP_PAD_DP, 0)
+        if (extraCut) {
+            extraCut = false
+            extraTv.text = extraAll.joinToString("\n")
+            show(extraC.head, true)
+            if (extraHidden) { extraHidden = false; show(extraCard, true); regroup() }
+        }
+    }
+
+    /** "Sırada ve aramalar" kartının bütün satırları; yer darsa ölçüm kısaltır ([fitExtra]), [resetFlex] geri alır. */
+    private var extraAll: List<String> = emptyList()
+    private var extraCut = false
+    private var extraHidden = false
+    private var extraSig = ""
+
+    /** Ana kart bütün ama liste ("Sırada ve aramalar" dahil) görünüme sığmıyor mu. */
+    private fun extraOver(): Boolean = extraCard.visibility == View.VISIBLE && mainCard.visibility == View.VISIBLE &&
+        lastState?.cancelPicking != true && mainCard.measuredHeight <= scroll.measuredHeight &&
+        cardBox.measuredHeight > scroll.measuredHeight
+
+    /**
+     * "Sırada ve aramalar" kartı ana kartın altında yarım şerit olarak kesilmez: sığana kadar sırayla yer açılır
+     * ([CoverPlan.extraStep]); hiçbiri yetmezse kart gizlenir. Ana kart sığmıyorsa dokunulmaz (liste zaten kayar).
+     */
+    private fun fitExtra(col: FitColumn, ws: Int, hs: Int) {
+        var keep = extraAll.size
+        val fit0 = fit
+        val steps = ArrayList<String>()
+        var guard = 0
+        while (extraOver() && guard++ < 16) {
+            val step = CoverPlan.extraStep(fit, wantWeek || wantPano, chatCount,
+                wantStrip && !plan.landscape && todayHeadTv.text.isNotEmpty(), keep, extraC.head.visibility == View.VISIBLE)
+            when (step) {
+                CoverPlan.ExtraStep.WEEK -> { fit = fit.copy(weekOff = true); applyFit() }
+                CoverPlan.ExtraStep.CHAT -> { fit = fit.copy(chatCap = minOf(fit.chatCap, chatCount) - 1); applyFit() }
+                CoverPlan.ExtraStep.TODAY_HEAD -> { fit = fit.copy(todayHead = true); applyFit() }
+                CoverPlan.ExtraStep.LINE -> { keep--; extraCut = true; extraTv.text = CoverPlan.extraText(extraAll, keep) }
+                CoverPlan.ExtraStep.TITLE -> { extraCut = true; show(extraC.head, false) }
+                CoverPlan.ExtraStep.HIDE -> { extraCut = true; extraHidden = true; show(extraCard, false); regroup() }
+            }
+            steps.add(step.name)
+            col.measureNow(ws, hs)
+        }
+        // Kart yine de sığmadıysa onun için küçültülenler (yazışma, Bugün şeridi) geri gelir
+        if (extraHidden && fit != fit0) { fit = fit0; applyFit(); col.measureNow(ws, hs) }
+        val sig = steps.joinToString(",") + "|" + extraAll.size
+        if (sig == extraSig) return
+        extraSig = sig
+        if (steps.isEmpty()) return
+        val area = (scroll.measuredHeight / density).toInt()
+        Recorder.log(ctx, "PERDE", "Sırada ve aramalar kartı sığdırıldı: " + listOfNotNull(
+            if (extraHidden) "UYARI: yer yok, kart gizlendi" else null,
+            if (!extraHidden && "WEEK" in steps) "haftalık çubuk kapandı" else null,
+            if (!extraHidden && "CHAT" in steps) "yazışma ${minOf(fit.chatCap, chatCount)} satır" else null,
+            if (!extraHidden && "TODAY_HEAD" in steps) "Bugün saatin yanında" else null,
+            if (!extraHidden && "LINE" in steps) "$keep/${extraAll.size} satır" else null,
+            if (!extraHidden && "TITLE" in steps) "başlıksız" else null,
+        ).joinToString(" · ") + " (kart alanı $area dp)")
     }
 
     private fun hideRow(v: View): Boolean {
@@ -1470,6 +1529,7 @@ class Cover(
             }
             dropped = dropRows(scroll.measuredHeight)
             if (dropped > 0) col.measureNow(ws, hs)
+            fitExtra(col, ws, hs)
             slack = scroll.measuredHeight - cardBox.measuredHeight
             if (slack > dp(1)) { spreadSlack(slack); col.measureNow(ws, hs) }
         }
@@ -2014,7 +2074,10 @@ class Cover(
         }
 
         // Sıradaki iş, reddedilen aramalar
+        extraAll = s.extra.split("\n").filter { it.isNotBlank() }
+        extraCut = false; extraHidden = false
         extraTv.text = s.extra
+        show(extraC.head, true)
         show(extraCard, s.extra.isNotBlank())
 
         val newButtons = btnSig(s.shortcuts) + "#" + btnSig(s.cardButtons) + "#" + offer
