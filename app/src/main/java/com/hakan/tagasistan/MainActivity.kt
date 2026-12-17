@@ -255,6 +255,14 @@ class MainActivity : Activity() {
         // 2) Eylemler: vardiya açıkken Mola ver + Perdeyi aç; kapalıyken Vardiyayı başlat (+ Martı'yı aç, Günü bitir)
         actionBox = Kit.vbox(this).also { col.addView(it, Kit.lp().apply { topMargin = dp(12) }) }
 
+        // v0.9.82 abonenin onayladığı iş: rota ve kapatma buradan
+        SubReply.decodeJob(prefs.subJob)?.takeIf { System.currentTimeMillis() - it.at < SubReply.JOB_MS }?.let { j ->
+            col.addView(Kit.group(this).apply {
+                addView(Kit.row(this@MainActivity, Ico.Kind.PIN, "Abone işi · ${j.name}",
+                    "${j.pickup.label} → ${j.drop.label}", value = j.price?.let { "₺$it" }, tone = Ui.SUCCESS) { subJobMenu(j) })
+            })
+        }
+
         // v0.9.81 abone QR kodu: yolcu okutur, WhatsApp'tan yazar. Numara girilmemişse portföy sayfası açılır.
         col.addView(Kit.group(this).apply {
             val w = PortfolioStore.pending(prefs).size
@@ -982,7 +990,7 @@ class MainActivity : Activity() {
             "Otomatik cevap ${onOff(prefs.aiReplies)} · " + (if (prefs.geminiKey.isNotBlank()) "anahtar kayıtlı" else "anahtar yok") },
 
         SetPage(P.PORTFOLIO, "Yolcu ve iletişim", "Abone portföyü", Ico.Kind.FACE,
-            "abone portföy müşteri qr kod whatsapp rehber kişi kaydet google numara") {
+            "abone portföy müşteri qr kod whatsapp rehber kişi kaydet google numara otomatik cevap tarife ücret fiyat müsait konum") {
             val n = PortfolioStore.customers(prefs).size; val w = PortfolioStore.pending(prefs).size
             "$n abone" + (if (w > 0) " · $w yeni yazan" else "") + (if (prefs.waNumber.isBlank()) " · numara girilmedi" else "") },
 
@@ -1398,6 +1406,20 @@ class MainActivity : Activity() {
         })
         col.addView(button("Numarayı elle ekle", card) { askCustomer(null) })
 
+        col.addView(section("Otomatik cevap"))
+        col.addView(swConfirm("Abonelere WhatsApp'tan otomatik cevap", prefs.subAutoReply,
+            "Portföydeki bir abone araç isterse asistan senin adına yazar: alış ve varış yerini sorar, durumuna göre süre ve ücret bildirir, abone onaylarsa konumunu gönderir. Yazılan süre ve ücret yaklaşıktır (kuş uçuşu mesafeden hesaplanır).") { prefs.subAutoReply = it })
+        col.addView(tv("Vardiya kapalıyken \"şu an çalışmıyorum\", yolcun varken \"şu kadar dakika sonra müsaitim, sıraya alayım\", uzaktaysan \"beklerseniz gelirim\" yazılır. Araç isteği olmayan mesajlara cevap yazılmaz, sana haber verilir. Güvenli modda çalışmaz.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        fun money(title: String, v: Float, save: (Float) -> Unit) {
+            col.addView(label(title))
+            col.addView(num(v.takeIf { it > 0f }).also { e -> onText(e) { t -> save(flt(t)?.coerceIn(0f, 100000f) ?: 0f) } })
+        }
+        money("Açılış ücreti (₺)", prefs.tariffBase) { prefs.tariffBase = it }
+        money("Km başı ücret (₺) · boşsa cevapta ücret yazılmaz", prefs.tariffPerKm) { prefs.tariffPerKm = it }
+        money("En az ücret (₺)", prefs.tariffMin) { prefs.tariffMin = it }
+        col.addView(label("Kaç dakikadan uzaksa \"beklerseniz gelirim\" densin (5–90)"))
+        col.addView(num(prefs.subFarMin).also { e -> onText(e) { t -> flt(t)?.let { prefs.subFarMin = it.coerceIn(5f, 90f) } } })
+
         col.addView(section("Rehber"))
         col.addView(sw("Eklenen aboneyi rehbere de kaydet (Google hesabı)", prefs.portfolioToContacts) { prefs.portfolioToContacts = it })
         col.addView(tv("WhatsApp'tan yazan kişi portföydeyse abone sayılır; rehberindeki başka herkes (aile, arkadaş) abone sayılmaz. Portföyden çıkardığın kişi rehberinde kalır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
@@ -1495,6 +1517,21 @@ class MainActivity : Activity() {
         contactWaiting = null
         if (ContactBook.canWrite(this)) saveContact(c)
         else { toast("${c.name} portföye eklendi · rehber izni verilmediği için rehbere yazılmadı"); showTab(3) }
+    }
+
+    private fun subJobMenu(j: SubReply.Job) {
+        fun nav(p: SubReply.Place) = try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${p.lat},${p.lon}")).setPackage("com.google.android.apps.maps"))
+        } catch (_: Exception) { toast("Haritalar açılamadı") }
+        AlertDialog.Builder(this).setTitle("Abone işi · ${j.name}")
+            .setItems(arrayOf("Alışa rota aç", "Varışa rota aç", "WhatsApp'ta aç", "İşi kapat")) { _, i ->
+                when (i) {
+                    0 -> nav(j.pickup)
+                    1 -> nav(j.drop)
+                    2 -> try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Portfolio.waLink(j.phone, "")))) } catch (_: Exception) { toast("WhatsApp açılamadı") }
+                    else -> { prefs.subJob = ""; showTab(0) }
+                }
+            }.setNegativeButton("Kapat", null).show()
     }
 
     private fun customerMenu(c: Portfolio.Customer) {

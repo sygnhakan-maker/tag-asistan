@@ -55,6 +55,23 @@ class Prefs(private val context: Context) {
         get() = sp.getString("portfolioPending", "") ?: ""
         set(v) = sp.edit().putString("portfolioPending", v).apply()
 
+    // --- Abonelere otomatik cevap (v0.9.82)
+    /** Portföydeki abonenin WhatsApp mesajına otomatik cevap. Varsayılan kapalı; güvenli modda çalışmaz. */
+    var subAutoReply: Boolean
+        get() = !safeMode && sp.getBoolean("subAutoReply", false)
+        set(v) = sp.edit().putBoolean("subAutoReply", v).apply()
+    /** Abone tarifesi (TL): açılış, km başı, en az ücret. Km başı 0 ise cevaplarda ücret yazılmaz. */
+    var tariffBase: Float get() = sp.getFloat("tariffBase", 0f); set(v) = sp.edit().putFloat("tariffBase", v).apply()
+    var tariffPerKm: Float get() = sp.getFloat("tariffPerKm", 0f); set(v) = sp.edit().putFloat("tariffPerKm", v).apply()
+    var tariffMin: Float get() = sp.getFloat("tariffMin", 0f); set(v) = sp.edit().putFloat("tariffMin", v).apply()
+    /** Aboneye varış bu dakikadan uzunsa "uzaktayım, beklerseniz gelirim" denir. */
+    var subFarMin: Float get() = sp.getFloat("subFarMin", 20f); set(v) = sp.edit().putFloat("subFarMin", v).apply()
+    val subTariff get() = SubReply.Tariff(tariffBase.toDouble(), tariffPerKm.toDouble(), tariffMin.toDouble(), farMin = subFarMin.toInt())
+    /** Abonenin onayladığı iş ([SubReply.encodeJob]); boş = yok. */
+    var subJob: String
+        get() = sp.getString("subJob", "") ?: ""
+        set(v) = sp.edit().putString("subJob", v).apply()
+
     /** Martı'nın sürücüye verdiği hat. Yolcu uygulamadan arayınca çağrı bu numaradan gelir. */
     var martiLine: String
         get() = sp.getString("martiLine", Chat.MARTI_LINE) ?: Chat.MARTI_LINE

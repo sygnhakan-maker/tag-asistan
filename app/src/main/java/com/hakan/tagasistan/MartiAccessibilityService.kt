@@ -1107,10 +1107,64 @@ class MartiAccessibilityService : AccessibilityService() {
         if (n == null || n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         if (CallGuard.isWhatsAppIncomingCall(pkg, n.category, texts)) return
         when (val seen = PortfolioStore.onWhatsAppMessage(prefs, title, body, System.currentTimeMillis())) {
-            is Portfolio.Seen.FromCustomer -> Recorder.log(this, "PORTFÖY", "WhatsApp: aboneden mesaj (${CallGuard.initials(seen.customer.name)})")
+            is Portfolio.Seen.FromCustomer -> {
+                Recorder.log(this, "PORTFÖY", "WhatsApp: aboneden mesaj (${CallGuard.initials(seen.customer.name)})")
+                subscriberMessage(n, seen.customer, body)
+            }
             is Portfolio.Seen.NewNumber -> Recorder.log(this, "PORTFÖY", "WhatsApp: rehberde olmayan numara yazdı" +
                 (if (seen.viaQr) " · QR mesajıyla" else "") + " · bekleyen ${seen.pending.size}")
             Portfolio.Seen.Other -> {}
+        }
+    }
+
+    private val subTalks = HashMap<String, SubReply.Talk>()
+    private val subDedup = SubReply.Dedup()
+    private val subIo = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /**
+     * v0.9.82: portföydeki abonenin WhatsApp mesajına otomatik cevap ([SubReply]): müsaitlik, süre, ücret, konum.
+     * Cevap bildirimin kendi "Yanıtla" eylemiyle gider. Kayda mesaj metni, adres ve numara yazılmaz.
+     */
+    private fun subscriberMessage(n: Notification, c: Portfolio.Customer, body: String) {
+        if (!prefs.subAutoReply || prefs.sleeping) return
+        if (n.extras?.getBoolean("android.isGroupConversation", false) == true) return
+        val now = System.currentTimeMillis()
+        if (!subDedup.fresh(c.phone, body, now)) return
+        val who = CallGuard.initials(c.name)
+        val here = Tracker.lastLocation?.takeIf { now - Tracker.lastFixAt < 5 * 60_000 }?.let { SubReply.Place(it.latitude, it.longitude, "") }
+        val avail = when {
+            !Tracker.shiftActive -> SubReply.Avail.Off
+            phase == Tracker.Phase.NONE -> SubReply.Avail.Free
+            phase == Tracker.Phase.DROPOFF -> SubReply.Avail.Busy(replyFacts(now).etaMin?.plus(3))
+            else -> SubReply.Avail.Busy(null)
+        }
+        // İş ana sayfadan kapatıldıysa konuşma da biter: abone yeniden araç isteyebilir
+        if (subTalks[c.phone]?.step == SubReply.Step.CONFIRMED && prefs.subJob.isBlank()) subTalks.remove(c.phone)
+        val asked = subTalks[c.phone]?.step.let { it == SubReply.Step.ASK_PICKUP || it == SubReply.Step.ASK_DROP }
+        subIo.execute {
+            val place = try { SubIo.resolve(this, body, asked, here) } catch (_: Exception) { null }
+            h.post {
+                val out = SubReply.step(c, subTalks[c.phone], body, place, avail, prefs.subTariff, here, System.currentTimeMillis())
+                subTalks[c.phone] = out.talk
+                var note = out.notify
+                if (out.reply != null) {
+                    if (SubIo.send(this, n, out.reply)) Recorder.log(this, "PORTFÖY", "Aboneye cevap gitti ($who) · adım ${out.talk.step}")
+                    else {
+                        Recorder.log(this, "PORTFÖY", "Aboneye cevap gönderilemedi ($who): bildirimde yanıtla eylemi yok")
+                        note = "${c.name} yazdı, otomatik cevap gönderilemedi"
+                    }
+                }
+                val t = out.talk
+                if (out.confirmed && t.pickup != null && t.drop != null)
+                    prefs.subJob = SubReply.encodeJob(SubReply.Job(c.phone, c.name, t.pickup, t.drop, t.price, System.currentTimeMillis()))
+                if (out.cancelled) prefs.subJob = ""
+                note?.let {
+                    Recorder.log(this, "PORTFÖY", "Sürücüye: " + it.replace(c.name, who).substringBefore(". Alış"))
+                    CarNotify.post(this, CarNotify.ID_CHAT, it, important = true)
+                    speaker?.say(it, chime = out.confirmed)
+                    scheduleCover()
+                }
+            }
         }
     }
 
