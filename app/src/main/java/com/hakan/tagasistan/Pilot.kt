@@ -76,7 +76,14 @@ object RouteCheck {
      * okunamadığında karşılaştırma yapılmadan "doğrulandı" yazılıyordu; artık kayda "karşılaştırılamadı" yazılır
      * (akış davranışı aynı: [ok] yine true).
      */
-    data class Result(val ok: Boolean, val why: String = "", val compared: Boolean = true)
+    data class Result(
+        val ok: Boolean, val why: String = "", val compared: Boolean = true,
+        /**
+         * 17.12 kaydı: hedef kesin yanlış: Haritalar önceki adresi gösteriyor (yalnız önizlemede okunabilir) ya da varışta
+         * mesafe Martı'nınkinin iki katını aşıyor ([grossOver]). Varışta açık navigasyon yalnız bu durumda kapatılır.
+         */
+        val wrongDest: Boolean = false,
+    )
 
     private fun fmt(v: Double) = String.format(java.util.Locale("tr", "TR"), "%.1f", v)
 
@@ -129,16 +136,40 @@ object RouteCheck {
      * Kayıtlar: 14.12 15:47 Haritalar 5,7 km · Martı 2,5 km (önceki işin adresi); 14.12 03:23 6,5 km · 5,0 km;
      * 14.12 00:12 15 km · 4,7 km. Doğru rotalarda fark en çok 1,1 km (3,5 → 4,6).
      */
-    fun check(martiKm: Double?, mapsKm: Double?, hedef: String, prevHedef: String, fresh: Boolean, martiAddr: String = ""): Result {
+    fun check(
+        martiKm: Double?, mapsKm: Double?, hedef: String, prevHedef: String, fresh: Boolean, martiAddr: String = "",
+        drop: Boolean = false, martiMin: Int? = null, mapsMin: Int? = null,
+    ): Result {
         if (hedef.isNotBlank() && prevHedef.isNotBlank() && norm(hedef) == norm(prevHedef))
-            return Result(false, "Haritalar önceki adresi gösteriyor ($hedef)")
+            return Result(false, "Haritalar önceki adresi gösteriyor ($hedef)", wrongDest = true)
         if (martiKm == null || mapsKm == null) return Result(true, compared = false)
         if (sameStreet(martiAddr, hedef)) return Result(true)
         val s = slack(martiKm)
-        if (mapsKm > martiKm + s) return Result(false, "Haritalar ${fmt(mapsKm)} km gösteriyor, Martı ${fmt(martiKm)} km diyor")
+        // 17.12 kaydı (12:32): varışta Martı 22,5 km / 37 dk, Haritalar ücretli yoldan 33 km / 28 dk. Rota doğruydu ama
+        // "uyuşmadı" sayılıp yolcu araçtayken navigasyon iki kez kapatıldı. Eşik (slack) aynı; varış bacağında Haritalar'ın
+        // süresi Martı'nınkinden kısa ise ([fastRoute]) uzun mesafe "uzun ama hızlı rota" sayılır.
+        if (mapsKm > martiKm + s && drop && fastRoute(martiKm, mapsKm, martiMin, mapsMin))
+            return Result(true, "uzun ama hızlı rota: Haritalar ${fmt(mapsKm)} km / $mapsMin dk, Martı ${fmt(martiKm)} km / $martiMin dk")
+        // 17.12 inceleme kaydı: navigasyon ekranı hedefi yazmaz ([RouteOwner]), o yüzden çalışan navigasyonda "önceki adres"
+        // ölçütü hiç tutmuyordu ve varışta yanlış rota hiçbir mesafede kapatılmıyordu. Varışta Haritalar Martı'nın iki
+        // katından fazlasını gösteriyorsa ([fastRoute]'un mesafe üst sınırı) hedef kaba ölçüyle yanlış sayılır.
+        if (mapsKm > martiKm + s)
+            return Result(false, "Haritalar ${fmt(mapsKm)} km gösteriyor, Martı ${fmt(martiKm)} km diyor",
+                wrongDest = drop && grossOver(martiKm, mapsKm))
         if (fresh && mapsKm < martiKm - s) return Result(false, "Haritalar ${fmt(mapsKm)} km gösteriyor, Martı ${fmt(martiKm)} km diyor")
         return Result(true)
     }
+
+    /** 17.12 inceleme kaydı: Haritalar'ın mesafesi Martı'nınkinin iki katını aşıyor (uzun ama hızlı rota bile olamaz). */
+    fun grossOver(martiKm: Double, mapsKm: Double): Boolean = mapsKm > martiKm * 2
+
+    /**
+     * 17.12 kaydı: Haritalar daha uzun ama daha hızlı yolu (otoyol / ücretli) seçmiş: süresi Martı'nınkinin en çok %10
+     * fazlası ve mesafesi en çok iki katı. Süre okunamadıysa false (eski kural geçerli).
+     */
+    fun fastRoute(martiKm: Double, mapsKm: Double, martiMin: Int?, mapsMin: Int?): Boolean =
+        martiMin != null && mapsMin != null && martiMin > 0 && mapsMin > 0 &&
+            mapsMin <= martiMin * 1.1 && mapsKm <= martiKm * 2
 
     /**
      * 16.12 kaydı (03:21, "Uzak Eşleşme Bonusu"lu iş): Martı panelinde alış mesafesi okunamadı ("Martı: ? km"), rota

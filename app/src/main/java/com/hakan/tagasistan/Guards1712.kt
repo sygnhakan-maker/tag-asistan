@@ -60,3 +60,42 @@ object SelfieAbort {
     /** Bu uyarıda söylenecek söz. */
     fun speech(warns: Int): String = if (warns == 0) SPEECH else REPEAT_SPEECH
 }
+
+/**
+ * 17.12 kaydı (12:32:57–12:33:25): varış bacağında rota "uyuşmadı" sayıldı; yolcu araçtayken çalışan navigasyon önce
+ * yeniden alma için, sonra "2. kez" diye kapatıldı. Uyarı gizli modda sessiz kaldı, araç kartı gitmedi ve ses
+ * "Navigasyonu başlatmadım" dedi (oysa açık navigasyon kapatılmıştı).
+ *
+ * Kural: yolcu araçtayken ([drop]) çalışan navigasyon yalnız hedef kesin yanlışsa ([wrongDest]) ilkinde yeniden alınır,
+ * ikincisinde kapatılır; aksi halde açık kalır, yalnız uyarılır. Navigasyon ekranı hedefi yazmadığı için ([RouteOwner])
+ * çalışan navigasyonda "önceki adres" okunamaz; orada [wrongDest] kaba mesafe ölçütünden gelir
+ * ([RouteCheck.grossOver]: Haritalar Martı'nın iki katından fazla). Önceki adres yalnız önizlemede yakalanır. Alış bacağında davranış eskisi gibi (ilkinde yeniden al,
+ * ikincisinde kapat). Uyarı her durumda ses (gizli modda ton) + araç kartı ile verilir.
+ */
+object RouteMismatch {
+    enum class Act {
+        /** Rota kapatılıp Martı'dan yeniden alınır. */
+        RETRY,
+        /** Açık navigasyon kapatılır, sürücü uyarılır. */
+        CLOSE_WARN,
+        /** Navigasyon açık bırakılır, sürücü uyarılır. */
+        KEEP_WARN,
+        /** Navigasyon başlamamıştı (önizleme): sürücü uyarılır. */
+        WARN,
+    }
+
+    fun act(drop: Boolean, navRunning: Boolean, wrongDest: Boolean, retried: Int): Act = when {
+        drop && navRunning && !wrongDest -> Act.KEEP_WARN
+        retried < 1 -> Act.RETRY
+        navRunning -> Act.CLOSE_WARN
+        else -> Act.WARN
+    }
+
+    fun speech(act: Act, why: String): String = "Dikkat. Rota Martı'yla uyuşmuyor. $why. " + when (act) {
+        Act.CLOSE_WARN -> "Navigasyonu kapattım, kontrol et."
+        Act.KEEP_WARN -> "Navigasyon açık, kontrol et."
+        else -> "Navigasyonu başlatmadım, kontrol et."
+    }
+
+    const val CARD = "Rota Martı'yla uyuşmuyor · Haritalar'ı kontrol et"
+}

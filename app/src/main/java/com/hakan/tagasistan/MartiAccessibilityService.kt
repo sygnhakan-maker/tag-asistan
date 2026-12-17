@@ -2547,7 +2547,8 @@ class MartiAccessibilityService : AccessibilityService() {
         // Görülen navigasyon bu rotanın mı: önizlemedeki (yoksa Martı'nın yazdığı) mesafeyle karşılaştırılır
         val ref = a.previewKm ?: a.martiKm?.takeIf { a.drop || !legFromQueue }
         if (ref != null && nav?.km != null) {
-            val r = RouteCheck.check(ref, nav.km, "", "", false)
+            // 17.12 kaydı: varışta süre de karşılaştırılır ("uzun ama hızlı rota" uyuşmazlık sayılmaz)
+            val r = RouteCheck.check(ref, nav.km, "", "", false, "", a.drop, if (a.drop) legMin else null, nav.etaMin)
             if (!r.ok) {
                 if (a.previewKm != null) return   // önizlemenin altında kalan eski navigasyon: beklemeye devam
                 job.awaitNav = null
@@ -2555,7 +2556,9 @@ class MartiAccessibilityService : AccessibilityService() {
                 job.routeWarn = r.why
                 routeLog("UYUŞMADI (sürücünün başlattığı navigasyon): ${r.why}")
                 sayStatus("Rota uyuşmuyor: ${r.why}")
-                speaker?.say("Dikkat. Rota Martı'yla uyuşmuyor. ${r.why}. Kontrol et.")
+                // 17.12 kaydı: gizli modda da duyulsun (ton) ve araç ekranına gitsin
+                speaker?.say("Dikkat. Rota Martı'yla uyuşmuyor. ${r.why}. Kontrol et.", chime = true)
+                CarNotify.post(this, CarNotify.ID_JOB, RouteMismatch.CARD, important = true)
                 return
             }
         }
@@ -2889,20 +2892,26 @@ class MartiAccessibilityService : AccessibilityService() {
             speaker?.say(say)
         }
         /** Rota Martı'yla uyuşmadı: ilkinde kapatılıp yeniden alınır, ikincisinde sürücüye bırakılır. */
-        fun mismatch(why: String, navRunning: Boolean) {
+        // 17.12 kaydı (12:32:57): yolcu araçtayken çalışan navigasyon yalnız hedef kesin yanlışsa kapatılır ([RouteMismatch]);
+        // uyarı gizli modda da duyulur (ton) ve araç kartıyla gider, söz navigasyonun durumuna göre değişir.
+        fun mismatch(r: RouteCheck.Result, navRunning: Boolean) {
+            val why = r.why
             stop = true
-            if (job.routeRetry < 1) {
+            val act = RouteMismatch.act(drop, navRunning, r.wrongDest, job.routeRetry)
+            if (act == RouteMismatch.Act.RETRY) {
                 job.routeRetry++
                 again = true
                 routeLog("UYUŞMADI: $why · rota kapatılıp yeniden alınacak")
                 sayStatus("Rota uyuşmadı, yeniden alınıyor")
             } else {
                 job.routeWarn = why
-                routeLog("UYUŞMADI (2. kez): $why · sürücüye bırakıldı")
-                // Yanlış hedefe giden navigasyon açık bırakılmaz
-                if (navRunning) closeMapsLayer()
+                routeLog(if (act == RouteMismatch.Act.KEEP_WARN) "UYUŞMADI: $why · yolcu araçta, navigasyon açık bırakıldı, sürücü uyarıldı"
+                    else "UYUŞMADI (2. kez): $why · sürücüye bırakıldı")
+                // Yanlış hedefe giden navigasyon açık bırakılmaz (varışta yalnız hedef kesin yanlışsa)
+                if (act == RouteMismatch.Act.CLOSE_WARN) closeMapsLayer()
                 sayStatus("Rota uyuşmuyor: $why")
-                speaker?.say("Dikkat. Rota Martı'yla uyuşmuyor. $why. Navigasyonu başlatmadım, kontrol et.")
+                speaker?.say(RouteMismatch.speech(act, why), chime = true)
+                CarNotify.post(this@MartiAccessibilityService, CarNotify.ID_JOB, RouteMismatch.CARD, important = true)
                 peek()   // sürücü Haritalar'ı görsün
             }
         }
@@ -3028,16 +3037,18 @@ class MartiAccessibilityService : AccessibilityService() {
                 // Sıradaki işin alış mesafesi teklif anındandır: mesafeyle karşılaştırılmaz, yalnız hedef (önceki adres değil mi) bakılır
                 val stale = !drop && legFromQueue
                 if (stale && martiKm != null) routeLog("Sıradaki iş: Martı'nın ${fmtKm(martiKm!!)} km'si teklif anından, mesafe karşılaştırılmıyor")
+                // 17.12 kaydı: varışta Martı'nın süresi ([legMin]) ile Haritalar'ınki de verilir ("uzun ama hızlı rota")
                 val r = RouteCheck.check(if (stale) null else martiKm, view.km, view.hedef, if (key != lastHedefKey) lastHedef else "", fresh,
-                    if (drop) Nav.dropAddr else Nav.pickupAddr)
+                    if (drop) Nav.dropAddr else Nav.pickupAddr, drop, if (drop) legMin else null, view.etaMin)
                 if (r.ok) {
                     // 16.12 kaydı: Martı'nın mesafesi hiç yoksa karşılaştırma yapılmadı: "doğrulandı" yazılmaz (akış aynı)
                     if (!r.compared && martiKm == null)
                         routeLog("Rota karşılaştırılamadı (Martı'nın mesafesi yok) · Haritalar ${view.km?.let { fmtKm(it) } ?: "?"} km")
                     else
-                        routeLog("Rota doğrulandı · Haritalar ${view.km?.let { fmtKm(it) } ?: "? (navigasyon başlayınca bakılacak)"} km · ${martiKmLabel()} ${martiKm?.let { fmtKm(it) } ?: "?"} km")
+                        routeLog("Rota doğrulandı · Haritalar ${view.km?.let { fmtKm(it) } ?: "? (navigasyon başlayınca bakılacak)"} km · ${martiKmLabel()} ${martiKm?.let { fmtKm(it) } ?: "?"} km" +
+                            if (r.why.isNotBlank()) " · ${r.why}" else "")
                     routeOwner.assistantRoute(now, view.hedef, if (drop) Nav.dropAddr else Nav.pickupAddr)
-                } else mismatch(r.why, view.kind == MapsScreen.Kind.NAV)
+                } else mismatch(r, view.kind == MapsScreen.Kind.NAV)
             }),
             // v0.9.26: Başla'ya asistan basmaz. Önizleme açıldıysa sürücüye bırakılır (telefonda ya da araç ekranında basar);
             // navigasyon başladığında [checkAwaitNav] işi kaldığı yerden sürdürür.
@@ -3067,8 +3078,9 @@ class MartiAccessibilityService : AccessibilityService() {
                     val v = mapsView()
                     // Önizlemede mesafe okunamadıysa navigasyonun kalan mesafesiyle doğrulanır
                     if (view.km == null && v.km != null && (drop || !legFromQueue)) {
-                        val r = RouteCheck.check(martiKm, v.km, "", "", now - (if (drop) pickedUpAt else jobFlowAt) < 120_000)
-                        if (!r.ok) { mismatch(r.why, true); return@st }
+                        val r = RouteCheck.check(martiKm, v.km, "", "", now - (if (drop) pickedUpAt else jobFlowAt) < 120_000,
+                            "", drop, if (drop) legMin else null, v.etaMin)
+                        if (!r.ok) { mismatch(r, true); return@st }
                     }
                     navConfirmed(drop, v, view.hedef)
                 }
