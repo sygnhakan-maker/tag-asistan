@@ -173,6 +173,20 @@ class SubReplyTest {
         assertTrue(out.reply!!.startsWith("Sizi nereden alayım?"))
     }
 
+    @Test fun martiGoesBusyAfterConfirm() {
+        fun act(enabled: Boolean = true, shift: Boolean = true, sleeping: Boolean = false, job: Boolean = true, marti: Boolean = false, flow: Boolean = false) =
+            SubReply.busyAct(enabled, shift, sleeping, job, marti, flow)
+        assertEquals(SubReply.BusyAct.NOW, act())
+        // Martı yolcusu varken ya da başka akış sürerken beklenir, iş bitince alınır
+        assertEquals(SubReply.BusyAct.WAIT, act(marti = true))
+        assertEquals(SubReply.BusyAct.WAIT, act(flow = true))
+        assertEquals(SubReply.BusyAct.SKIP, act(enabled = false))
+        assertEquals(SubReply.BusyAct.SKIP, act(shift = false))
+        assertEquals(SubReply.BusyAct.SKIP, act(sleeping = true))
+        // Abone iptal etti ya da iş kapatıldı: beklerken vazgeçilir
+        assertEquals(SubReply.BusyAct.SKIP, act(job = false, marti = true))
+    }
+
     @Test fun jobRoundTripAndDedup() {
         val j = SubReply.Job("905321234567", "Ahmet Yılmaz", kadikoy, atasehir, 350, 9L)
         assertEquals(j, SubReply.decodeJob(SubReply.encodeJob(j)))

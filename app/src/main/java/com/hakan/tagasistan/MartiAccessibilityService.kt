@@ -1121,6 +1121,24 @@ class MartiAccessibilityService : AccessibilityService() {
     private val subDedup = SubReply.Dedup()
     private val subIo = java.util.concurrent.Executors.newSingleThreadExecutor()
 
+    private var subBusyUntil = 0L
+    /**
+     * v0.9.83: abone işi onaylandı → Martı Meşgul'e alınır ki araya Martı teklifi girmesin. Martı yolcusu varken
+     * dokunulmaz; iş bitince (yeni teklif gelmeden) alınır. Abone işi kapatılır ya da iptal edilirse vazgeçilir.
+     * Müsait'e dönüş sürücünündür (perdeden "Müsait ol").
+     */
+    private val subBusyTick = object : Runnable {
+        override fun run() {
+            val open = SubReply.decodeJob(prefs.subJob) != null && System.currentTimeMillis() < subBusyUntil
+            when (SubReply.busyAct(Features.MARTI_AUTOMATION && prefs.subBusyOnConfirm, Tracker.shiftActive, prefs.sleeping || cleaning,
+                open, phase != Tracker.Phase.NONE, runner.busy)) {
+                SubReply.BusyAct.NOW -> { Recorder.log(this@MartiAccessibilityService, "PORTFÖY", "Abone işi onaylı: Martı Meşgul'e alınıyor"); startSetAvailable(false) }
+                SubReply.BusyAct.WAIT -> h.postDelayed(this, 4000)
+                SubReply.BusyAct.SKIP -> {}
+            }
+        }
+    }
+
     /**
      * v0.9.82: portföydeki abonenin WhatsApp mesajına otomatik cevap ([SubReply]): müsaitlik, süre, ücret, konum.
      * Cevap bildirimin kendi "Yanıtla" eylemiyle gider. Kayda mesaj metni, adres ve numara yazılmaz.
@@ -1158,6 +1176,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 if (out.confirmed && t.pickup != null && t.drop != null)
                     prefs.subJob = SubReply.encodeJob(SubReply.Job(c.phone, c.name, t.pickup, t.drop, t.price, System.currentTimeMillis()))
                 if (out.cancelled) prefs.subJob = ""
+                if (out.confirmed) { subBusyUntil = System.currentTimeMillis() + SubReply.JOB_MS; h.removeCallbacks(subBusyTick); h.post(subBusyTick) }
                 note?.let {
                     Recorder.log(this, "PORTFÖY", "Sürücüye: " + it.replace(c.name, who).substringBefore(". Alış"))
                     CarNotify.post(this, CarNotify.ID_CHAT, it, important = true)

@@ -60,6 +60,10 @@ class Prefs(private val context: Context) {
     var subAutoReply: Boolean
         get() = !safeMode && sp.getBoolean("subAutoReply", false)
         set(v) = sp.edit().putBoolean("subAutoReply", v).apply()
+    /** Abone işi onaylanınca Martı Meşgul'e alınsın (yolcun varsa Martı işi bitince). Güvenli modda çalışmaz. */
+    var subBusyOnConfirm: Boolean
+        get() = !safeMode && sp.getBoolean("subBusyOnConfirm", true)
+        set(v) = sp.edit().putBoolean("subBusyOnConfirm", v).apply()
     /** Abone tarifesi (TL): açılış, km başı, en az ücret. Km başı 0 ise cevaplarda ücret yazılmaz. */
     var tariffBase: Float get() = sp.getFloat("tariffBase", 0f); set(v) = sp.edit().putFloat("tariffBase", v).apply()
     var tariffPerKm: Float get() = sp.getFloat("tariffPerKm", 0f); set(v) = sp.edit().putFloat("tariffPerKm", v).apply()

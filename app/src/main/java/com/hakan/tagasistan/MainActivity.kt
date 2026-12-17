@@ -1410,6 +1410,10 @@ class MainActivity : Activity() {
         col.addView(swConfirm("Abonelere WhatsApp'tan otomatik cevap", prefs.subAutoReply,
             "Portföydeki bir abone araç isterse asistan senin adına yazar: alış ve varış yerini sorar, durumuna göre süre ve ücret bildirir, abone onaylarsa konumunu gönderir. Yazılan süre ve ücret yaklaşıktır (kuş uçuşu mesafeden hesaplanır).") { prefs.subAutoReply = it })
         col.addView(tv("Vardiya kapalıyken \"şu an çalışmıyorum\", yolcun varken \"şu kadar dakika sonra müsaitim, sıraya alayım\", uzaktaysan \"beklerseniz gelirim\" yazılır. Araç isteği olmayan mesajlara cevap yazılmaz, sana haber verilir. Güvenli modda çalışmaz.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        if (Features.MARTI_AUTOMATION) {
+            col.addView(sw("Abone işi onaylanınca Martı'yı Meşgul'e al", prefs.subBusyOnConfirm) { prefs.subBusyOnConfirm = it })
+            col.addView(tv("Martı yolcun varsa o iş bitince alınır. Müsait'e dönüş sende: perdeden \"Müsait ol\".", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        }
         fun money(title: String, v: Float, save: (Float) -> Unit) {
             col.addView(label(title))
             col.addView(num(v.takeIf { it > 0f }).also { e -> onText(e) { t -> save(flt(t)?.coerceIn(0f, 100000f) ?: 0f) } })

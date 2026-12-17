@@ -218,6 +218,19 @@ object SubReply {
         } catch (_: Exception) { null }
     }
 
+    /** Abone işi onaylanınca Martı'nın Meşgul'e alınması (v0.9.83). */
+    enum class BusyAct { NOW, WAIT, SKIP }
+
+    /**
+     * [NOW]: şimdi Meşgul'e al. [WAIT]: Martı yolcusu var ya da başka bir akış sürüyor, bitince al (Martı işi bitince
+     * yeni teklif gelmesin). [SKIP]: ayar kapalı, vardiya kapalı, uyku / temizlik ya da abone işi artık yok.
+     */
+    fun busyAct(enabled: Boolean, shiftActive: Boolean, sleeping: Boolean, jobOpen: Boolean, martiJob: Boolean, flowRunning: Boolean): BusyAct = when {
+        !enabled || !shiftActive || sleeping || !jobOpen -> BusyAct.SKIP
+        martiJob || flowRunning -> BusyAct.WAIT
+        else -> BusyAct.NOW
+    }
+
     /** Aynı bildirim yeniden yayınlanınca (WhatsApp cevabımızdan sonra bildirimi günceller) ikinci kez cevaplanmaz. */
     class Dedup(private val windowMs: Long = 10L * 60 * 1000) {
         private val seen = HashMap<String, Long>()
