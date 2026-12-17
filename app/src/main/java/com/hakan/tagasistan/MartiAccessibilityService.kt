@@ -900,6 +900,14 @@ class MartiAccessibilityService : AccessibilityService() {
         }
 
         // 15.12 23:01 kaydı: "durumun meşgule alındı" da tanınır (eskiden yalnız "meşgule çekildi")
+        // 17.12 kaydı (17:52:08): Martı'nın "Tekrar Rota Al! · Yolcunun lokasyonu değişti!" bildirimi işlenmedi, sürücü 2 dk
+        // eski alış noktasına sürdü (pencere ancak Martı öne gelince görüldü). Bildirim de ekrandaki şerit gibi yeniden rota
+        // ister; wantReroute'un 60 sn koruması ekrandan gelen ikinci tetiklemeyi süzer. Görüşme sürüyorsa rota sırada bekler.
+        if (isMarti && phase != Tracker.Phase.NONE && MartiScreen.isRerouteBanner(listOf(title, text, big))) {
+            Recorder.log(this, "YOLCULUK", "Martı bildirimi: yolcu konumu değişti")
+            wantReroute()
+        }
+
         if (isMarti && (MartiScreen.isBusyNotice(title) || MartiScreen.isBusyNotice(text))) {
             onMartiBusy("bildirim", (title + " " + text).contains("selfie", true))
         }
@@ -1814,6 +1822,9 @@ class MartiAccessibilityService : AccessibilityService() {
             val card = !MartiScreen.isHome(texts)
             if (screenStatus && available != true) {
                 available = true
+                // 17.12 kaydı (17:41:33 → 17:44:46): sürücü Martı'nın içinden Müsait'e geçti; perdeden önceki Meşgul seçimi
+                // (busyByDriverAt) kaldı, Martı iptalden sonra Meşgul'e alınca ne uyarı ne hatırlatma çıktı. Otomatik Müsait yok.
+                busyByDriverAt = 0L
                 Recorder.log(this, "ASISTAN", "Durum Martı ekranından okundu: Müsait" + if (card) " (değerlendirme kartı açık)" else "")
                 // 17.12 kaydı (15:58 → 15:59): sürücü Martı'nın içinden Müsait'e geçti; 3. hatırlatmadan sonra tick
                 // kurulmadığı için "Meşgul" notu perdede kalıyordu, sonraki kendi Meşgul'ünde de eski hatırlatma sürüyordu.
@@ -4527,15 +4538,20 @@ class MartiAccessibilityService : AccessibilityService() {
                     val place = o.optString("place").trim()
                     val summary = o.optString("summary").trim()
                     Recorder.log(this, "YZ", "Cevap: '$reply' · yer: '$place'")
-                    if (summary.isNotBlank() && prefs.speakChat) speaker?.say(summary)
+                    // 17.12 kaydı (17:42:56): izin sorusunda model "Sürücü anlaşıldığını söyledi" özetini okuttu; sürücü bir şey
+                    // söylemedi. İzin sorusunda / soruya onayda özet yerine kararın sürücüde olduğu söylenir ([Reply.decide]).
+                    // 17.12 kaydı (inceleme): tutulan cevapta okunacak cümle karardan gelir (izin sorusu / rica ayrı).
+                    val speech = Reply.decide(reply, facts, prefs.carInfo, text).speech ?: summary
+                    if (speech.isNotBlank() && prefs.speakChat) speaker?.say(speech)
                     // Cevap beklenirken aşama değiştiyse (varıldı, yolcu alındı) cevap eski duruma göre yazılmıştır
                     val nowFacts = replyFacts(System.currentTimeMillis())
                     if (reply.isNotBlank() && nowFacts.leg != facts.leg) {
                         Recorder.log(this, "SOHBET", "Yapay zekâ cevabı reddedildi (cevap gelene kadar durum değişti): $reply")
                     } else {
                         // Model cevabı gönderilmeden denetlenir; geçmezse yerine gerçeklerden kurulan cümle gider (ya da hiçbir şey)
-                        val d = Reply.decide(reply, facts, prefs.carInfo)
-                        if (d.rejected != null) Recorder.log(this, "SOHBET", "Yapay zekâ cevabı reddedildi (${d.rejected}): $reply" +
+                        val d = Reply.decide(reply, facts, prefs.carInfo, text)
+                        if (d.held) Recorder.log(this, "SOHBET", "Yapay zekâ cevabı gönderilmedi (${d.rejected ?: Reply.PERMISSION_WHY}): '$reply'")
+                        else if (d.rejected != null) Recorder.log(this, "SOHBET", "Yapay zekâ cevabı reddedildi (${d.rejected}): $reply" +
                             (d.text?.let { " · yerine: $it" } ?: " · yerine mesaj gönderilmedi"))
                         // 15.12 22:17 kaydı: kabul mesajı "8 dk" dedikten 6 sn sonra yapay zekâ "7 dakika" yazdı.
                         // Kabul mesajı süreyi zaten verdiyse süre yazan cevap gönderilmez.

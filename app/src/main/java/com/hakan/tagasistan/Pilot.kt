@@ -232,7 +232,17 @@ class JobQueue {
 
     /** Sıraya ekler; aynısı zaten sırada ya da çalışıyorsa eklemez. [front]: sıranın başına. */
     fun add(t: Task, front: Boolean = false): Boolean {
-        if (running?.same(t) == true || q.any { it.same(t) }) return false
+        if (running?.same(t) == true) return false
+        // 17.12 kaydı (17:42:30): bekleyen rota(kabul) görüşme yüzünden başlamıyordu (görüşmede yalnız sürücünün işi başlar);
+        // sürücünün perdeden bastığı "Yol tarifi" "Zaten sırada" diye yutuldu, rota 1 dk 44 sn hiç alınmadı. Sıradaki aynı
+        // otomatik işin yerine sürücünün işi geçer (otomatik kısıtlar sürücünün işine uygulanmaz).
+        val auto = if (t.byDriver) q.firstOrNull { it.same(t) && !it.byDriver } else null
+        if (auto != null) {
+            q.remove(auto)
+            if (front) q.addFirst(t) else q.addLast(t)
+            return true
+        }
+        if (q.any { it.same(t) }) return false
         if (front) q.addFirst(t) else q.addLast(t)
         return true
     }

@@ -117,11 +117,19 @@ object Reply {
      * Model cevabı yolcuya gönderilebilir mi? Gönderilebilirse null, değilse ret nedeni (kayda yazılır).
      * [carInfo]: Ayarlar'daki araç bilgisi; cevapta aynen geçiyorsa içindeki rakamlar (plaka) süre / mesafe sayılmaz.
      */
-    fun check(reply: String, f: Facts, carInfo: String = ""): String? {
+    fun check(reply: String, f: Facts, carInfo: String = "", message: String = ""): String? {
         val text = reply.replace(Regex("\\s+"), " ").trim()
         if (text.isEmpty()) return "boş cevap"
         if (text.length > MAX_LEN) return "$MAX_LEN karakterden uzun"
         if (!allowedRe.matches(text)) return "Türkçe / Latin olmayan karakter ya da emoji var"
+        // 17.12 kaydı (17:42:54): bkz. [approves]. İzin konusuna / rica sorusuna onay sözcüğüyle başlayan cevap gitmez.
+        // 17.12 kaydı (inceleme): eskiden her soruya ("Siyah Egea mısınız?") "Evet, …" de tutuluyor, sürücüye "Yolcu izin
+        // soruyor" okunuyordu. Karar sürücüde yalnız izin konusu ya da rica kalıbında ("-ebilir miyim", "olur mu",
+        // "açar mısınız"); başka soruya "Evet" denetimden geçebilir, öteki onay sözcükleri sıradan ret (güvenli cümle).
+        if (message.isNotBlank() && approves(text)) {
+            if (permissionTopic(message) || requestAsk(message)) return APPROVE_WHY
+            if (isQuestion(message) && tokens(text).firstOrNull() != "evet") return APPROVE_PLAIN_WHY
+        }
 
         val body = low(if (carInfo.isNotBlank()) text.replace(carInfo.trim(), " ", ignoreCase = true) else text)
         if (clockRe.containsMatchIn(body)) return "bilgilerde olmayan bir saat yazıyor"
@@ -199,16 +207,82 @@ object Reply {
         Leg.ON_BOARD -> null
     }
 
-    /** Model cevabıyla ne yapılacak: [text] gönderilir (null = hiçbir şey gitmez); [rejected] = ret nedeni. */
-    data class Decision(val text: String?, val rejected: String? = null)
+    /**
+     * Model cevabıyla ne yapılacak: [text] gönderilir (null = hiçbir şey gitmez); [rejected] = ret nedeni.
+     * [held]: karar sürücünün (izin sorusu ya da soruya onay): yerine güvenli cümle de gitmez, sürücüye [HELD_SPEECH] okunur.
+     */
+    data class Decision(val text: String?, val rejected: String? = null, val held: Boolean = false) {
+        /** Sürücüye özet yerine okunacak cümle (tutulmadıysa null): izin sorusu ile rica sorusuna onay ayrı söylenir. */
+        val speech: String? get() = when {
+            !held -> null
+            rejected == APPROVE_WHY -> HELD_REQUEST_SPEECH
+            else -> HELD_SPEECH
+        }
+    }
 
-    fun decide(reply: String, f: Facts, carInfo: String = ""): Decision {
+    fun decide(reply: String, f: Facts, carInfo: String = "", message: String = ""): Decision {
         val text = reply.replace(Regex("\\s+"), " ").trim()
+        // 17.12 kaydı (17:42:54): yolcu evcil hayvan için izin sordu, model "Tamam, anlaşıldı." yazdı. İzin sorusunda model
+        // cevabı (ret de onay da) hiç gönderilmez; karar sürücünün.
+        if (permissionAsk(message)) return Decision(null, if (text.isEmpty()) null else PERMISSION_WHY, held = true)
         // Model "cevap gerekmiyor" dedi (reply boş): eskisi gibi hiçbir şey gönderilmez
         if (text.isEmpty()) return Decision(null)
-        val why = check(text, f, carInfo) ?: return Decision(text)
+        val why = check(text, f, carInfo, message) ?: return Decision(text)
+        // Soruya onay: yerine "sizi bekliyorum" gibi bir cümle de gitmez (o da onay sayılabilir)
+        if (why == APPROVE_WHY) return Decision(null, why, held = true)
         return Decision(safe(f), why)
     }
+
+    // ---------------------------------------------------------------- 17.12 kaydı (17:42:54)
+    // Yolcu "köpeğimi getirebilir miyim" diye sordu; yapay zekâ sürücü adına "Tamam, anlaşıldı." yazdı (onay anlamına
+    // gelir), sürücüye "Sürücü anlaşıldığını söyledi" okundu. Mesaj yalnız sıra görüşme yüzünden beklediği için gitmedi;
+    // sürücü "olmaz" yazdı, yolcu iptal etti. İzin kararı (evcil hayvan, sigara, bagaj, ek durak, bekleme, fazla yolcu)
+    // yalnız sürücünündür: model cevabı gönderilmez, sürücüye kararın onda olduğu söylenir.
+
+    const val PERMISSION_WHY = "izin sorusu, karar sürücüde"
+    const val APPROVE_WHY = "yolcunun sorusuna onay veriyor, karar sürücüde"
+    const val HELD_SPEECH = "Yolcu izin soruyor, kararı sen ver. Otomatik cevap gönderilmedi."
+    const val HELD_REQUEST_SPEECH = "Yolcu bir şey rica ediyor, otomatik onay gönderilmedi. Kararı sen ver."
+    /** İzin / rica olmayan soruya "Tamam", "Olur" gibi onayla başlayan cevap: tutulmaz, sıradan ret (yerine güvenli cümle). */
+    const val APPROVE_PLAIN_WHY = "soruya onay sözcüğüyle başlıyor"
+
+    private val APPROVE_WORDS = setOf("tamam", "tamamdır", "olur", "anlaşıldı", "anladım", "tabii", "tabi", "elbette",
+        "evet", "peki", "memnuniyetle", "getirebilirsiniz", "gelebilir", "olabilir", "uygun", "sorun", "problem", "sıkıntı")
+    private val Q_PARTICLE = Regex("^(mı|mi|mu|mü)(yım|yim|yum|yüm|sın|sin|sun|sün|yız|yiz|yuz|yüz|sınız|siniz|sunuz|sünüz|dır|dir|dur|dür)?$")
+    /** Bitişik yazılmış soru eki: "olurmu", "sorunolurmu", "getirebilirmiyim", "bekleyebilirmisiniz". */
+    private val Q_GLUED = Regex("^\\p{L}{2,}(r|l|z|n|k)(mı|mi|mu|mü)(yım|yim|yum|yüm|sın|sin|sun|sün|yız|yiz|yuz|yüz|sınız|siniz|sunuz|sünüz)?$")
+    private val TOPIC_PREFIX = listOf("köpe", "kedi", "hayvan", "evcil", "sigara", "bagaj", "valiz", "bavul", "uğra",
+        "bekler", "bekleyebil", "bekleyin", "bekletebil", "kişiyiz")
+    private val TOPIC_PHRASE = listOf("ek durak", "ara durak", "başka durak", "bir durak", "fazla yolcu", "fazla kişi")
+
+    private fun tokens(s: String) = tokenRe.findAll(low(s)).map { it.value }.toList()
+
+    /** Yolcunun mesajı soru mu ("?", "mı / mi / mu / mü", "olur mu", "olurmu")? */
+    fun isQuestion(msg: String): Boolean =
+        msg.contains('?') || tokens(msg).any { Q_PARTICLE.matches(it) || Q_GLUED.matches(it) || it == "demi" }
+
+    /** Mesaj sürücünün izin vereceği bir konudan söz ediyor mu (evcil hayvan, sigara, bagaj, ek durak, bekleme, kişi)? */
+    fun permissionTopic(msg: String): Boolean {
+        val l = low(msg)
+        return TOPIC_PHRASE.any { l.contains(it) } || tokens(msg).any { t -> TOPIC_PREFIX.any { t.startsWith(it) } }
+    }
+
+    /** "-ebilir miyim / misiniz", "olur mu", "sorun olur mu" (bitişik de): izin ya da rica kalıbı. */
+    private val ABILIR_RE = Regex("""(?:[ae]bilir|olur)\s?(?:mı|mi|mu|mü)(?:yım|yim|yum|yüm|yız|yiz|yuz|yüz|sınız|siniz|sunuz|sünüz|sın|sin|sun|sün)?(?!\p{L})""")
+    /** Sürücüye geniş zamanla rica: "açar mısınız", "gelir misin", "kapatırmısınız". */
+    private val AORIST_ASK_RE = Regex("""\p{L}{2,}[aeıiuü]r\s?(?:mı|mi|mu|mü)(?:sınız|siniz|sunuz|sünüz|sın|sin|sun|sün)(?!\p{L})""")
+
+    /** Yolcunun sorusu bir izin ya da rica mı (konu listesinde olmasa da)? Onaylayan cevap sürücünün kararıdır. */
+    fun requestAsk(msg: String): Boolean {
+        val l = low(msg)
+        return ABILIR_RE.containsMatchIn(l) || AORIST_ASK_RE.containsMatchIn(l)
+    }
+
+    /** Yolcu sürücüden izin istiyor: izin konusu + soru. Model cevabı gönderilmez. */
+    fun permissionAsk(msg: String): Boolean = msg.isNotBlank() && permissionTopic(msg) && isQuestion(msg)
+
+    /** Cevap onay sözcüğüyle başlıyor mu ("Tamam, anlaşıldı.", "Olur.", "Tabii ki", "Sorun yok")? */
+    fun approves(reply: String): Boolean = tokens(reply).firstOrNull()?.let { it in APPROVE_WORDS } == true
 
     /**
      * "Neredesiniz?" cevabı. Taze süre yoksa dakika yazılmaz; alış noktasına varıldıysa varıldığı yazılır.
