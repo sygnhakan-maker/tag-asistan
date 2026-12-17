@@ -97,22 +97,29 @@ object Expenses {
 
     /**
      * Gelen parayı bir işle eşleştirir: son 6 saatteki (ya da sürmekte olan) işlerden tutarı ±1 TL tutan,
-     * henüz ödemesi eşleşmemiş, en yakın zamanlısı. İşin kabul zamanını döner.
+     * son 20 dk'da biten ödenmemiş işlerden esnek aralığa uyanı ([LateTransfer]); yoksa
+     * tutarı ±1 TL tutan, henüz ödemesi eşleşmemiş, en yakın zamanlısı. İşin kabul zamanını döner.
      */
     private fun matchJob(ctx: Context, amount: Double, now: Long): Long? {
         // Ödemesi zaten eşleşmiş ya da nakit alındı işaretlenmiş işler aday değil
         val paid = Store.readAll(ctx, PAYMENTS).map { it.optLong("job") }.toSet() + Payments.cashJobs(ctx)
         // Sürmekte olan iş: yolcu yukarı yuvarlayıp atabilir (230 yerine 250 gibi), biraz daha esnek eşleştir
         Tracker.activeJob()?.let { (acc, fare) ->
-            if (fare != null && acc !in paid && amount >= fare - 5 && amount <= fare * 1.25 + 5) return acc
+            if (fare != null && acc !in paid && LateTransfer.flexFits(fare, amount)) return acc
         }
         val candidates = ArrayList<Pair<Long, Double>>()
+        val recent = ArrayList<LateTransfer.Done>()
         Store.readAll(ctx, Store.JOBS).forEach { j ->
             val acc = j.optLong("accepted")
             if (j.optString("status") == "tamam" && now - acc < 6 * 3_600_000L) {
                 candidates += acc to j.optDouble("passenger", j.optDouble("sheetFare", 0.0))
+                recent += LateTransfer.Done(acc, j.optDouble("passenger", j.optDouble("sheetFare", 0.0)), j.optLong("ended"))
             }
         }
+        // 17.12 kaydı (19:39:12 "Nakit 348" bitti, 19:40:13 ₺400 "bir işle eşleşmedi"): Bitir'e basılınca esnek
+        // aralık kayboluyordu. Son 20 dk'da biten ödenmemiş işe de aynı esnek aralık; eşleşme PAYMENTS'a havale yazılır.
+        // Az önce biten iş, saatler önceki tutarı tutan işaretlenmemiş bir işten önce gelir.
+        LateTransfer.match(amount, now, recent, paid)?.let { return it }
         return candidates.filter { (acc, fare) -> acc !in paid && kotlin.math.abs(fare - amount) <= 1.0 }
             .maxByOrNull { it.first }?.first
     }

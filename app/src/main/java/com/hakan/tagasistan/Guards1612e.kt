@@ -34,6 +34,7 @@ object ShiftResume {
  */
 object FinishRemind {
     const val NEAR_DELAY_MS = 60_000L
+    const val WHY_CAR = "araç bağlantısı koptu"
     const val ETA_GRACE_MS = 3 * 60_000L
     /**
      * 16.12 kaydı (sağlamlaştırma): kısa Android Auto kesintisi yolculuk ortasında hatırlatmayı harcıyordu. Kopma ancak
@@ -68,7 +69,7 @@ object FinishRemind {
         return when {
             nearSeenAt > 0L && now - nearSeenAt >= NEAR_DELAY_MS -> "Martı 'Varışa Az Kaldı' dedi"
             etaArriveAt > 0L && now - etaArriveAt >= ETA_GRACE_MS -> "Haritalar'ın varış saatinden 3 dk geçti"
-            carLostAt > 0L -> "araç bağlantısı koptu"
+            carLostAt > 0L -> WHY_CAR
             else -> null
         }
     }

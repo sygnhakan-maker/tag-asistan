@@ -1267,6 +1267,8 @@ class MainActivity : Activity() {
         col.addView(chooser("Giden ve cevaplanan aramalarda ses",
             listOf("Telefon hoparlörü", "Bluetooth (kulaklık / araç)", "Dokunma (Android Auto / telefonun seçtiği)"),
             { prefs.callRoute }) { prefs.callRoute = it })
+        // GG.AA kaydı 17.12: hoparlör seçiliyken araç bağlıysa ses arabada kalır (sürücü bilsin)
+        col.addView(label("Telefon hoparlörü seçiliyken araç (Android Auto) ya da Bluetooth bağlıysa araç hoparlörü kullanılır."))
 
         col.addView(section("Gelen aramalar"))
         col.addView(tv("Vardiya açıkken: aşağıdaki Martı hattından gelen arama (yolcu uygulamadan arayınca) ve yolcunun sohbete yazdığı numara 3 sn sonra hoparlörde cevaplanır. Başka 0850 numaraları Martı sayılmaz. Rehberindeki biri ararsa reddedilir ve SMS gider; bilinmeyen numaralar SMS'siz reddedilir. Yolcuya giderken bilinmeyen numara reddedilmez (yolcu kendi numarasından arıyor olabilir), asistanın aradığı yolcu numarası geri ararsa cevaplanır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })

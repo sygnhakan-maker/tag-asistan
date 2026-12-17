@@ -273,6 +273,8 @@ class MartiAccessibilityService : AccessibilityService() {
     private var shiftResumeAt = 0L
     /** 16.12 kaydı: varış aşamasında Bitir hatırlatması (işte bir kez) ve işaretleri. */
     private var finishRemindDone = false
+    /** 17.12 kaydı: araç kopmasıyla verilen hatırlatma ayrı tutulur (asıl hatırlatmayı harcamaz). */
+    private var finishRemindCarDone = false
     private var dropNearSeenAt = 0L
     private var dropCarLostAt = 0L
     private var dropCarWas: Boolean? = null
@@ -2146,7 +2148,7 @@ class MartiAccessibilityService : AccessibilityService() {
         statusNote = ""
         legMin = null; legKm = null
         Recorder.log(this, "YOLCULUK", "Yolcu alındı, varış aşaması")
-        finishRemindDone = false; dropNearSeenAt = 0L; dropCarLostAt = 0L; dropCarWas = null; dropLegFrom = 0L
+        finishRemindDone = false; finishRemindCarDone = false; dropNearSeenAt = 0L; dropCarLostAt = 0L; dropCarWas = null; dropLegFrom = 0L
         Recorder.tree(this, root, pkg, "varis_asamasi")
         bubble?.setMode(Bubble.Mode.BUSY)
         if (Features.MARTI_AUTOMATION && prefs.autoRoute) startDropRoute()
@@ -2714,10 +2716,16 @@ class MartiAccessibilityService : AccessibilityService() {
         // 16.12 kaydı (sağlamlaştırma): yeniden bağlanınca kopma unutulur; kısa AA kesintisi (<20 sn) hatırlatmayı harcamaz
         dropCarLostAt = if (job.stop == 0) FinishRemind.trackCarLost(dropCarLostAt, dropCarWas, car, now) else 0L
         if (car != null) dropCarWas = car
-        val eta = FinishRemind.etaArriveAt(Nav.mapsEtaMin, Nav.mapsAt, FinishRemind.legFrom(pickedUpAt, dropLegFrom))
-        val why = FinishRemind.due(true, job.stop > 0, finishRemindDone, dropNearSeenAt, eta,
-            FinishRemind.carLostSignal(dropCarLostAt, now), now) ?: return
-        finishRemindDone = true
+        val legFrom = FinishRemind.legFrom(pickedUpAt, dropLegFrom)
+        val eta = FinishRemind.etaArriveAt(Nav.mapsEtaMin, Nav.mapsAt, legFrom)
+        // GG.AA kaydı 17.12 (19:25:24, yolculuğun 9,5. dk'sı): AA kopması varış sayıldı. Kopma anında varışa yakın
+        // görünmüyorsa (ETA'nın %80'i geçmedi, kalan > 500 m) işaret sayılmaz; bu işaretle verilen hatırlatma da işi
+        // harcamaz, "Varışa Az Kaldı" / ETA gelince yine hatırlatılır (araç işareti yalnız bir kez).
+        val carLost = FinishRemind.carLostSignal(dropCarLostAt, now).takeIf {
+            it > 0L && !finishRemindCarDone && CarLostArrival.plausible(it, legFrom, Nav.mapsEtaMin, Nav.mapsKm, Nav.mapsAt)
+        } ?: 0L
+        val why = FinishRemind.due(true, job.stop > 0, finishRemindDone, dropNearSeenAt, eta, carLost, now) ?: return
+        if (carLost > 0L && why == FinishRemind.WHY_CAR) finishRemindCarDone = true else finishRemindDone = true
         if (prefs.sleeping || cleaning) return
         // 17.12 kaydı (14:01:00): havaleyle ödenmiş işte "Nakit 575 lira al" deniyordu; bu işe eşleşen havale söze katılır
         val msg = FinishRemind.text(payMethod, tripFare, activeJobId()?.let { Payments.bankAmount(this, it) })
@@ -5241,7 +5249,8 @@ class MartiAccessibilityService : AccessibilityService() {
         try {
             startActivity(
                 Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(number)))
-                    .putExtra(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, prefs.callRoute == 0)
+                    // GG.AA kaydı 17.12: araç bağlıyken arama hoparlörde başlatılıp ses arabadan alınıyordu
+                    .putExtra(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, CallAudio.startOnSpeaker(prefs.callRoute, Car.connected))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (e: Exception) {
@@ -5291,7 +5300,8 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Arama sesi ayardaki yerde mi? */
     private fun callRouteOk(): Boolean = when (prefs.callRoute) {
-        0 -> speakerIsOn()
+        // GG.AA kaydı 17.12: araç/BT bağlıyken ses arabada kalır, hoparlör beklenmez
+        0 -> CallAudio.keepInCar(Car.connected, bluetoothIsOn()) || speakerIsOn()
         1 -> !speakerIsOn() && bluetoothIsOn() != false
         else -> true
     }
@@ -5299,7 +5309,14 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Arama sesini ayardaki yere alır: hoparlör / Bluetooth / dokunma. */
     private fun applyCallRoute(why: String) {
         when (prefs.callRoute) {
-            0 -> pressSpeaker()
+            0 -> {
+                // GG.AA kaydı 17.12 (18:53:34, 19:13:56 "Açık, <araç BT> | Kapalı, Hoparlör" → Hoparlör'e basıldı): araç
+                // ya da Bluetooth bağlıyken Hoparlör'e basılmaz, görüşme arabada kalır
+                if (CallAudio.keepInCar(Car.connected, bluetoothIsOn())) {
+                    Recorder.log(this, "ARAMA", "Araç/BT bağlı: ses arabada bırakıldı ($why)"); return
+                }
+                pressSpeaker()
+            }
             1 -> {
                 val bt = bluetoothNode()
                 if (bt == null) { Recorder.log(this, "ARAMA", "Bluetooth düğmesi yok (bağlı cihaz yok?), ses olduğu gibi bırakıldı ($why)"); return }
