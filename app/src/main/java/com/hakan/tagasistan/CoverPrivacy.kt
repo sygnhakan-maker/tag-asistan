@@ -258,10 +258,11 @@ class CoverPrivacy(
     private val col = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         addView(topBar, lp())
-        addView(noticeBox, lp(top = 14))
+        // İş kartı (teklif / yolculuk) hep en üstte; bildirimler altında (sürücü isteği, 17.12)
         addView(alarm, lp(top = 14))
-        addView(row1, lp(top = 14)); addView(row2, lp(top = 10))
         addView(runW, lp(top = 14))
+        addView(noticeBox, lp(top = 14))
+        addView(row1, lp(top = 14)); addView(row2, lp(top = 10))
         addView(msg.first, lp(top = 10)); addView(bank.first, lp(top = 10))
     }
     private val bottomBar = LinearLayout(ctx).apply {

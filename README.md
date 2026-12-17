@@ -1,5 +1,7 @@
 # Co-Pilot (TAG Asistan)
 
+> **v0.9.71** · Perdede iş kartı (teklif / yolculuk) artık hep en üstte: yolcu mesajı ve telefon bildirimleri kartın altına diziliyor (Karışım ve Gizlilik görünümlerinde).
+>
 > **v0.9.70** · Yanlış "Yolcu yazısız bir şey gönderdi" uyarısı düzeltildi: Adresteyim'den sonra Martı sohbete kendi satırını ("Arkadaşından aldığın kodu girip, yolculuğu başlatabilirsin") yazınca rozet artıyor, sohbet o an ilk kez okunduğunda üstteki eski yazısız satır yeni sanılıp yolcudan mesaj gelmiş gibi sesli uyarı veriliyordu. Artık Martı'nın satırı tanınıyor; onun üstündeki yazısız satır için uyarı verilmiyor, altına gelen (gerçekten yeni) yazısız satırda uyarı sürüyor.
 >
 > **v0.9.69** · Yeni perde tasarımı (v0.9.67) görünüm "Ayrıntılı"da kaldığı için açılmıyordu: güncellemede görünüm bir kez **Karışım**'a alınır (Gizlilikten dönüş de Karışım'a). İstersen Ayarlar → Perde → Görünüm'den yine Ayrıntılı'yı seçebilirsin.
