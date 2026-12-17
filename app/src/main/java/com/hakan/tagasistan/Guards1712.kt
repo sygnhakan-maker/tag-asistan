@@ -69,8 +69,8 @@ object SelfieAbort {
  * Kural: yolcu araçtayken ([drop]) çalışan navigasyon yalnız hedef kesin yanlışsa ([wrongDest]) ilkinde yeniden alınır,
  * ikincisinde kapatılır; aksi halde açık kalır, yalnız uyarılır. Navigasyon ekranı hedefi yazmadığı için ([RouteOwner])
  * çalışan navigasyonda "önceki adres" okunamaz; orada [wrongDest] kaba mesafe ölçütünden gelir
- * ([RouteCheck.grossOver]: Haritalar Martı'nın iki katından fazla). Önceki adres yalnız önizlemede yakalanır. Alış bacağında davranış eskisi gibi (ilkinde yeniden al,
- * ikincisinde kapat). Uyarı her durumda ses (gizli modda ton) + araç kartı ile verilir.
+ * ([RouteCheck.grossOver]: Haritalar Martı'nın iki katından fazla). Önceki adres yalnız önizlemede yakalanır. Alış bacağında ilkinde yeniden alınır; ikincisinde
+ * açık navigasyon yalnız hedef kesin yanlışsa kapatılır, aksi halde açık kalır ve uyarılır. Uyarı her durumda ses (gizli modda ton) + araç kartı ile verilir.
  */
 object RouteMismatch {
     enum class Act {
@@ -87,6 +87,9 @@ object RouteMismatch {
     fun act(drop: Boolean, navRunning: Boolean, wrongDest: Boolean, retried: Int): Act = when {
         drop && navRunning && !wrongDest -> Act.KEEP_WARN
         retried < 1 -> Act.RETRY
+        // 17.12 kaydı (23:24:17): alışta 2. uyuşmazlıkta çalışan navigasyon kapatılıyor, sürücü navigasyonsuz kalıyordu
+        // (rota doğruydu, iş iptalle bitti). Alışta da açık navigasyon yalnız hedef kesin yanlışsa kapatılır.
+        navRunning && !wrongDest -> Act.KEEP_WARN
         navRunning -> Act.CLOSE_WARN
         else -> Act.WARN
     }

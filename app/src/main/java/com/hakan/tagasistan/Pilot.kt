@@ -163,13 +163,23 @@ object RouteCheck {
         // süresi Martı'nınkinden kısa ise ([fastRoute]) uzun mesafe "uzun ama hızlı rota" sayılır.
         if (mapsKm > martiKm + s && drop && fastRoute(martiKm, mapsKm, martiMin, mapsMin))
             return Result(true, "uzun ama hızlı rota: Haritalar ${fmt(mapsKm)} km / $mapsMin dk, Martı ${fmt(martiKm)} km / $martiMin dk")
+        // 17.12 kaydı (23:23:59, 249 TL'lik iş): alışta Martı 2,6 km / 9 dk, Haritalar 4,7 km / 9 dk. Rota doğruydu ama alışta
+        // süre hiç karşılaştırılmıyordu; "uyuşmadı" sayılıp navigasyon iki kez kapatıldı, iş iptalle bitti. Alışta süre
+        // uyuşuyorsa ([pickupTimeOk]) mesafe farkı (şehir içi dolambaç / tek yön) uyuşmazlık sayılmaz.
+        // Mesafe iki katını aşıyorsa ([grossOver]; 14.12 00:12: 15 km · 4,7 km, başka adres) süre ne olursa olsun uyuşmaz.
+        if (mapsKm > martiKm + s && !drop && !grossOver(martiKm, mapsKm) && pickupTimeOk(martiMin, mapsMin))
+            return Result(true, "süre uyuşuyor: Haritalar ${fmt(mapsKm)} km / $mapsMin dk, Martı ${fmt(martiKm)} km / $martiMin dk")
         // 17.12 inceleme kaydı: navigasyon ekranı hedefi yazmaz ([RouteOwner]), o yüzden çalışan navigasyonda "önceki adres"
         // ölçütü hiç tutmuyordu ve varışta yanlış rota hiçbir mesafede kapatılmıyordu. Varışta Haritalar Martı'nın iki
         // katından fazlasını gösteriyorsa ([fastRoute]'un mesafe üst sınırı) hedef kaba ölçüyle yanlış sayılır.
         if (mapsKm > martiKm + s)
             return Result(false, "Haritalar ${fmt(mapsKm)} km gösteriyor, Martı ${fmt(martiKm)} km diyor",
-                wrongDest = drop && grossOver(martiKm, mapsKm))
-        if (fresh && mapsKm < martiKm - s) return Result(false, "Haritalar ${fmt(mapsKm)} km gösteriyor, Martı ${fmt(martiKm)} km diyor")
+                // 17.12 kaydı (23:24:17): alışta da açık navigasyon yalnız hedef kaba ölçüyle kesin yanlışsa kapatılır
+            wrongDest = grossOver(martiKm, mapsKm))
+        // 17.12 inceleme: alışta Haritalar belirgin kısa (ör. önceki işin yakındaki adresi) ise hedef yanlış sayılır, açık
+        // navigasyon eskisi gibi kapatılır.
+        if (fresh && mapsKm < martiKm - s) return Result(false, "Haritalar ${fmt(mapsKm)} km gösteriyor, Martı ${fmt(martiKm)} km diyor",
+            wrongDest = !drop)
         return Result(true)
     }
 
@@ -183,6 +193,13 @@ object RouteCheck {
     fun fastRoute(martiKm: Double, mapsKm: Double, martiMin: Int?, mapsMin: Int?): Boolean =
         martiMin != null && mapsMin != null && martiMin > 0 && mapsMin > 0 &&
             mapsMin <= martiMin * 1.1 && mapsKm <= martiKm * 2
+
+    /**
+     * 17.12 kaydı (23:23:59): alış bacağında Haritalar'ın süresi Martı'nınkiyle uyuşuyor mu: en çok %25 + 2 dk fazlası.
+     * Süre okunamadıysa false (mesafe kuralı geçerli).
+     */
+    fun pickupTimeOk(martiMin: Int?, mapsMin: Int?): Boolean =
+        martiMin != null && mapsMin != null && martiMin > 0 && mapsMin > 0 && mapsMin <= martiMin * 1.25 + 2
 
     /**
      * 16.12 kaydı (03:21, "Uzak Eşleşme Bonusu"lu iş): Martı panelinde alış mesafesi okunamadı ("Martı: ? km"), rota

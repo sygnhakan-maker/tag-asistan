@@ -39,7 +39,8 @@ class Fix1712bTest {
         val r = RouteCheck.check(22.5, 22.5, "Sedef Cd. 2", "Sedef Cd. 2", true, drop = true, martiMin = 37, mapsMin = 28)
         assertFalse(r.ok)
         assertTrue(r.wrongDest)
-        assertFalse(RouteCheck.check(4.7, 15.0, "", "", true).wrongDest)
+        // 17.12 (23:24): alışta da kaba ölçüt (iki katından fazla) hedefi yanlış sayar
+        assertTrue(RouteCheck.check(4.7, 15.0, "", "", true).wrongDest)
     }
 
     // ------------------------------------------------------------ RouteMismatch: yolcu araçtayken navigasyon kapatılmaz
@@ -69,13 +70,15 @@ class Fix1712bTest {
         assertFalse(r.ok)
         assertFalse(r.wrongDest)
         assertEquals(RouteMismatch.Act.KEEP_WARN, RouteMismatch.act(drop = true, navRunning = true, wrongDest = r.wrongDest, retried = 0))
-        // Alış bacağında kaba ölçüt wrongDest üretmez (alışta davranış zaten eskisi gibi)
-        assertFalse(RouteCheck.check(4.7, 15.0, "", "", true, drop = false).wrongDest)
+        // 17.12 (23:24): alışta da kaba ölçüt wrongDest üretir (açık navigasyon yalnız o zaman kapatılır)
+        assertTrue(RouteCheck.check(4.7, 15.0, "", "", true, drop = false).wrongDest)
     }
 
     @Test fun alisBacagiDegismedi() {
         assertEquals(RouteMismatch.Act.RETRY, RouteMismatch.act(drop = false, navRunning = true, wrongDest = false, retried = 0))
-        assertEquals(RouteMismatch.Act.CLOSE_WARN, RouteMismatch.act(drop = false, navRunning = true, wrongDest = false, retried = 1))
+        // 17.12 (23:24:17): alışta da açık navigasyon yalnız hedef kesin yanlışsa kapatılır
+        assertEquals(RouteMismatch.Act.KEEP_WARN, RouteMismatch.act(drop = false, navRunning = true, wrongDest = false, retried = 1))
+        assertEquals(RouteMismatch.Act.CLOSE_WARN, RouteMismatch.act(drop = false, navRunning = true, wrongDest = true, retried = 1))
         assertEquals(RouteMismatch.Act.WARN, RouteMismatch.act(drop = false, navRunning = false, wrongDest = false, retried = 1))
         assertEquals(RouteMismatch.Act.WARN, RouteMismatch.act(drop = true, navRunning = false, wrongDest = false, retried = 1))
     }
