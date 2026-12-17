@@ -5446,15 +5446,22 @@ class MartiAccessibilityService : AccessibilityService() {
         return if (km < 1.0) "${(km * 100).roundToInt() * 10} m" else "${fmtKm(km)} km"
     }
 
-    private fun etaText(): String? {
+    private fun etaText(): String? = etaMin()?.let { "$it dk" }
+
+    private fun etaMin(): Int? {
         val since = maxOf(navStartedAt + 2500, if (phase == Tracker.Phase.DROPOFF) pickedUpAt else 0L)
         val eta = Nav.freshEta(since)
         if (eta != null) {
             val passed = ((System.currentTimeMillis() - Nav.mapsAt) / 60_000).toInt()
-            return "${(eta - passed).coerceAtLeast(1)} dk"
+            return (eta - passed).coerceAtLeast(1)
         }
-        return legMin?.let { "$it dk" }
+        return legMin
     }
+
+    /** v0.9.62 perdedeki yolculuk ayrıntıları (varış / alış saati, yolda geçen süre, işin neti, net ₺/km). */
+    private fun rideStats(now: Long, dropoff: Boolean) = CoverPlan.rideStats(dropoff, now,
+        if (routeOwner.manual && !dropoff) null else etaMin(), pickedUpAt,
+        Tracker.jobNum("offerNet"), Tracker.jobNum("offerNetKm"), Tracker.jobNum("offerTripKm"))
 
     /** Yan karttaki teklif: ücret, km, net, yolcu uzaklığı, otomatik kabul geri sayımı ya da neden yapılmadığı. */
     private fun offerCard(now: Long): Bubble.Card? {
@@ -5627,6 +5634,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 ),
                 cardButtons = listOf(Cover.Btn("İşi iptal et", Ico.Kind.CLOSE, Cover.GRAY) { openCancelPicker() }),
                 cancelable = true,
+                stats = rideStats(now, false),
                 chat = chat,
                 note = flowNote.ifBlank {
                     when {
@@ -5652,6 +5660,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 caption = if (job.stop > 0) "Yolcu araçta · ${job.stop}. durağa" else "Yolcu araçta",
                 headNote = listOfNotNull(etaText()?.let { "Varış $it" }, distanceText()).joinToString(" · ").ifBlank { "Yolda" },
                 big = who.ifBlank { "Yolculuk" },
+                stats = rideStats(now, true),
                 lines = listOfNotNull(dropShort.ifBlank { null }?.let { (if (job.stop > 0) "${job.stop}. durak: " else "Varış: ") + it },
                     tripFare?.let { "Tutar: ₺${it.roundToInt()}" }),
                 pay = activeJobId()?.let { payLine(it, tripFare).first } ?: "",

@@ -35,6 +35,8 @@ class CoverPrivacy(
     private val onBack: (View) -> Unit,
     private val onAcil: (View) -> Unit,
     private val onClassic: () -> Unit,
+    /** v0.9.62: "Klasik" düğmesine uzun basınca gizlilik tümüyle kapanır (önceki görünüme dönülür). */
+    private val onExit: () -> Unit = {},
 ) {
     private val d = ctx.resources.displayMetrics.density
     private fun dp(v: Int) = (v * d).toInt()
@@ -57,6 +59,10 @@ class CoverPrivacy(
         LinearLayout.LayoutParams(w, h).apply { topMargin = dp(top) }
 
     // ------------------------------------------------------------ üst: yuvarlak Acil / Geri, saat
+
+    private fun classicBtn() = roundBtn(Ico.Kind.MORE, "Klasik", Ui.FG, Color.argb(50, 255, 255, 255)) { onClassic() }.apply {
+        getChildAt(0).setOnLongClickListener { onExit(); true }
+    }
 
     private fun roundBtn(icon: Ico.Kind, label: String, tint: Int, ring: Int, onTap: (View) -> Unit) = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
@@ -404,11 +410,11 @@ class CoverPrivacy(
             show(primaryBox, main != null)
             val rest = all.filter { it !== main }.take(3)
             (rest.map { b -> roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), Ui.FG, Color.argb(50, 255, 255, 255)) { v -> run(v, b) } } +
-                roundBtn(Ico.Kind.MORE, "Klasik", Ui.FG, Color.argb(50, 255, 255, 255)) { onClassic() })
+                classicBtn())
                 .forEach { roundRow.addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)) }
         } else {
             show(primaryBox, false)
-            roundRow.addView(roundBtn(Ico.Kind.MORE, "Klasik", Ui.FG, Color.argb(50, 255, 255, 255)) { onClassic() },
+            roundRow.addView(classicBtn(),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
 

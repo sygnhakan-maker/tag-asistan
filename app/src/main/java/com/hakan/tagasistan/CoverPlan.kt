@@ -139,6 +139,29 @@ object CoverPlan {
         return all.take(k).joinToString("\n") + " · +${all.size - k} daha"
     }
 
+    /**
+     * v0.9.62 yolculuk ayrıntıları (ana karttaki küçük kutular; değer → etiket). Yolcuya giderken: alış saati,
+     * işin neti, net ₺/km, yolculuk km. Yolcu araçtayken: varış saati, yolda geçen süre, net, net ₺/km.
+     * Bilinmeyen kutu hiç çizilmez; en çok dört kutu.
+     */
+    fun rideStats(dropoff: Boolean, nowMs: Long, etaMin: Int?, pickedUpMs: Long, net: Double?, netPerKm: Double?,
+                  tripKm: Double?): List<Pair<String, String>> {
+        val l = ArrayList<Pair<String, String>>()
+        if (etaMin != null && etaMin > 0) {
+            val c = java.util.Calendar.getInstance().apply { timeInMillis = nowMs + etaMin * 60_000L }
+            l += "%02d:%02d".format(c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE)) to
+                (if (dropoff) "varış saati" else "alış saati")
+        }
+        if (dropoff && pickedUpMs in 1..nowMs) {
+            val m = ((nowMs - pickedUpMs) / 60_000L).toInt()
+            if (m < 600) l += "$m dk" to "yolda"
+        }
+        if (net != null) l += ((if (net < 0) "-₺" else "₺") + Math.round(Math.abs(net))) to "net"
+        if (netPerKm != null) l += ("₺" + Math.round(netPerKm)) to "net / km"
+        if (!dropoff && tripKm != null && tripKm > 0) l += (String.format(java.util.Locale("tr", "TR"), "%.1f km", tripKm)) to "yolculuk"
+        return l.take(4)
+    }
+
     // ------------------------------------------------------------ başlık biçimi (tek satır / kısa / alt alta)
 
     /**
@@ -159,7 +182,7 @@ object CoverPlan {
     // ------------------------------------------------------------ ana kart: satır düşürme ve boşluk paylaşımı
 
     /** Ana kartın yer daralınca alttan düşen satırları. Geri sayım, karar ve tutar bu listede yok: hiç düşmez. */
-    enum class Row { NOTE, ADDRESS, LEGS, FARE, SCALE, CAPTION, HEAD, PAD, HERO }
+    enum class Row { NOTE, ADDRESS, LEGS, FARE, SCALE, CAPTION, HEAD, PAD, HERO, STATS }
 
     /**
      * Kart görünüme sığmıyorsa satırların düşme sırası (baştaki ilk gider). Kart düz çizgiyle yarım satırdan
@@ -172,6 +195,7 @@ object CoverPlan {
     fun dropOrder(offer: Boolean, addressLines: Int): List<Row> {
         val l = ArrayList<Row>()
         l += Row.NOTE
+        if (!offer) l += Row.STATS
         repeat(addressLines.coerceAtLeast(0)) { l += Row.ADDRESS }
         if (offer) { l += Row.LEGS; l += Row.FARE; l += Row.SCALE } else { l += Row.CAPTION; l += Row.HEAD }
         l += Row.PAD

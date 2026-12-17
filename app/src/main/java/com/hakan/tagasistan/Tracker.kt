@@ -270,6 +270,7 @@ object Tracker {
                 .put("passenger", it.offer.passengerTl).put("offerKm", it.offer.totalKm)
                 .put("offerPickupKm", it.offer.pickupKm ?: 0.0).put("offerTripKm", it.offer.tripKm ?: 0.0)
                 .put("tlPerKm", it.tlPerKm).put("level", it.label())
+                .put("offerNet", it.netTl).put("offerNetKm", it.netPerKm)
         }
         shiftJobs++
         shiftGross += v?.offer?.passengerTl ?: 0.0
@@ -285,6 +286,9 @@ object Tracker {
             ?: j.optDouble("sheetFare", Double.NaN).takeIf { !it.isNaN() }
         return j.optLong("accepted") to fare
     }
+
+    /** Aktif işin sayısal alanı (yoksa ya da 0 ise null): perdedeki yolculuk ayrıntıları için. */
+    fun jobNum(key: String): Double? = job?.optDouble(key, Double.NaN)?.takeIf { !it.isNaN() && it != 0.0 }
 
     /** Aktif işe bilgi ekler (ödeme yöntemi, yolcu vb.). */
     fun jobPut(key: String, value: Any?) {

@@ -325,7 +325,7 @@ class ScreenTest {
             val top = topIn(today, root)
             assertTrue("Bugün kartın üstünde: $top < $cardsBottom", top >= cardsBottom)
             // Bloklar arası tam 12 dp
-            assertTrue("kart–Bugün arası 12 dp değil: ${(top - cardsBottom) / d}", Math.abs((top - cardsBottom) / d - 12f) <= 1f)
+            assertTrue("kart–Bugün arası 8 dp değil: ${(top - cardsBottom) / d}", Math.abs((top - cardsBottom) / d - 8f) <= 1f)
             floor = top + today.height
             assertTrue("Bugün yuvanın altında", floor <= dockTop)
         }
@@ -569,9 +569,42 @@ class ScreenTest {
         extra = "18:25 · WhatsApp · Gül · reddedildi\n18:11 · Oğuz Abi · reddedildi, SMS gitti\n17:06 · Bilinmeyen numara (*** 96) · reddedildi",
         chat = listOf("Sen: Merhaba, yoldayım. Yaklaşık 14 dk sonra oradayım", "Sen: Merhaba, sizi almama yaklaşık 350 metre kaldı",
             "Yolcu: (yazısız bir şey gönderdi: sesli mesaj ya da konum olabilir, Martı'da bak)"),
-        cardButtons = listOf(Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) {}, Cover.Btn("Nakit ödendi", Ico.Kind.CHECK) {}),
-        shortcuts = listOf(Cover.Btn("Yol tarifi", Ico.Kind.NAV) {}, Cover.Btn("Ara", Ico.Kind.PHONE) {},
-            Cover.Btn("Harita", Ico.Kind.PIN) {}, Cover.Btn("Co-Pilot", Ico.Kind.WHEEL) {}))
+        stats = listOf("19:16" to "varış saati", "12 dk" to "yolda", "₺402" to "net", "₺25" to "net / km"),
+        cardButtons = listOf(Cover.Btn("Nakit ödendi", Ico.Kind.CASH, Cover.GREEN) {}),
+        shortcuts = listOf(Cover.Btn("Yol tarifi", Ico.Kind.NAV) {}, Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) {},
+            Cover.Btn("Ara", Ico.Kind.PHONE) {}, Cover.Btn("Harita", Ico.Kind.PIN) {}))
+
+    /** v0.9.62: perdedeki kilit düğmesi Gizlilik görünümünü açar; "Klasik"e uzun basınca önceki görünüme dönülür. */
+    @Test fun perdedenGizlilik() {
+        try {
+            val c = cover()
+            c.render(rideWithCalls)
+            assertPainted(draw(c.rootForTest, "perde_kompakt_aracta", 822, 1782))
+            assertTrue(c.privacyForTest.visibility != View.VISIBLE)
+            val lock = find(c.dockForTest) { it.contentDescription == "Perdeyi gizle" }
+            assertTrue("kilit düğmesi yok", lock != null && lock.width > 0)
+            lock!!.performClick()
+            ShadowLooper.idleMainLooper()
+            assertEquals("gizli", Prefs(ctx).coverStyle)
+            assertEquals("klasik", Prefs(ctx).coverStylePrev)
+            assertPainted(draw(c.rootForTest, "perde_kompakt_gizli", 822, 1782))
+            assertTrue("gizlilik açılmadı", c.privacyForTest.visibility == View.VISIBLE)
+            val klasik = find(c.privacyForTest) { it.contentDescription == "Klasik" }
+            assertTrue("Klasik düğmesi yok", klasik != null)
+            ShadowLooper.idleMainLooper(3, java.util.concurrent.TimeUnit.SECONDS)
+            klasik!!.performLongClick()
+            ShadowLooper.idleMainLooper()
+            draw(c.rootForTest, "perde_kompakt_geri", 822, 1782)
+            assertEquals("klasik", Prefs(ctx).coverStyle)
+            assertTrue("gizlilik kapanmadı", c.privacyForTest.visibility != View.VISIBLE)
+        } finally { Prefs(ctx).coverStyle = "klasik" }
+    }
+
+    private fun find(v: View, ok: (View) -> Boolean): View? {
+        if (ok(v)) return v
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i), ok)?.let { return it }
+        return null
+    }
 
     /**
      * v0.9.61: yolculukta "Sırada ve aramalar" kartı ana kartın altında yarım şerit olarak kesilmez; ya bütün

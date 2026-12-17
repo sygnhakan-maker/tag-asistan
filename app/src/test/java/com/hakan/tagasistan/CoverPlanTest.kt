@@ -119,12 +119,12 @@ class CoverPlanTest {
         assertEquals(listOf(CoverPlan.Row.NOTE, CoverPlan.Row.ADDRESS, CoverPlan.Row.ADDRESS, CoverPlan.Row.LEGS, CoverPlan.Row.FARE, CoverPlan.Row.SCALE, CoverPlan.Row.PAD, CoverPlan.Row.HERO),
             CoverPlan.dropOrder(offer = true, addressLines = 2))
         // İş: not → adresler → en son etiket satırı
-        assertEquals(listOf(CoverPlan.Row.NOTE, CoverPlan.Row.ADDRESS, CoverPlan.Row.CAPTION, CoverPlan.Row.HEAD, CoverPlan.Row.PAD), CoverPlan.dropOrder(false, 1))
-        assertEquals(listOf(CoverPlan.Row.NOTE, CoverPlan.Row.CAPTION, CoverPlan.Row.HEAD, CoverPlan.Row.PAD), CoverPlan.dropOrder(false, 0))
+        assertEquals(listOf(CoverPlan.Row.NOTE, CoverPlan.Row.STATS, CoverPlan.Row.ADDRESS, CoverPlan.Row.CAPTION, CoverPlan.Row.HEAD, CoverPlan.Row.PAD), CoverPlan.dropOrder(false, 1))
+        assertEquals(listOf(CoverPlan.Row.NOTE, CoverPlan.Row.STATS, CoverPlan.Row.CAPTION, CoverPlan.Row.HEAD, CoverPlan.Row.PAD), CoverPlan.dropOrder(false, 0))
         assertFalse(CoverPlan.dropOrder(true, 0).contains(CoverPlan.Row.HEAD))
         assertFalse(CoverPlan.dropOrder(false, 3).contains(CoverPlan.Row.SCALE))
         assertFalse(CoverPlan.dropOrder(false, 3).contains(CoverPlan.Row.HERO))
-        assertEquals(9, r.size)
+        assertEquals(10, r.size)
     }
 
     @Test fun boslukPaylasimi() {
@@ -174,5 +174,19 @@ class CoverPlanTest {
         assertEquals(all.joinToString("\n"), CoverPlan.extraText(all, 3))
         assertEquals(all[0] + "\n" + all[1] + " · +1 daha", CoverPlan.extraText(all, 2))
         assertEquals(all[0] + " · +2 daha", CoverPlan.extraText(all, 1))
+    }
+
+    /** v0.9.62: perdedeki yolculuk ayrıntıları; bilinmeyen kutu çizilmez, en çok dört kutu. */
+    @Test fun yolculukAyrintilari() {
+        val cal = java.util.Calendar.getInstance().apply { set(2026, 11, 17, 18, 26, 0); set(java.util.Calendar.MILLISECOND, 0) }
+        val now = cal.timeInMillis
+        assertEquals(listOf("19:16" to "varış saati", "12 dk" to "yolda", "₺402" to "net", "₺25" to "net / km"),
+            CoverPlan.rideStats(true, now, 50, now - 12 * 60_000L - 5_000, 402.4, 24.6, 16.3))
+        assertEquals(listOf("18:40" to "alış saati", "₺402" to "net", "₺25" to "net / km", "16,3 km" to "yolculuk"),
+            CoverPlan.rideStats(false, now, 14, 0L, 402.4, 24.6, 16.3))
+        // Süre / net bilinmiyorsa o kutular yok; zarar iş eksiyle yazılır
+        assertEquals(listOf("0 dk" to "yolda"), CoverPlan.rideStats(true, now, null, now - 10_000, null, null, null))
+        assertEquals(listOf("-₺35" to "net"), CoverPlan.rideStats(false, now, null, 0L, -35.2, null, 0.0))
+        assertEquals(emptyList<Pair<String, String>>(), CoverPlan.rideStats(true, now, null, 0L, null, null, null))
     }
 }

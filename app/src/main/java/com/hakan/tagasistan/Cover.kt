@@ -87,6 +87,8 @@ class Cover(
         val cancelPicking: Boolean = false,
         /** Teklif kartının bakışta okunan kısmı (doluysa çizilir). */
         val glance: OfferGlance? = null,
+        /** v0.9.62 yolculuk ayrıntıları: küçük kutular (değer → etiket), en çok dört ([CoverPlan.rideStats]). */
+        val stats: List<Pair<String, String>> = emptyList(),
     )
 
     /**
@@ -133,9 +135,17 @@ class Cover(
         /** Saat kutusunun boyu / yazı boyu oranı (Barlow Semi Condensed Light): 64 dp kutuya ~56 sp sığar. */
         private const val CLOCK_BOX_RATIO = 1.14f
         /** Ölçek: bloklar arası, kart içi yatay/dikey, şeritlerin dikey iç boşluğu (dp). */
-        private const val GAP_DP = 12
-        private const val CARD_PAD_DP = 16
-        private const val STRIP_PAD_DP = 12
+        // v0.9.62 kompakt perde: bloklar arası 12 → 8, kart içi 16 → 12, şerit 12 → 8 dp
+        private const val GAP_DP = 8
+        private const val CARD_PAD_DP = 12
+        private const val STRIP_PAD_DP = 8
+        /** v0.9.62 eylem yuvası (dp): asıl eylem 80 → 64, karolar 76 → 58, ikinci sıra 56 → 46, aralar 12 → 8. */
+        private const val HERO_DP = 64f
+        private const val HERO_TIGHT_DP = 56f
+        private const val TILE_DP = 58f
+        private const val TILE_TIGHT_DP = 52f
+        private const val CHIP_DP = 46f
+        private const val DOCK_GAP_DP = 8
         /** Dikeyde bilgi sütununun en az boyu (dp): başlık + biraz kart; altına inerse eylem yuvası 64 dp'ye iner. */
         private const val MAIN_MIN_DP = 300
         /** Acil (hızlı temizlik) düğmesinin genişliği (dp); boyu Geri ile aynı ([Ui.TOUCH]). */
@@ -432,7 +442,7 @@ class Cover(
     }
 
     private fun headInfoInline() = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-        marginStart = dp(GAP_DP)
+        marginStart = dp(12)
     }
 
     // Başlık yazılarının uzun ve kısa biçimleri (hangisinin görüneceğine ölçüm karar verir)
@@ -465,7 +475,7 @@ class Cover(
         fun ww(s: String) = if (hasW) weatherTv.paint.measureText(s) / density + icon else 0f
         // (biçim, bilgi sütununa kalan dp, saat sınırı); [withQuick]: acil düğmesi de satırda
         fun choose(withQuick: Boolean): Triple<CoverPlan.HeadForm, Float, Int> {
-            val fixed = maxOf(martiBtn.measuredWidth, dp(76)) + dp(GAP_DP) + dp(Ui.TOUCH_GAP.toInt()) +
+            val fixed = maxOf(martiBtn.measuredWidth, dp(76)) + dp(12) + dp(Ui.TOUCH_GAP.toInt()) +
                 (if (withQuick) dp(QUICK_W_DP) + dp(Ui.TOUCH_GAP.toInt()) else 0)
             val room = (widthPx - clockWidth(wantClock) - fixed) / density - 2f
             val form = CoverPlan.headForm(room, wd(dateFull), wd(dateShort), ww(weatherFull), ww(weatherShort))
@@ -565,7 +575,11 @@ class Cover(
     /** Bildirim görünümlü kart: soluk çizgi simge + kaynak adı + kısa not. */
     private fun card(icon: Ico.Kind, label: String): CardViews {
         val dot = ImageView(ctx).apply { setImageDrawable(Ico(icon, DIM, 2f)) }
-        val labelTv = tv(Ui.Type.LABEL, DIM).apply { text = label; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        // Dar ekranda etiket "…" ile kesilmez, küçülür
+        val labelTv = tv(Ui.Type.LABEL, DIM).apply {
+            text = label; maxLines = 1
+            setAutoSizeTextTypeUniformWithConfiguration(9, 13, 1, TypedValue.COMPLEX_UNIT_SP)
+        }
         val noteTv = tv(Ui.Type.FIGURE_S, FG).apply { maxLines = 1; gravity = Gravity.END }
         val head = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -650,6 +664,27 @@ class Cover(
         addView(moneyCol, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(12) })
     }
 
+    /** v0.9.62 yolculuk ayrıntıları: yan yana küçük kutular (üstte rakam, altta etiket). */
+    private val statsRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
+    private var statsSig = ""
+    private fun setStats(stats: List<Pair<String, String>>) {
+        val sig = stats.joinToString("¦")
+        if (sig == statsSig) return
+        statsSig = sig
+        statsRow.removeAllViews()
+        stats.forEachIndexed { i, (value, label) ->
+            val cell = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(6), dp(6), dp(6))
+                background = GradientDrawable().apply { setColor(Ui.withAlpha(Ui.SURFACE2, 150)); cornerRadius = dpf(12f) }
+                addView(tv(Ui.Type.FIGURE_S, FG).apply { text = value; maxLines = 1 })
+                addView(tv(Ui.Type.CAPTION, FAINT).apply { text = label; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; textSize = 11.5f })
+                contentDescription = "$label $value"
+            }
+            statsRow.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(6) })
+        }
+    }
+
     /** Bekleme: durum tek satır (en az 20 sp), solunda durum renginde simge. "DURUM" etiketi ve tutar yok. */
     private val idleIcon = ImageView(ctx)
     private val idleTv = tv(Ui.Type.TITLE, FG).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
@@ -665,7 +700,7 @@ class Cover(
         addView(countBar, mlp(bottom = 8))
         addView(offerBox)
         addView(idleRow)
-        addView(heroRow); addView(linesTv); addView(projTv); addView(payTv); addView(noteTv)
+        addView(heroRow); addView(statsRow, mlp(top = 8)); addView(linesTv); addView(projTv); addView(payTv); addView(noteTv)
         addView(cardBtnRow)
     }
 
@@ -797,7 +832,7 @@ class Cover(
         addView(heroBtnBox, mlp())
         addView(tileBox, mlp())
         addView(moreBox, mlp())
-        addView(secRow, mlp(top = Ui.TOUCH_GAP.toInt()))
+        addView(secRow, mlp(top = DOCK_GAP_DP))
     }
 
     /** Düğme geri bildirimi: eylem yuvasının hemen üstünde, her durumda görünür. */
@@ -1338,7 +1373,7 @@ class Cover(
     }
 
     /** Boşluk paylaşımında araları açılan satırlar (görünenler): ana kartta ve bekleme panosunda. */
-    private val cardGapViews: List<View> by lazy { listOf(offerBox, ratesRow, legBar, heroRow, linesTv, projTv, payTv, noteTv) }
+    private val cardGapViews: List<View> by lazy { listOf(offerBox, ratesRow, legBar, heroRow, statsRow, linesTv, projTv, payTv, noteTv) }
     private val panoGapViews: List<View> by lazy { listOf(todayStatsTv, todayGrossTv, weekBars) }
 
     private fun shownIn(v: View, top: View): Boolean {
@@ -1439,6 +1474,7 @@ class Cover(
             if (mainCard.measuredHeight <= viewPx) break
             val done = when (row) {
                 CoverPlan.Row.NOTE -> hideRow(noteTv)
+                CoverPlan.Row.STATS -> hideRow(statsRow)
                 CoverPlan.Row.ADDRESS -> {
                     lines--
                     if (lines <= 0) hideRow(linesTv) else {
@@ -1608,9 +1644,9 @@ class Cover(
     /** Eylem yuvasının yüksekliklerini yeniden kurmadan günceller (asıl eylem 80→64, karolar 76→64 dp). */
     private fun applyDockSize() {
         fun setH(v: View, hPx: Int) { val p = v.layoutParams; if (p != null && p.height != hPx) { p.height = hPx; v.layoutParams = p } }
-        val heroH = dp((if (dockTight()) Ui.TOUCH else Ui.TOUCH_L).toInt())
+        val heroH = dp((if (dockTight()) HERO_TIGHT_DP else HERO_DP).toInt())
         for (i in 0 until heroBtnBox.childCount) setH(heroBtnBox.getChildAt(i), heroH)
-        val tileH = dp((if (dockTight()) Ui.TOUCH else 76f).toInt())
+        val tileH = dp((if (dockTight()) TILE_TIGHT_DP else TILE_DP).toInt())
         for (i in 0 until tileBox.childCount) (tileBox.getChildAt(i) as? android.view.ViewGroup)?.let { row ->
             for (j in 0 until row.childCount) row.getChildAt(j).let { setH(it, tileH); (it as? LinearLayout)?.let { t -> styleTile(t, dockTight()) } }
         }
@@ -1668,8 +1704,10 @@ class Cover(
         onClassic = {
             classicKind = lastKind
             Recorder.log(ctx, "PERDE", "Gizlilik: bu durum için klasik perdeye geçildi")
-            lastState?.let { syncPrivacy(it) }
-        })
+            lastButtonsSig = "-"; lastSig = ""
+            lastState?.let { render(it) }
+        },
+        onExit = { guarded { togglePrivacy() } })
     private var privacyOn = false
 
     /**
@@ -1901,7 +1939,7 @@ class Cover(
     private fun sigOf(s: State) = listOf(
         s.caption, s.big, s.bigColor.toString(), s.lines.joinToString("¦"), s.note, s.today, s.extra,
         s.pay, s.payColor.toString(), btnSig(s.cardButtons), btnSig(s.shortcuts),
-        s.chat.joinToString("¦"), s.headNote, s.verdict, s.idle.toString(),
+        s.chat.joinToString("¦"), s.headNote, s.verdict, s.idle.toString(), s.stats.joinToString("¦"),
     ).joinToString("|")
 
 
@@ -2012,6 +2050,8 @@ class Cover(
         show(linesTv, restLines.isNotEmpty())
         projTv.text = proj
         show(projTv, proj.isNotBlank() && g == null)
+        setStats(if (offer || s.idle || s.cancelPicking) emptyList() else s.stats)
+        show(statsRow, statsRow.childCount > 0)
         payTv.text = s.pay
         payTv.setTextColor(if (s.payColor != FG) soft(s.payColor) else FG)
         show(payTv, s.pay.isNotBlank())
@@ -2269,9 +2309,9 @@ class Cover(
         val c = if (sl.btn.color == 0 || sl.btn.color == GRAY) FG else sl.btn.color
         background = Ui.pressable(ctx, Ui.withAlpha(c, 58), Ui.R_ACTION, Ui.withAlpha(c, 200), strokeDp = 2f)
         sl.btn.icon?.let { addView(ImageView(ctx).apply { setImageDrawable(Ico(it, soft(c), 2.4f)) },
-            LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(12) }) }
+            LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(10) }) }
         addView(tv(Ui.Type.BUTTON, FG).apply {
-            text = sl.btn.label; textSize = 21f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            text = sl.btn.label; textSize = 20f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         })
         contentDescription = sl.btn.label
         isClickable = true
@@ -2340,10 +2380,10 @@ class Cover(
 
     /** Karo ölçüleri: 64 dp'lik sıkı yuvada simge küçülür, yazı kalan yere sığar (büyük yazı ölçeğinde de kesilmez). */
     private fun styleTile(t: LinearLayout, tight: Boolean) {
-        t.setPadding(dp(6), dp(if (tight) 5 else 8), dp(6), dp(if (tight) 4 else 6))
+        t.setPadding(dp(6), dp(if (tight) 4 else 6), dp(6), dp(if (tight) 3 else 4))
         (t.getChildAt(0) as? ImageView)?.let { iv ->
             val p = iv.layoutParams as LinearLayout.LayoutParams
-            val s = dp(if (tight) 22 else 28); val m = dp(if (tight) 2 else 4)
+            val s = dp(if (tight) 20 else 22); val m = dp(2)
             if (p.width != s || p.bottomMargin != m) { p.width = s; p.height = s; p.bottomMargin = m; iv.layoutParams = p }
         }
     }
@@ -2366,17 +2406,56 @@ class Cover(
         setOnClickListener { v -> onTap(v) }
     }
 
+    /**
+     * v0.9.62 kilit düğmesi (ikinci sıranın sonunda, yalnız simge): perdeyi Gizlilik görünümüne alır (kilit ekranı
+     * gibi; Ayarlar → Perde ve baloncuk → Gizlilik ile aynı). Gizlilik açıkken ("Klasik" ile buraya gelindiyse)
+     * yeşil yanar; basınca önceki görünüme dönülür.
+     */
+    private fun lockChip(): View {
+        val on = Prefs(ctx).coverStyle == "gizli"
+        val label = if (on) "Gizliliği kapat" else "Perdeyi gizle"
+        return FrameLayout(ctx).apply {
+            tag = "dar"
+            background = Ui.pressable(ctx, Ui.withAlpha(if (on) Ui.SUCCESS else Ui.SURFACE, if (on) 60 else 200), Ui.R_PILL,
+                if (on) Ui.withAlpha(Ui.SUCCESS, 200) else EDGE)
+            addView(ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.LOCK, if (on) soft(Ui.SUCCESS) else DIM, 2f)) },
+                FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            contentDescription = label
+            isClickable = true
+            setOnClickListener { guarded { togglePrivacy() } }
+        }
+    }
+
+    /** Gizlilik görünümünü perdeden açar / kapatır; ayardaki seçim de değişir (önceki görünüm saklanır). */
+    private fun togglePrivacy() {
+        val p = Prefs(ctx)
+        if (p.coverStyle == "gizli") {
+            p.coverStyle = p.coverStylePrev.takeIf { it == "karisim" || it == "klasik" } ?: "klasik"
+            classicKind = if (p.coverStyle == "karisim") lastKind else null
+            Recorder.log(ctx, "PERDE", "Gizlilik perdeden kapatıldı · görünüm ${p.coverStyle}")
+        } else {
+            p.coverStylePrev = p.coverStyle
+            p.coverStyle = "gizli"
+            classicKind = null
+            Recorder.log(ctx, "PERDE", "Gizlilik perdeden açıldı (önceki görünüm ${p.coverStylePrev})")
+        }
+        lastButtonsSig = "-"; lastSig = ""
+        lastState?.let { render(it) }
+    }
+
     private fun rowOf(views: List<View>, heightDp: Float) = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         views.forEachIndexed { i, v ->
-            addView(v, LinearLayout.LayoutParams(0, dp(heightDp.toInt()), 1f).apply { if (i > 0) marginStart = dp(Ui.TOUCH_GAP.toInt()) })
+            val fixed = v.tag == "dar"   // yalnız simge (kilit): kare, yer kaplamaz
+            addView(v, LinearLayout.LayoutParams(if (fixed) dp(heightDp.toInt()) else 0, dp(heightDp.toInt()), if (fixed) 0f else 1f)
+                .apply { if (i > 0) marginStart = dp(DOCK_GAP_DP) })
         }
     }
 
     private fun rebuildButtons(s: State, offer: Boolean) {
         heroBtnBox.removeAllViews(); tileBox.removeAllViews(); secRow.removeAllViews(); moreBox.removeAllViews()
         moreBox.visibility = View.GONE
-        val gap = dp(Ui.TOUCH_GAP.toInt())
+        val gap = dp(DOCK_GAP_DP)
 
         val shortcuts = s.shortcuts.mapIndexed { i, b -> Slot(0, i, b) }
         val cards = s.cardButtons.mapIndexed { i, b -> Slot(1, i, b) }
@@ -2405,10 +2484,10 @@ class Cover(
         if (hero != null && green == null) { rare.addAll(0, rest); rest = emptyList() }
         heroCount = null
         if (hero != null) heroBtnBox.addView(if (offer) heroWithCount(hero) else heroButton(hero),
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp((if (dockTight()) Ui.TOUCH else Ui.TOUCH_L).toInt())))
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp((if (dockTight()) HERO_TIGHT_DP else HERO_DP).toInt())))
         val perRow = if (hero == null && rest.size == 4) 2 else 3
         rest.chunked(perRow).forEachIndexed { i, chunk ->
-            tileBox.addView(rowOf(chunk.map { tileButton(it) }, if (dockTight()) Ui.TOUCH else 76f), mlp().apply {
+            tileBox.addView(rowOf(chunk.map { tileButton(it) }, if (dockTight()) TILE_TIGHT_DP else TILE_DP), mlp().apply {
                 topMargin = if (i > 0 || hero != null) gap else 0
             })
         }
@@ -2421,12 +2500,12 @@ class Cover(
         val chips = if (second.size <= 3) second.map(chip) else {
             val more = second.drop(2)
             more.forEachIndexed { i, sl ->
-                moreBox.addView(chip(sl), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(Ui.TOUCH_S.toInt()))
+                moreBox.addView(chip(sl), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(CHIP_DP.toInt()))
                     .apply { topMargin = gap })
             }
             second.take(2).map(chip) + chipButton(null, "Diğer", Ico.Kind.MORE) { toggleMore() }
         }
-        secRow.addView(rowOf(chips, Ui.TOUCH_S), mlp())
+        secRow.addView(rowOf(chips + lockChip(), CHIP_DP), mlp())
         (secRow.layoutParams as? LinearLayout.LayoutParams)?.topMargin = if (hero != null || rest.isNotEmpty()) gap else 0
 
         // İptal sebepleri (ve teklif dışı kart düğmeleri artık yuvada): kartın içinde yalnız sebep listesi

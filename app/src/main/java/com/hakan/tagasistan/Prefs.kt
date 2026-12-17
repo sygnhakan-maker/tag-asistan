@@ -239,6 +239,8 @@ class Prefs(private val context: Context) {
     var bubbleTheme: String get() = str("bubbleTheme", "karbon"); set(v) = putS("bubbleTheme", v)
     /** v0.9.52 perde görünümü: "karisim" (v0.9.53 varsayılan), "klasik" (ayrıntılı) ya da "gizli" (kilit ekranı gibi; bildirim ve araç görünümlü). */
     var coverStyle: String get() = str("coverStyle", "karisim"); set(v) = putS("coverStyle", v)
+    /** v0.9.62: perdedeki kilit düğmesiyle Gizlilik'e geçilmeden önceki görünüm (düğmeye yeniden basınca ona dönülür). */
+    var coverStylePrev: String get() = str("coverStylePrev", ""); set(v) = putS("coverStylePrev", v)
     /** Gizlilikte görünen araçlar: Portföy = günün neti, Adımlar = hedef, Antrenman = yolculuk. */
     var privPortfolio: Boolean get() = b("privPortfolio", true); set(v) = putB("privPortfolio", v)
     var privSteps: Boolean get() = b("privSteps", true); set(v) = putB("privSteps", v)
