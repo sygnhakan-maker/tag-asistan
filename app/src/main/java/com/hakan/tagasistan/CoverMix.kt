@@ -216,6 +216,8 @@ class CoverMix(
     }
     private val offerCard = card(52)
     private val rideCard = card(46)
+    /** v0.9.73 iptal sebebi seçimi: sebepler alt alta (eski perdeye geçilmez). */
+    private val pickCard = card(52)
     private val payBox = FrameLayout(ctx)
     private val noteTv = tv(Ui.Type.LABEL, SOFT).apply { maxLines = 3; ellipsize = TextUtils.TruncateAt.END }
     private val noteRow = LinearLayout(ctx).apply {
@@ -279,7 +281,7 @@ class CoverMix(
         orientation = LinearLayout.VERTICAL
         setPadding(0, dp(10), 0, dp(6))
         // İş kartı hep en üstte durur; yolcu mesajı ve telefon bildirimleri altına dizilir (sürücü isteği, 17.12)
-        addView(offerCard, lp()); addView(rideCard, lp())
+        addView(pickCard, lp()); addView(offerCard, lp()); addView(rideCard, lp())
         addView(chatBox, lp()); addView(noticeBox, lp())
         addView(row1, lp()); addView(row2, lp()); addView(emptyW, lp())
         addView(payBox, lp()); addView(noteRow, lp()); addView(extraW, lp())
@@ -315,6 +317,43 @@ class CoverMix(
         addView(roundRow, lp(top = 12))
     }
 
+    /**
+     * v0.9.73 "Diğer": alttaki sıraya sığmayan düğmeler (İptal, Geri al …) aynı tasarımda alttan açılan kutuda dizilir.
+     * Eskiden bu düğme o iş için eski (ayrıntılı) perdeyi açıyordu.
+     */
+    private val sheetList = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val sheetPanel = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        background = GradientDrawable().apply {
+            setColor(Color.rgb(0x24, 0x2C, 0x36)); cornerRadius = dpf(26f); setStroke(dp(1), Color.argb(40, 255, 255, 255))
+        }
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        isClickable = true
+        addView(tv(Ui.Type.LABEL, SOFT).apply { text = "DİĞER İŞLEMLER" })
+        addView(sheetList, lp(top = 4))
+    }
+    private val sheet = FrameLayout(ctx).apply {
+        setBackgroundColor(Color.argb(150, 6, 8, 12))
+        visibility = View.GONE
+        isClickable = true
+        contentDescription = "Diğer işlemleri kapat"
+        setOnClickListener { closeMore() }
+        addView(ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(sheetPanel) },
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, W, Gravity.BOTTOM))
+    }
+    private var rest: List<Cover.Btn> = emptyList()
+    val moreOpen: Boolean get() = sheet.visibility == View.VISIBLE
+    fun closeMore() { sheet.visibility = View.GONE }
+    private fun openMore() {
+        sheetList.removeAllViews()
+        rest.forEach { b ->
+            sheetList.addView(bigBtn(b, false, false, before = { closeMore() }), lp(h = dp(60), top = 10))
+        }
+        sheetList.addView(bigBtn(Cover.Btn("Kapat", null, Cover.GRAY) {}, false, false, local = { closeMore() }), lp(h = dp(56), top = 10))
+        sheet.alpha = 0f; sheet.visibility = View.VISIBLE
+        sheet.animate().alpha(1f).setDuration(Ui.Motion.BASE).start()
+    }
+
     private val wallpaper = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
     private val scrim = View(ctx).apply { setBackgroundColor(Color.argb(165, 8, 9, 14)); visibility = View.GONE }
 
@@ -323,6 +362,7 @@ class CoverMix(
         val m = FrameLayout.LayoutParams.MATCH_PARENT
         addView(wallpaper, FrameLayout.LayoutParams(m, m)); addView(scrim, FrameLayout.LayoutParams(m, m))
         addView(col, FrameLayout.LayoutParams(m, m))
+        addView(sheet, FrameLayout.LayoutParams(m, m))
         isClickable = true   // altındaki ayrıntılı perdeye dokunuş geçmesin
         visibility = View.GONE
     }
@@ -332,6 +372,7 @@ class CoverMix(
     /** Sistem çubuklarına göre iç boşluk (perdenin kendi ölçüsünden). */
     fun setInsets(topPx: Int, bottomPx: Int, sidePx: Int) {
         col.setPadding(sidePx + dp(16), topPx + dp(12), sidePx + dp(16), bottomPx + dp(12))
+        sheet.setPadding(sidePx + dp(12), topPx + dp(12), sidePx + dp(12), bottomPx + dp(12))
     }
 
     /** Sürücünün seçtiği resim varsa geçişli zeminin yerine o gelir (üstünde koyu örtü, yazı okunsun). */
@@ -356,7 +397,7 @@ class CoverMix(
     }
 
     /** Bu durum burada çizilebiliyor mu (iptal sebebi seçimi ayrıntılı perdede, sebepler orada alt alta). */
-    fun supports(s: Cover.State): Boolean = !s.cancelPicking
+    fun supports(s: Cover.State): Boolean = true
 
     private fun isRare(b: Cover.Btn): Boolean {
         val l = b.label.lowercase(tr)
@@ -377,8 +418,8 @@ class CoverMix(
     fun render(s: Cover.State, t: Earnings.Totals?, target: Double, tone: Int, weekDays: List<Double?> = emptyList(),
                notices: List<CoverNotices.Notice> = emptyList(), now: Long = System.currentTimeMillis()) {
         val offer = s.verdict.isNotBlank()
-        val kind = when { offer -> "teklif"; s.idle -> "bekleme"; else -> s.caption }
-        val sig = listOf(s.caption, s.big, s.bigColor, s.lines, s.note, s.headNote, s.verdict, s.pay, s.payColor, s.chat, s.extra,
+        val kind = when { offer -> "teklif"; s.cancelPicking -> "iptal"; s.idle -> "bekleme"; else -> s.caption }
+        val sig = listOf(s.cancelPicking, s.caption, s.big, s.bigColor, s.lines, s.note, s.headNote, s.verdict, s.pay, s.payColor, s.chat, s.extra,
             s.glance?.copy(countdown = null), s.idle, s.stats, s.eta, s.etaUnit, s.progress?.let { (it * 100).toInt() }, s.legs, s.today,
             s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color },
             t?.net, t?.jobsDone, t?.onlineMin, target, tone, weekDays,
@@ -389,6 +430,7 @@ class CoverMix(
             if (kind != lastKind) {
                 val first = lastKind.isEmpty()
                 lastKind = kind
+                closeMore()
                 scroll.scrollTo(0, 0)
                 if (!first && view.visibility == View.VISIBLE) {
                     val blocks = (0 until body.childCount).map { body.getChildAt(it) }.filter { it.visibility == View.VISIBLE } + primaryBox + roundRow
@@ -416,8 +458,9 @@ class CoverMix(
     private fun draw(s: Cover.State, t: Earnings.Totals?, target: Double, tone: Int, offer: Boolean, weekDays: List<Double?>,
                      notices: List<CoverNotices.Notice>, now: Long) {
         val soft = Cover.softTone(tone)
-        val idle = s.idle && !offer
-        val job = !s.idle && !offer
+        val pick = s.cancelPicking
+        val idle = s.idle && !offer && !pick
+        val job = !s.idle && !offer && !pick
 
         // --- üst: beklerken saat büyük; iş / teklif sürerken küçülür, yer karta kalır
         clockTv.textSize = if (idle) 76f else 46f
@@ -464,7 +507,9 @@ class CoverMix(
             onlineVal.text = "${t.onlineMin / 60} sa ${t.onlineMin % 60} dk"
         } else if (idle) emptyTv.text = s.today.ifBlank { "Henüz kayıt yok" }
 
-        // --- teklif ve iş kartı
+        // --- iptal sebebi, teklif ve iş kartı
+        show(pickCard, pick)
+        if (pick) buildPick(s)
         show(offerCard, offer)
         if (offer) buildOffer(s, soft)
         show(rideCard, job)
@@ -491,9 +536,20 @@ class CoverMix(
         }
 
         // --- eylemler (yalnız düğmeler değiştiyse yeniden kurulur: geri sayım sürerken düğme yerinde kalır)
-        val dockSig = listOf(offer, s.idle, s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color }).joinToString("|")
+        val dockSig = listOf(offer, pick, s.idle, s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color }).joinToString("|")
         if (dockSig != lastDock) { lastDock = dockSig; buildDock(s, offer) }
         else actions = (s.shortcuts + s.cardButtons).associateBy { it.label + it.color }
+    }
+
+    // ------------------------------------------------------------ iptal sebebi
+
+    private fun buildPick(s: Cover.State) {
+        pickCard.removeAllViews()
+        pickCard.addView(cardHead(Ico.Kind.INFO, s.caption.uppercase(tr), SOFT_RED,
+            if (s.headNote.isNotBlank()) capTv(s.headNote) else null))
+        pickCard.addView(tv(Ui.Type.FIGURE_L).apply { text = s.big; maxLines = 1 }, lp(top = 4))
+        s.lines.firstOrNull()?.let { pickCard.addView(capTv(it), lp(top = 2)) }
+        s.cardButtons.forEach { b -> pickCard.addView(bigBtn(b, true, false), lp(h = dp(54), top = 8)) }
     }
 
     // ------------------------------------------------------------ teklif kartı
@@ -674,7 +730,7 @@ class CoverMix(
     private var actions: Map<String, Cover.Btn> = emptyMap()
     private fun tap(v: View, b: Cover.Btn) = run(v, actions[b.label + b.color] ?: b)
 
-    private fun bigBtn(b: Cover.Btn, solid: Boolean, withCount: Boolean): View {
+    private fun bigBtn(b: Cover.Btn, solid: Boolean, withCount: Boolean, local: (() -> Unit)? = null, before: (() -> Unit)? = null): View {
         val c = when (b.color) { Cover.YELLOW -> Ui.WARNING; Cover.GREEN -> Ui.SUCCESS; Cover.RED -> Ui.DANGER; else -> Ui.FG }
         val filled = solid && b.color == Cover.GREEN
         val ink = if (filled) Ui.ON_PRIMARY else Ui.FG
@@ -707,7 +763,7 @@ class CoverMix(
             }
             contentDescription = b.label
             isClickable = true
-            setOnClickListener { v -> tap(v, b) }
+            setOnClickListener { v -> if (local != null) local() else { before?.invoke(); tap(v, b) } }
         }
     }
 
@@ -723,24 +779,34 @@ class CoverMix(
         actions = (s.shortcuts + s.cardButtons).associateBy { it.label + it.color }
         val rounds = ArrayList<View>()
         val h = dp(72)
-        if (offer) {
+        closeMore()
+        val shown = ArrayList<Cover.Btn>()
+        if (s.cancelPicking) {
+            // Sebepler kartta alt alta; altta yalnız kısayollar
+            shown += s.cardButtons
+            s.shortcuts.filterNot { isRare(it) }.take(3).forEach { shown += it; rounds += roundFor(it) }
+        } else if (offer) {
             val acc = s.cardButtons.firstOrNull { it.color == Cover.GREEN }
             val rej = s.cardButtons.firstOrNull { it !== acc }
             val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             rej?.let { row.addView(bigBtn(it, false, false), LinearLayout.LayoutParams(0, h, 1f)) }
             acc?.let { row.addView(bigBtn(it, true, true), LinearLayout.LayoutParams(0, h, 1.7f).apply { if (rej != null) marginStart = dp(12) }) }
             if (row.childCount > 0) primaryBox.addView(row)
-            s.cardButtons.filter { it !== acc && it !== rej }.take(3).forEach { rounds += roundFor(it) }
+            listOfNotNull(acc, rej).forEach { shown += it }
+            s.cardButtons.filter { it !== acc && it !== rej }.take(3).forEach { shown += it; rounds += roundFor(it) }
         } else {
             val all = s.shortcuts + s.cardButtons
             val common = all.filterNot { isRare(it) }
             val primary = common.firstOrNull { it.color == Cover.GREEN } ?: common.firstOrNull { it.color == Cover.YELLOW }
+            if (primary != null) shown += primary
             if (primary != null) primaryBox.addView(bigBtn(primary, !s.idle, false), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, h))
             // Renkli (önemli) düğmeler öne; üçten fazlası "Diğer"de
-            common.filter { it !== primary }.sortedByDescending { it.color == Cover.GREEN || it.color == Cover.YELLOW }.take(3).forEach { rounds += roundFor(it) }
+            common.filter { it !== primary }.sortedByDescending { it.color == Cover.GREEN || it.color == Cover.YELLOW }.take(3).forEach { shown += it; rounds += roundFor(it) }
             rounds += g.roundBtn(Ico.Kind.LOCK, "Gizle", Ui.FG, Color.argb(50, 255, 255, 255), desc = "Perdeyi gizle") { onPrivacy() }
         }
-        rounds += g.roundBtn(Ico.Kind.MORE, "Diğer", Ui.FG, Color.argb(50, 255, 255, 255)) { onClassic() }
+        // Sıraya sığmayanlar "Diğer"de, aynı tasarımda açılır; kalan yoksa düğme de yok
+        rest = (s.shortcuts + s.cardButtons).filter { b -> shown.none { it === b } }
+        if (rest.isNotEmpty()) rounds += g.roundBtn(Ico.Kind.MORE, "Diğer", Ui.FG, Color.argb(50, 255, 255, 255), desc = "Diğer işlemler") { openMore() }
         show(primaryBox, primaryBox.childCount > 0)
         rounds.forEach { roundRow.addView(it, LinearLayout.LayoutParams(0, W, 1f)) }
     }

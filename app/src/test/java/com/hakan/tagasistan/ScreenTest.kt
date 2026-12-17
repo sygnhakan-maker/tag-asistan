@@ -604,7 +604,7 @@ class ScreenTest {
                 shortcuts = listOf(Cover.Btn("Hoparlör", Ico.Kind.SPEAKER) {}, Cover.Btn("Kapat", Ico.Kind.CLOSE, Cover.RED) {})))
             assertPainted(draw(c.rootForTest, "perde_karisim_arama", 786, 1704))
             c.render(pickupState.copy(cancelPicking = true))
-            assertTrue("iptal seçimi karışımda kaldı", c.mixForTest.visibility != View.VISIBLE)
+            assertTrue("iptal seçimi eski perdeye düştü", c.mixForTest.visibility == View.VISIBLE)   // v0.9.73
             assertTrue(!accepted && !rejected)
         } finally { Prefs(ctx).coverStyle = "klasik"; CoverNotices.clear() }
     }
@@ -639,6 +639,44 @@ class ScreenTest {
         val eta = find(c.mainCardForTest) { it.contentDescription == "16 dk kaldı" }
         assertTrue("kalan süre görünmüyor", eta != null && eta.height > 0 && eta.width > 0)
         assertTrue("kart alanında yer yok", c.cardsForTest.height > c.mainCardForTest.height)
+    }
+
+    /** v0.9.73: "Diğer" eski perdeyi açmaz, kalan düğmeleri aynı tasarımda gösterir; iptal sebebi de normal perdede. */
+    @Test fun digerEskiPerdeyiAcmaz() {
+        Prefs(ctx).coverStyle = "karisim"
+        try {
+            var iptal = false; var sebep = false
+            val c = cover()
+            val ride = rideWithCalls.copy(shortcuts = rideWithCalls.shortcuts + Cover.Btn("İşi iptal et", Ico.Kind.CLOSE, Cover.RED) { iptal = true })
+            c.render(ride)
+            draw(c.rootForTest, "perde_karisim_diger_once", 786, 1704)
+            val more = find(c.mixForTest) { it.contentDescription == "Diğer işlemler" }
+            assertTrue("Diğer düğmesi yok", more != null)
+            more!!.performClick()
+            ShadowLooper.idleMainLooper()
+            assertPainted(draw(c.rootForTest, "perde_karisim_diger", 786, 1704))
+            assertTrue("normal perde kapandı (eski perde açıldı)", c.mixForTest.visibility == View.VISIBLE)
+            val b = find(c.mixForTest) { it.contentDescription == "İşi iptal et" }
+            assertTrue("İptal düğmesi Diğer'de yok", b != null)
+            Thread.sleep(2600)   // basış korumaları gerçek saate bakar (perde yeni açıldı, düğmeler yeni değişti)
+            b!!.performClick()
+            ShadowLooper.idleMainLooper()
+            assertTrue("iptal çalışmadı", iptal)
+            // İptal sebebi seçimi de normal perdede
+            c.render(Cover.State(caption = "İşi iptal et", big = "Neden?", lines = listOf("Sebebi seç, Martı'da iptal edilir"), headNote = "25 sn",
+                cardButtons = listOf("Yolcu gelmedi", "Yolcu iptal istedi", "Adres yanlış", "Araç arızası", "Trafik", "Diğer").map {
+                    Cover.Btn(it, null, Cover.GRAY) { sebep = true } } + Cover.Btn("İptal etmek istemiyorum", Ico.Kind.CHECK, Cover.GREEN) {},
+                cancelPicking = true))
+            ShadowLooper.idleMainLooper()
+            assertPainted(draw(c.rootForTest, "perde_karisim_iptal", 786, 1704))
+            assertTrue("iptal sebebi eski perdede", c.mixForTest.visibility == View.VISIBLE)
+            val r = find(c.mixForTest) { it.contentDescription == "Yolcu gelmedi" }
+            assertTrue("sebep düğmesi yok", r != null && r.height > 0)
+            Thread.sleep(2600)
+            r!!.performClick()
+            ShadowLooper.idleMainLooper()
+            assertTrue("sebep seçilemedi", sebep)
+        } finally { Prefs(ctx).coverStyle = "klasik" }
     }
 
     /** v0.9.69: "Ayrıntılı"da kalan görünüm bir kez Karışım'a alınır; sürücü sonra yeniden seçerse dokunulmaz. */

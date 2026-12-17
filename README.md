@@ -1,5 +1,7 @@
 # Co-Pilot (TAG Asistan)
 
+> **v0.9.73** · Perdedeki "Diğer" (üç nokta) artık eski perdeyi açmıyor: sıraya sığmayan düğmeler (Harita, İşi iptal et …) aynı tasarımda alttan açılan kutuda diziliyor; kalan düğme yoksa "Diğer" hiç görünmüyor. İptal sebebi seçimi de yeni tasarımda (sebepler kartta alt alta). Gizli modda "Diğer" normal görünümü açıyor. Eski perde yalnız kod girişi ve selfie ekranında kaldı.
+>
 > **v0.9.72** · Perdede yalnız iki mod kaldı: **Normal** ve **Gizli**. "Karışım" adı Normal oldu, "Ayrıntılı" (eski perde) seçeneği ayarlardan kaldırıldı; eskiden Ayrıntılı seçiliyse açılışta Normal'e alınır. Gizli moddaki "Klasik" düğmesinin adı "Diğer" oldu.
 >
 > **v0.9.71** · Perdede iş kartı (teklif / yolculuk) artık hep en üstte: yolcu mesajı ve telefon bildirimleri kartın altına diziliyor (Karışım ve Gizlilik görünümlerinde).

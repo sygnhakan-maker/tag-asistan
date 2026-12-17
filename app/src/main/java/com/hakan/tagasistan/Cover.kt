@@ -1735,7 +1735,7 @@ class Cover(
         onAcil = { v -> guarded { quickClean(v) } },
         onClassic = {
             classicKind = lastKind
-            Recorder.log(ctx, "PERDE", "Gizlilik: bu durum için klasik perdeye geçildi")
+            Recorder.log(ctx, "PERDE", "Gizli: bu durum için normal görünüm açıldı (Diğer)")
             lastButtonsSig = "-"; lastSig = ""
             lastState?.let { render(it) }
         },
@@ -1761,7 +1761,10 @@ class Cover(
     private var lastTone = Ui.SUCCESS
 
     private fun syncMix(s: State, style: String) {
-        val want = style == "karisim" && !codeOpen && !selfieOpen && mix.supports(s) && classicKind != lastKind
+        // v0.9.73: eski (ayrıntılı) perde yalnız kod ve selfie için kalır. Normal modda her durum burada çizilir; Gizli
+        // modda "Diğer"e basılınca ya da Gizli'nin çizemediği durumda (iptal sebebi) yine bu görünüm açılır.
+        val want = !codeOpen && !selfieOpen &&
+            (style == "karisim" || (style == "gizli" && (classicKind == lastKind || !privacy.supports(s))))
         if (want) {
             mix.setAcil(quickWanted)
             mix.render(s, totals, target, lastTone, weekDays, CoverNotices.fresh(System.currentTimeMillis()))
@@ -2502,7 +2505,9 @@ class Cover(
     /** Gizlilik görünümünü perdeden açar / kapatır; ayardaki seçim de değişir (önceki görünüm saklanır). */
     private fun togglePrivacy() {
         val p = Prefs(ctx)
-        if (p.coverStyle == "gizli") {
+        if (p.coverStyle == "gizli" && classicKind == lastKind && classicKind != null) {
+            classicKind = null   // Gizli'den "Diğer" ile normal görünüme bakılıyordu: Gizle yine Gizli'ye döner
+        } else if (p.coverStyle == "gizli") {
             p.coverStyle = p.coverStylePrev.takeIf { it == "karisim" || it == "klasik" } ?: "karisim"
             classicKind = if (p.coverStyle == "karisim") lastKind else null
             Recorder.log(ctx, "PERDE", "Gizlilik perdeden kapatıldı · görünüm ${p.coverStyle}")
