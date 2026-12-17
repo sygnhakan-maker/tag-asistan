@@ -160,7 +160,7 @@ object MartiScreen {
     fun isCodeScreen(t: List<String>) = t.any { it.contains("Yolculuk Doğrulaması", true) }
 
     /**
-     * Martı'nın sol menüsü (profil çekmecesi): "Gümüş\nHakan Saygın\nProfilini Görüntüle | Yolculuk Geçmişi | … | Çıkış Yap".
+     * Martı'nın sol menüsü (profil çekmecesi): "Gümüş\n<Ad Soyad>\nProfilini Görüntüle | Yolculuk Geçmişi | … | Çıkış Yap".
      * Geri tuşu bu menüyü kapatmıyor (14.12 19:27 kaydı: 17 kez basıldı, menü 4,5 dk açık kaldı).
      */
     fun isMenu(t: List<String>) =

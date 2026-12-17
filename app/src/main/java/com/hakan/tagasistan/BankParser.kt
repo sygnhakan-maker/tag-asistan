@@ -5,7 +5,7 @@ package com.hakan.tagasistan
  * Örnekler (Enpara, 12.12.2026):
  *  - "Vadesiz TL hesabınıza bağlı 9732 ile biten Encard'ınızla 12/12/2026 tarihinde GUZLE PETROL URUNLERI SA
  *     ISTANBUL TR firmasında 115,00 TL tutarında harcama yapıldı."           → kart harcaması
- *  - "12/12/2026 tarihinde vadesiz TL hesabınızdan Ceylin Kerime Saygın adlı alıcıya 3,000.00 TL tutarında
+ *  - "12/12/2026 tarihinde vadesiz TL hesabınızdan <Ad Soyad> adlı alıcıya 3,000.00 TL tutarında
  *     para transferi (FAST) yapıldı. İşlem sonrası hesap bakiyesi: 6,184.50 TL" → giden transfer
  *  - Gelen para: "... hesabınıza ... adlı göndericiden/kişiden ... TL ... gelmiştir / yapıldı" gibi.
  */

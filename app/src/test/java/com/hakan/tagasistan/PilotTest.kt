@@ -118,7 +118,7 @@ class PilotTest {
     }
 
     // 14.12 19:27 — sohbet yerine Martı'nın sol menüsü açıldı, Geri kapatmadı
-    private val menu = listOf("Gümüş\nHakan Saygın\nProfilini Görüntüle", "Yolculuk Geçmişi", "Martı Pro", "Ödüller",
+    private val menu = listOf("Gümüş\nAd Soyad\nProfilini Görüntüle", "Yolculuk Geçmişi", "Martı Pro", "Ödüller",
         "1.000 TL sana, 1.000 TL arkadaşına YAKIT HEDİYE!", "Davet Et", "Sürücü Merkezi", "Yardım", "Çıkış Yap", "v2.48.3+916")
     private val sheet = screen("İptal Et | Güvenlik | TAG | S. Ç.(4.83 ★)\n₺220 | Ödeme Yöntemi | Nakit | Yolculuk Tercihleri | 4 dk (1 km) uzaklıkta | Yol Tarifi | Adresteyim")
 

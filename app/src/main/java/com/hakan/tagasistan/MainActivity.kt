@@ -156,6 +156,10 @@ class MainActivity : Activity() {
         if (Updater.pendingApk != null) installPendingUpdate()
         // v0.9.43 hızlı temizlik: hafif temizlikten sonra Co-Pilot'a dönülünce perde / baloncuk geri gelir
         MartiAccessibilityService.instance?.onAppOpened()
+        // 17.12 kaydı: güncellemeden sonra vardiya konum türsüz kaldıysa uygulama öndeyken yeniden istenir
+        if (KeepAwakeService.running && KeepAwakeService.locationTypeMissing) try {
+            startService(Intent(this, KeepAwakeService::class.java).setAction(KeepAwakeService.ACTION_LOCATION_RETRY))
+        } catch (_: Exception) {}
     }
     override fun onPause() { h.removeCallbacks(ticker); super.onPause() }
     override fun onDestroy() { speaker?.shutdown(); super.onDestroy() }
