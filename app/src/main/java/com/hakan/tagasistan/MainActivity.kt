@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private val tr = Locale("tr", "TR")
     private val REQ_BG = 31
     private val REQ_RESTORE = 32
+    private val REQ_CONTACTS = 33
 
     // renkler (kurumsal tema: Ui.kt)
     private val bgDark = Ui.BG
@@ -253,6 +254,15 @@ class MainActivity : Activity() {
 
         // 2) Eylemler: vardiya açıkken Mola ver + Perdeyi aç; kapalıyken Vardiyayı başlat (+ Martı'yı aç, Günü bitir)
         actionBox = Kit.vbox(this).also { col.addView(it, Kit.lp().apply { topMargin = dp(12) }) }
+
+        // v0.9.81 abone QR kodu: yolcu okutur, WhatsApp'tan yazar. Numara girilmemişse portföy sayfası açılır.
+        col.addView(Kit.group(this).apply {
+            val w = PortfolioStore.pending(prefs).size
+            addView(Kit.row(this@MainActivity, Ico.Kind.FACE, "Abone QR kodu", "Yolcu okutur, WhatsApp'tan sana yazar",
+                value = if (w > 0) "$w yeni yazan" else null) {
+                if (w > 0 || prefs.waNumber.isBlank()) { settingsPage = P.PORTFOLIO; showTab(3) } else showQr()
+            })
+        })
 
         // 3) Bu hafta: toplam ve gün gün çubuklar (bugün yeşil)
         val wk = Kit.card(this)
@@ -934,7 +944,7 @@ class MainActivity : Activity() {
         const val SETUP = 0; const val EVAL = 1; const val ACCEPT = 2; const val ARRIVE = 3
         const val ROUTE = 4; const val CALLS = 5; const val AI = 6; const val COVER = 7
         const val SOUND = 8; const val RECORDS = 9; const val UPLOAD = 10; const val BACKUP = 11
-        const val ABOUT = 12; const val CAR = 13
+        const val ABOUT = 12; const val CAR = 13; const val PORTFOLIO = 14
     }
 
     /** [automation]: yalnız kişisel Martı otomasyonları açıkken görünür. */
@@ -970,6 +980,11 @@ class MainActivity : Activity() {
         SetPage(P.AI, "Yolcu ve iletişim", "Yapay zekâ", Ico.Kind.SPARK,
             "yapay zekâ gemini anahtar model cevap denetçi karar", automation = true) {
             "Otomatik cevap ${onOff(prefs.aiReplies)} · " + (if (prefs.geminiKey.isNotBlank()) "anahtar kayıtlı" else "anahtar yok") },
+
+        SetPage(P.PORTFOLIO, "Yolcu ve iletişim", "Abone portföyü", Ico.Kind.FACE,
+            "abone portföy müşteri qr kod whatsapp rehber kişi kaydet google numara") {
+            val n = PortfolioStore.customers(prefs).size; val w = PortfolioStore.pending(prefs).size
+            "$n abone" + (if (w > 0) " · $w yeni yazan" else "") + (if (prefs.waNumber.isBlank()) " · numara girilmedi" else "") },
 
         SetPage(P.COVER, "Ekran ve ses", "Perde ve baloncuk", Ico.Kind.LOCK,
             "perde kilit ekranı arka plan resim baloncuk balon hızlı temizlik üç dokunuş temizle gizle gizlilik tema görünüm karbon metal cam asfalt widget") {
@@ -1048,6 +1063,7 @@ class MainActivity : Activity() {
             P.ROUTE -> pageRoute(col)
             P.CALLS -> pageCalls(col)
             P.AI -> pageAi(col)
+            P.PORTFOLIO -> pagePortfolio(col)
             P.COVER -> pageCover(col)
             P.SOUND -> pageSound(col)
             P.CAR -> pageCar(col)
@@ -1344,6 +1360,151 @@ class MainActivity : Activity() {
                 }
             }
         })
+    }
+
+    // ------------------------------------------------------------ Abone portföyü (v0.9.81)
+
+    private fun pagePortfolio(col: LinearLayout) {
+        col.addView(section("QR kod"))
+        col.addView(tv("Yolcu bu kodu telefonunun kamerasıyla okutur: WhatsApp senin numaranla ve aşağıdaki hazır mesajla açılır. Mesajı gönderince numarası \"Yeni yazanlar\"a düşer.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(label("WhatsApp numaran (örn. 0532 123 45 67)"))
+        col.addView(textField(if (prefs.waNumber.isBlank()) "" else Portfolio.pretty(prefs.waNumber), phone = true).also { e ->
+            onText(e) { t -> prefs.waNumber = Portfolio.normalize(t) ?: "" } })
+        col.addView(label("Müşterinin WhatsApp'ında hazır gelen mesaj"))
+        col.addView(textField(prefs.qrGreeting).also { e -> onText(e) { t -> t.trim().takeIf { it.length >= 6 }?.let { prefs.qrGreeting = it } } })
+        col.addView(button("QR kodu göster", blue) { showQr() })
+
+        val waiting = PortfolioStore.pending(prefs)
+        col.addView(section("Yeni yazanlar"))
+        if (waiting.isEmpty()) col.addView(Kit.empty(this, "Rehberinde olmayan biri WhatsApp'tan yazınca burada görünür."))
+        else col.addView(Kit.group(this).apply {
+            val f = SimpleDateFormat("d MMM HH:mm", tr)
+            waiting.forEachIndexed { k, w ->
+                if (k > 0) addView(Kit.divider(this@MainActivity, 70f))
+                addView(Kit.row(this@MainActivity, Ico.Kind.BELL, Portfolio.pretty(w.phone),
+                    (if (w.viaQr) "QR mesajıyla yazdı · " else "") + f.format(Date(w.at)), value = "Ekle") { askCustomer(w.phone) })
+            }
+        })
+
+        val list = PortfolioStore.customers(prefs).sortedBy { it.name.lowercase(tr) }
+        col.addView(section("Aboneler" + if (list.isNotEmpty()) " (${list.size})" else ""))
+        if (list.isEmpty()) col.addView(Kit.empty(this, "Henüz abone yok. Yeni yazanlardan ekle ya da numarayı elle gir."))
+        else col.addView(Kit.group(this).apply {
+            list.forEachIndexed { k, c ->
+                if (k > 0) addView(Kit.divider(this@MainActivity, 70f))
+                addView(Kit.row(this@MainActivity, Ico.Kind.FACE, c.name,
+                    Portfolio.pretty(c.phone) + (if (c.hitap.isNotBlank()) " · ${c.hitap}" else "")) { customerMenu(c) })
+            }
+        })
+        col.addView(button("Numarayı elle ekle", card) { askCustomer(null) })
+
+        col.addView(section("Rehber"))
+        col.addView(sw("Eklenen aboneyi rehbere de kaydet (Google hesabı)", prefs.portfolioToContacts) { prefs.portfolioToContacts = it })
+        col.addView(tv("WhatsApp'tan yazan kişi portföydeyse abone sayılır; rehberindeki başka herkes (aile, arkadaş) abone sayılmaz. Portföyden çıkardığın kişi rehberinde kalır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+    }
+
+    /** QR ekranı: tam ekran, parlaklık en yüksekte; yolcuya gösterilir. Dokununca kapanır. */
+    private fun showQr() {
+        val phone = prefs.waNumber
+        if (phone.isBlank()) { toast("Önce WhatsApp numaranı yaz"); settingsPage = P.PORTFOLIO; showTab(3); return }
+        val side = (minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) * 0.8f).toInt()
+        val bmp = try { Qr.bitmap(Portfolio.waLink(phone, prefs.qrGreeting), side) } catch (e: Exception) { toast("QR üretilemedi: ${e.message}"); return }
+        val d = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val box = Kit.vbox(this).apply {
+            setBackgroundColor(Ui.BG); gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            isClickable = true; contentDescription = "QR kod · kapatmak için dokun"
+            setOnClickListener { d.dismiss() }
+        }
+        box.addView(Kit.text(this, "WhatsApp'tan yaz", Ui.Type.TITLE).apply { gravity = Gravity.CENTER })
+        box.addView(Kit.text(this, "Kameranı koda tut, açılan mesajı gönder", Ui.Type.BODY, Ui.MUTED).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(20)) })
+        // Kodun zemini okuyucular için beyazdır (tema rengi değil)
+        box.addView(android.widget.ImageView(this).apply {
+            setImageBitmap(bmp); contentDescription = "WhatsApp QR kodu"
+            background = Ui.shape(this@MainActivity, Color.WHITE, Ui.R_CARD); clipToOutline = true
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }, Kit.lp(bmp.width + dp(16), bmp.height + dp(16)))
+        box.addView(Kit.text(this, Portfolio.pretty(phone), Ui.Type.FIGURE_S).apply { gravity = Gravity.CENTER; setPadding(0, dp(20), 0, 0) })
+        box.addView(Kit.text(this, "Kapatmak için dokun", Ui.Type.CAPTION, Ui.FAINT).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) })
+        d.setContentView(box)
+        d.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = 1f } }
+        d.show()
+    }
+
+    /** Portföye ekleme penceresi. [phone] null ise numara da sorulur (elle ekleme). */
+    private fun askCustomer(phone: String?) {
+        val box = Kit.vbox(this).apply { setPadding(dp(20), dp(4), dp(20), 0) }
+        val phoneE = textField("", phone = true)
+        if (phone == null) { box.addView(label("WhatsApp numarası")); box.addView(phoneE) }
+        val nameE = textField(""); val hitapE = textField("")
+        box.addView(label("Adı soyadı (rehbere böyle kaydedilir)")); box.addView(nameE)
+        box.addView(label("Hitap (örn. Ahmet Bey; boş kalabilir)")); box.addView(hitapE)
+        val b = AlertDialog.Builder(this).setTitle(if (phone != null) Portfolio.pretty(phone) else "Abone ekle").setView(box)
+            .setPositiveButton("Portföye ekle") { _, _ ->
+                val p = phone ?: Portfolio.normalize(phoneE.text.toString())
+                val name = nameE.text.toString().trim()
+                when {
+                    p == null -> toast("Numara geçersiz, eklenmedi")
+                    name.isEmpty() -> toast("Ad yazılmadı, eklenmedi")
+                    else -> addCustomer(Portfolio.Customer(p, name, hitapE.text.toString().trim(), name, System.currentTimeMillis()))
+                }
+            }.setNegativeButton("Vazgeç", null)
+        if (phone != null) b.setNeutralButton("Abone değil") { _, _ -> PortfolioStore.dropPending(prefs, phone); showTab(3) }
+        b.show()
+    }
+
+    /** Rehber izni beklenirken tutulan abone (izin cevabı gelince kaydedilir). */
+    private var contactWaiting: Portfolio.Customer? = null
+
+    private fun addCustomer(c: Portfolio.Customer) {
+        PortfolioStore.put(prefs, c)
+        Recorder.log(this, "PORTFÖY", "Abone eklendi · toplam ${PortfolioStore.customers(prefs).size}")
+        if (!prefs.portfolioToContacts) { toast("${c.name} portföye eklendi"); showTab(3); return }
+        if (!ContactBook.canWrite(this)) {
+            contactWaiting = c
+            requestPermissions(arrayOf(Manifest.permission.WRITE_CONTACTS, Manifest.permission.READ_CONTACTS), REQ_CONTACTS)
+            return
+        }
+        saveContact(c)
+    }
+
+    private fun saveContact(c: Portfolio.Customer) {
+        val r = ContactBook.save(this, c.name, c.phone)
+        when (r) {
+            is ContactBook.Result.Saved -> toast("${c.name} portföye ve rehbere eklendi (${r.account})")
+            is ContactBook.Result.Exists -> {
+                // WhatsApp bildiriminde rehberdeki ad görünür: eşleşme için o ad saklanır
+                PortfolioStore.put(prefs, c.copy(contact = r.name))
+                toast("${c.name} portföye eklendi · rehberde zaten \"${r.name}\" adıyla kayıtlı")
+            }
+            ContactBook.Result.NoGoogleAccount -> {
+                toast("Rehberde Google hesabı bulunamadı: hesabı sen seç")
+                try { startActivity(ContactBook.insertIntent(c.name, c.phone)) } catch (_: Exception) { toast("Rehber açılamadı; kişiyi elle kaydet") }
+            }
+            is ContactBook.Result.Failed -> toast("${c.name} portföye eklendi ama rehbere yazılamadı: ${r.why}")
+        }
+        Recorder.log(this, "PORTFÖY", "Rehber: ${r.javaClass.simpleName}")
+        showTab(3)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_CONTACTS) return
+        val c = contactWaiting ?: return
+        contactWaiting = null
+        if (ContactBook.canWrite(this)) saveContact(c)
+        else { toast("${c.name} portföye eklendi · rehber izni verilmediği için rehbere yazılmadı"); showTab(3) }
+    }
+
+    private fun customerMenu(c: Portfolio.Customer) {
+        AlertDialog.Builder(this).setTitle(c.name)
+            .setItems(arrayOf("WhatsApp'ta aç", "Portföyden çıkar")) { _, i ->
+                if (i == 0) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Portfolio.waLink(c.phone, "")))) } catch (_: Exception) { toast("WhatsApp açılamadı") }
+                else AlertDialog.Builder(this).setMessage("${c.name} portföyden çıkarılsın mı? Rehberinde kalır.")
+                    .setPositiveButton("Çıkar") { _, _ -> PortfolioStore.remove(prefs, c.phone); showTab(3) }
+                    .setNegativeButton("Vazgeç", null).show()
+            }.setNegativeButton("Kapat", null).show()
     }
 
     private fun pageCover(col: LinearLayout) {
@@ -1857,7 +2018,7 @@ class MainActivity : Activity() {
             Manifest.permission.CALL_PHONE, Manifest.permission.RECORD_AUDIO,
             Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG,
             Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.READ_CONTACTS,
-            Manifest.permission.SEND_SMS,
+            Manifest.permission.SEND_SMS, Manifest.permission.WRITE_CONTACTS,
         )
         if (Build.VERSION.SDK_INT >= 33) perms += Manifest.permission.POST_NOTIFICATIONS
         requestPermissions(perms.toTypedArray(), 7)

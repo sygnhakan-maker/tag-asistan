@@ -960,7 +960,10 @@ class MartiAccessibilityService : AccessibilityService() {
             CoverNotices.post(pkg, title, big.ifBlank { text }, System.currentTimeMillis())) {
             Recorder.log(this, "PERDE", "Bildirim perdeye alındı: $pkg")
         }
-        if (pkg in CallGuard.WHATSAPP_PACKAGES) { handleWhatsAppCall(n, pkg, title, listOf(title, text, big, sub)); return }
+        if (pkg in CallGuard.WHATSAPP_PACKAGES) {
+            handleWhatsAppMessage(n, pkg, title, big.ifBlank { text }, listOf(title, text, big, sub))
+            handleWhatsAppCall(n, pkg, title, listOf(title, text, big, sub)); return
+        }
         // 16.12 kaydı (02:00:53, 02:20:34): Martı'nın "Uygulamayı açık tutmalısın!" hatırlatması bilinen, zararsız bir
         // bildirimdir: sürücüye okunmaz, hiçbir akışı tetiklemez; yalnız kayda yazılır.
         if (isMarti && MartiScreen.isKeepOpenNotice(title, text)) {
@@ -1094,6 +1097,22 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun jobActiveForCalls(): Boolean = CallJob.active(
         phaseActive = phase != Tracker.Phase.NONE, offerOnScreen = offerOnScreen(), pendingAccept = pendingAccept != null || pendingReject != null,
         acceptTapAt = acceptTapAt, now = System.currentTimeMillis())
+
+    /**
+     * v0.9.81 abone portföyü: WhatsApp mesaj bildirimi portföydeki birinden mi, rehberde olmayan bir numaradan mı?
+     * Yeni numara "Yeni yazanlar"a alınır (sürücü oradan portföye ekler). Rehberdeki başka kişiler müşteri sayılmaz.
+     * Kayda mesaj metni ve numara yazılmaz.
+     */
+    private fun handleWhatsAppMessage(n: Notification?, pkg: String, title: String, body: String, texts: List<String>) {
+        if (n == null || n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        if (CallGuard.isWhatsAppIncomingCall(pkg, n.category, texts)) return
+        when (val seen = PortfolioStore.onWhatsAppMessage(prefs, title, body, System.currentTimeMillis())) {
+            is Portfolio.Seen.FromCustomer -> Recorder.log(this, "PORTFÖY", "WhatsApp: aboneden mesaj (${CallGuard.initials(seen.customer.name)})")
+            is Portfolio.Seen.NewNumber -> Recorder.log(this, "PORTFÖY", "WhatsApp: rehberde olmayan numara yazdı" +
+                (if (seen.viaQr) " · QR mesajıyla" else "") + " · bekleyen ${seen.pending.size}")
+            Portfolio.Seen.Other -> {}
+        }
+    }
 
     /** Son reddedilen WhatsApp aramasının anı: aynı arama bildirimi tekrar tekrar gelir (10 sn kilit). */
     private var waRejectAt = 0L

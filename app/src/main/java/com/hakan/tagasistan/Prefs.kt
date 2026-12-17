@@ -33,6 +33,28 @@ class Prefs(private val context: Context) {
         get() = sp.getBoolean("safeMode", false)
         set(v) = sp.edit().putBoolean("safeMode", v).apply()
 
+    // --- Abone portföyü (v0.9.81)
+    /** Sürücünün WhatsApp numarası (yalnız rakam, ülke koduyla); QR kod bununla üretilir. Boş = girilmedi. */
+    var waNumber: String
+        get() = sp.getString("waNumber", "") ?: ""
+        set(v) = sp.edit().putString("waNumber", v).apply()
+    /** QR okutulunca müşterinin WhatsApp'ında hazır gelen ilk mesaj. */
+    var qrGreeting: String
+        get() = sp.getString("qrGreeting", Portfolio.DEFAULT_GREETING) ?: Portfolio.DEFAULT_GREETING
+        set(v) = sp.edit().putString("qrGreeting", v).apply()
+    /** Portföye eklenen abone rehbere (Google hesabına) da yazılsın. */
+    var portfolioToContacts: Boolean
+        get() = sp.getBoolean("portfolioToContacts", true)
+        set(v) = sp.edit().putBoolean("portfolioToContacts", v).apply()
+    /** Aboneler ([Portfolio.encode]). */
+    var portfolioData: String
+        get() = sp.getString("portfolioData", "") ?: ""
+        set(v) = sp.edit().putString("portfolioData", v).apply()
+    /** Rehberde olmayıp WhatsApp'tan yazan numaralar ([Portfolio.encodePending]). */
+    var portfolioPending: String
+        get() = sp.getString("portfolioPending", "") ?: ""
+        set(v) = sp.edit().putString("portfolioPending", v).apply()
+
     /** Martı'nın sürücüye verdiği hat. Yolcu uygulamadan arayınca çağrı bu numaradan gelir. */
     var martiLine: String
         get() = sp.getString("martiLine", Chat.MARTI_LINE) ?: Chat.MARTI_LINE
