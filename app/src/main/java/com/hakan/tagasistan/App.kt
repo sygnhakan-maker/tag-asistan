@@ -7,5 +7,8 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Ui.init(this)
+        try {
+            if (Prefs(this).migrateCoverStyle()) Recorder.log(this, "PERDE", "Görünüm yeni tasarıma (Karışım) alındı · v0.9.69")
+        } catch (_: Throwable) {}
     }
 }

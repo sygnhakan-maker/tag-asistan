@@ -641,6 +641,20 @@ class ScreenTest {
         assertTrue("kart alanında yer yok", c.cardsForTest.height > c.mainCardForTest.height)
     }
 
+    /** v0.9.69: "Ayrıntılı"da kalan görünüm bir kez Karışım'a alınır; sürücü sonra yeniden seçerse dokunulmaz. */
+    @Test fun gorunumBirKezKarisimaAlinir() {
+        val p = Prefs(ctx)
+        try {
+            p.coverStyle = "gizli"; p.coverStylePrev = "klasik"
+            p.resetCoverStyleMoveForTest()   // uygulama açılırken bir kez çalıştı
+            assertTrue(p.migrateCoverStyle())
+            assertEquals("gizli", p.coverStyle); assertEquals("karisim", p.coverStylePrev)
+            p.coverStyle = "klasik"
+            assertTrue("ikinci kez çalıştı", !p.migrateCoverStyle())
+            assertEquals("klasik", p.coverStyle)
+        } finally { p.coverStyle = "klasik"; p.coverStylePrev = "" }
+    }
+
     /** v0.9.62: perdedeki kilit düğmesi Gizlilik görünümünü açar; "Klasik"e uzun basınca önceki görünüme dönülür. */
     @Test fun perdedenGizlilik() {
         try {

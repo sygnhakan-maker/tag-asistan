@@ -241,6 +241,21 @@ class Prefs(private val context: Context) {
     var coverStyle: String get() = str("coverStyle", "karisim"); set(v) = putS("coverStyle", v)
     /** v0.9.62: perdedeki kilit düğmesiyle Gizlilik'e geçilmeden önceki görünüm (düğmeye yeniden basınca ona dönülür). */
     var coverStylePrev: String get() = str("coverStylePrev", ""); set(v) = putS("coverStylePrev", v)
+
+    /**
+     * v0.9.69 (bir kez): normal perde yeni cam tasarıma (Karışım) alınır. 17.12 kaydı (20:42): görünüm "Ayrıntılı"da
+     * kalmıştı, v0.9.67'nin yeni perdesi kurulsa da görünmüyordu. Gizlilikten dönülecek görünüm de Karışım olur.
+     * Sürücü sonradan Ayarlar'dan yeniden Ayrıntılı'yı seçerse dokunulmaz. Değişiklik yapıldıysa true.
+     */
+    internal fun resetCoverStyleMoveForTest() = putS("coverStyleMoved", "")
+    fun migrateCoverStyle(): Boolean {
+        if (str("coverStyleMoved", "") == "69") return false
+        putS("coverStyleMoved", "69")
+        var changed = false
+        if (coverStyle == "klasik") { coverStyle = "karisim"; changed = true }
+        if (coverStylePrev == "klasik") { coverStylePrev = "karisim"; changed = true }
+        return changed
+    }
     /** Gizlilikte görünen araçlar: Portföy = günün neti, Adımlar = hedef, Antrenman = yolculuk. */
     var privPortfolio: Boolean get() = b("privPortfolio", true); set(v) = putB("privPortfolio", v)
     var privSteps: Boolean get() = b("privSteps", true); set(v) = putB("privSteps", v)
