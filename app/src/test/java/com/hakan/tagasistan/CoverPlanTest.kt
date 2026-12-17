@@ -201,4 +201,28 @@ class CoverPlanTest {
         assertEquals(null, CoverPlan.rideProgress(-5L, 10))
         assertEquals(0.02f, CoverPlan.rideProgress(0L, 30)!!, 0.001f)
     }
+
+    // v0.9.67 iş kartının iki bacağı
+    @Test fun bacaklarYolcuyaGiderken() {
+        val c = CoverPlan.legCells(CoverPlan.Legs(false, 2.1, 0.8, 6.4, 0.0))
+        assertEquals(2, c.size)
+        assertEquals(CoverPlan.LegCell("Yolcuya", "2,1 km", "gidiyorsun · 0,8 km gittin", CoverPlan.LEG_ACTIVE), c[0])
+        assertEquals(CoverPlan.LegCell("Yolculuk", "6,4 km", "sırada", CoverPlan.LEG_NEXT), c[1])
+    }
+
+    @Test fun bacaklarYolcuAractayken() {
+        val c = CoverPlan.legCells(CoverPlan.Legs(true, 2.1, 2.3, 6.4, 2.2))
+        assertEquals(CoverPlan.LegCell("Yolcuya", "2,1 km", "alındı · 2,3 km gittin", CoverPlan.LEG_DONE), c[0])
+        assertEquals(CoverPlan.LegCell("Yolculuk", "6,4 km", "2,2 km gittin", CoverPlan.LEG_ACTIVE), c[1])
+        // Yolculuk yeni başladı: GPS daha ölçmedi
+        assertEquals("sürüyor", CoverPlan.legCells(CoverPlan.Legs(true, 2.1, 2.3, 6.4, 0.0))[1].sub)
+    }
+
+    @Test fun bacaklarTeklifKmsiYokken() {
+        // Teklif okunamadı: büyük değer GPS'in ölçtüğü; hiçbir şey bilinmiyorsa hücre yok
+        val c = CoverPlan.legCells(CoverPlan.Legs(true, null, 1.4, null, 3.0))
+        assertEquals(CoverPlan.LegCell("Yolcuya", "1,4 km", "alındı", CoverPlan.LEG_DONE), c[0])
+        assertEquals(CoverPlan.LegCell("Yolculuk", "3,0 km", "sürüyor", CoverPlan.LEG_ACTIVE), c[1])
+        assertTrue(CoverPlan.legCells(CoverPlan.Legs(false, null, 0.0, null, 0.0)).isEmpty())
+    }
 }

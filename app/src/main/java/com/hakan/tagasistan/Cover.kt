@@ -96,6 +96,8 @@ class Cover(
         val eta: Int? = null,
         val etaUnit: String = "dk kaldı",
         val progress: Float? = null,
+        /** v0.9.67 işin iki bacağı (yolcuya · yolculuk): teklifin km'si ve gidilen km ([CoverPlan.legCells]). */
+        val legs: CoverPlan.Legs? = null,
     )
 
     /**
@@ -1753,7 +1755,8 @@ class Cover(
             classicKind = lastKind
             Recorder.log(ctx, "PERDE", "Karışım: bu durum için ayrıntılı perdeye geçildi")
             lastState?.let { syncPrivacy(it) }
-        })
+        },
+        onPrivacy = { guarded { togglePrivacy() } })
     private var mixOn = false
     private var lastTone = Ui.SUCCESS
 
@@ -1761,7 +1764,7 @@ class Cover(
         val want = style == "karisim" && !codeOpen && !selfieOpen && mix.supports(s) && classicKind != lastKind
         if (want) {
             mix.setAcil(quickWanted)
-            mix.render(s, totals, target, lastTone)
+            mix.render(s, totals, target, lastTone, weekDays, CoverNotices.fresh(System.currentTimeMillis()))
         }
         if (want == mixOn) return
         mixOn = want
@@ -1782,7 +1785,8 @@ class Cover(
         val want = p.coverStyle == "gizli" && !codeOpen && !selfieOpen && privacy.supports(s) && classicKind != lastKind
         if (want) {
             privacy.setAcil(quickWanted)
-            privacy.render(s, totals, target, weekDays, CoverPrivacy.Opts(p.privPortfolio, p.privSteps, p.privWorkout))
+            privacy.render(s, totals, target, weekDays, CoverPrivacy.Opts(p.privPortfolio, p.privSteps, p.privWorkout),
+                CoverNotices.fresh(System.currentTimeMillis()))
         }
         if (want == privacyOn) return
         privacyOn = want
@@ -1970,7 +1974,7 @@ class Cover(
         s.caption, s.big, s.bigColor.toString(), s.lines.joinToString("¦"), s.note, s.today, s.extra,
         s.pay, s.payColor.toString(), btnSig(s.cardButtons), btnSig(s.shortcuts),
         s.chat.joinToString("¦"), s.headNote, s.verdict, s.idle.toString(), s.stats.joinToString("¦"),
-        s.eta.toString(), s.etaUnit, s.progress?.let { (it * 50).toInt() }.toString(),
+        s.eta.toString(), s.etaUnit, s.progress?.let { (it * 50).toInt() }.toString(), s.legs.toString(),
     ).joinToString("|")
 
 

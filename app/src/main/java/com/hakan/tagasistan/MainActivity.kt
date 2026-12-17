@@ -1360,7 +1360,7 @@ class MainActivity : Activity() {
             col.addView(section("Görünüm"))
             col.addView(styleChooser())
             if (prefs.coverStyle == "karisim") {
-                col.addView(tv("Karışımda her durum aynı düzende: sol üstte Acil, sağ üstte Geri; ortada tek büyük bilgi (beklerken hedef halkası, teklifte net kazanç, yolculukta kalan dakika); altında tek kart; en altta hep aynı yerde büyük ana düğme. Seyrek eylemler (iptal, geri al) \"Diğer\" düğmesinde; iptal sebebi, kod ve selfie ayrıntılı perdede açılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+                col.addView(tv("Karışım, Gizlilik görünümünün tasarımıyla çizilir ama her şey kendi adıyla yazılır: sol üstte Acil, sağ üstte Geri, ortada saat; beklerken Bugün net, Günlük hedef, Saatlik net ve Çevrim içi kutuları; teklifte net kazanç ve ₺/km; iş sürerken iş kartı (aşama, kalan süre, yolcuya ve yolculuk km'si, tutar, net). Telefona gelen bildirimler ve yolcunun mesajı kart olarak üstte görünür; bildirime dokununca kalkar. En altta büyük ana düğme ve yuvarlak kısayollar; \"Gizle\" Gizlilik görünümüne geçer, seyrek eylemler (iptal, geri al) \"Diğer\"de. İptal sebebi, kod ve selfie ayrıntılı perdede açılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
             }
             if (prefs.coverStyle == "gizli") {
                 col.addView(tv("Gizlilikte perde telefonun kilit ekranı gibi durur. Yanındaki yolcu sıradan araçlar ve bildirimler görür; sen aynı bilgiyi okursun. Teklif \"fiyat alarmı\" olarak gelir: AL = Kabul et, GEÇ = Reddet. Acil sol üstte, Geri sağ üstte. İptal sebebi, kod ve selfie klasik perdede açılır; \"Klasik\" düğmesi o an için klasik perdeyi gösterir.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })

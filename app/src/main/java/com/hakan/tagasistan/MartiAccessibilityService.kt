@@ -363,6 +363,8 @@ class MartiAccessibilityService : AccessibilityService() {
         // 16.12 kaydı (19:58 → 20:01): Martı'nın mesaj bildirimi erişilebilirlik olayıyla gelmedi; bildirim erişimi
         // verildiyse aynı işleyiciye bildirim dinleyicisinden de gelir (tekrar [MsgNotif.Dedupe] / addNotified ile süzülür)
         CleanNotifListener.onMartiMessage = { title, text -> h.post { onMartiMsgNotif(title, text, " (bildirim erişimi)") } }
+        // v0.9.67: perdedeki bildirim kartları değişince perde yenilenir
+        CoverNotices.onChange = { h.post { refreshCover() } }
         Car.watch(this)
         ringRadar = RingRadar(this,
             onRing = { u -> onRingSound(u) },
@@ -858,6 +860,13 @@ class MartiAccessibilityService : AccessibilityService() {
             // 16.12 kaydı (21:01:18): Haritalar bildiriminin başlığı cadde adıdır (konum): yalnız türü yazılır ([MapsNotifLog])
             if (pkg == MAPS) Recorder.log(this, "BİLDİRİM $pkg", MapsNotifLog.line(title))
             else Recorder.log(this, "BİLDİRİM $pkg", "başlık=$lt | metin=$lx | uzun=$lb | alt=$ls")
+        }
+        // v0.9.67: perde açıkken telefonun bildirim balonu altta kalıyordu; bildirim perdede kart olarak gösterilir.
+        // İçerik kayda yazılmaz (yalnız paket adı).
+        if (n != null && CoverNotices.accepts(pkg, title, text, n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE) != 0,
+                n.flags and Notification.FLAG_GROUP_SUMMARY != 0, own = false, marti = isMarti, maps = pkg == MAPS) &&
+            CoverNotices.post(pkg, title, big.ifBlank { text }, System.currentTimeMillis())) {
+            Recorder.log(this, "PERDE", "Bildirim perdeye alındı: $pkg")
         }
         if (pkg in CallGuard.WHATSAPP_PACKAGES) { handleWhatsAppCall(n, pkg, title, listOf(title, text, big, sub)); return }
         // 16.12 kaydı (02:00:53, 02:20:34): Martı'nın "Uygulamayı açık tutmalısın!" hatırlatması bilinen, zararsız bir
@@ -5501,6 +5510,16 @@ class MartiAccessibilityService : AccessibilityService() {
         if (routeOwner.manual && !dropoff) null else etaMin(), pickedUpAt,
         Tracker.jobNum("offerNet"), Tracker.jobNum("offerNetKm"), Tracker.jobNum("offerTripKm"))
 
+    /** v0.9.67 iş kartının iki bacağı: teklifin km'leri ve GPS'in o bacakta ölçtüğü yol. */
+    private fun rideLegs(dropoff: Boolean): CoverPlan.Legs? {
+        val gps = Tracker.jobGpsKm()
+        val pick = Tracker.jobNum("offerPickupKm"); val trip = Tracker.jobNum("offerTripKm")
+        if (gps == null && pick == null && trip == null) return null
+        // Karttaki yazı 0,1 km'de bir değişsin (her GPS ölçümünde perde yeniden çizilmesin)
+        fun r(v: Double) = Math.round(v * 10) / 10.0
+        return CoverPlan.Legs(dropoff, pick, r(gps?.first ?: 0.0), trip, r(gps?.second ?: 0.0))
+    }
+
     /** Yan karttaki teklif: ücret, km, net, yolcu uzaklığı, otomatik kabul geri sayımı ya da neden yapılmadığı. */
     private fun offerCard(now: Long): Bubble.Card? {
         val v = offerVerdict ?: return null
@@ -5677,6 +5696,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 cardButtons = listOf(Cover.Btn("İşi iptal et", Ico.Kind.CLOSE, Cover.GRAY) { openCancelPicker() }),
                 cancelable = true,
                 stats = rideStats(now, false),
+                legs = rideLegs(false),
                 chat = chat,
                 note = flowNote.ifBlank {
                     when {
@@ -5705,6 +5725,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 progress = if (pickedUpAt > 0L) CoverPlan.rideProgress(now - pickedUpAt, etaMin()) else null,
                 big = who.ifBlank { "Yolculuk" },
                 stats = rideStats(now, true),
+                legs = rideLegs(true),
                 lines = listOfNotNull(dropShort.ifBlank { null }?.let { (if (job.stop > 0) "${job.stop}. durak: " else "Varış: ") + it },
                     tripFare?.let { "Tutar: ₺${it.roundToInt()}" }),
                 pay = activeJobId()?.let { payLine(it, tripFare).first } ?: "",
@@ -6123,6 +6144,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun cancelNotifsForClean() {
         val n = CleanNotifListener.cancelAll()
+        CoverNotices.clear()   // perdedeki bildirim kartları da kalkar (erişim olmasa da)
         if (n == null) { cleanLog("Bildirimler silinemedi: bildirim dinleyicisi bağlı değil"); cleanNotes += "bildirimler silinemedi" }
         else cleanLog("Silinebilir bildirimler silindi ($n adet; süren / kalıcı bildirimler silinemez)")
     }
@@ -6959,6 +6981,7 @@ class MartiAccessibilityService : AccessibilityService() {
         Car.onChange = null
         CarPanel.onOpen = null
         CleanNotifListener.onMartiMessage = null
+        CoverNotices.onChange = null
         callGuard?.stop()
         bubble?.hide()
         cover?.hide()

@@ -287,6 +287,14 @@ object Tracker {
         return j.optLong("accepted") to fare
     }
 
+    /** Süren işte GPS'in ölçtüğü yol (km): yolcuya giderken ve yolcuyla. İş yoksa null. */
+    fun jobGpsKm(): Pair<Double, Double>? {
+        if (job == null || phase == Phase.NONE) return null
+        val pickup = (if (phase == Phase.DROPOFF) jobKmAtPickup else shiftKm) - jobKmAtStart
+        val trip = if (phase == Phase.DROPOFF) shiftKm - jobKmAtPickup else 0.0
+        return pickup.coerceAtLeast(0.0) to trip.coerceAtLeast(0.0)
+    }
+
     /** Aktif işin sayısal alanı (yoksa ya da 0 ise null): perdedeki yolculuk ayrıntıları için. */
     fun jobNum(key: String): Double? = job?.optDouble(key, Double.NaN)?.takeIf { !it.isNaN() && it != 0.0 }
 
