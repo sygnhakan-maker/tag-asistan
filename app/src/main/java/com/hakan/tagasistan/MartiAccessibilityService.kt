@@ -66,6 +66,8 @@ class MartiAccessibilityService : AccessibilityService() {
      * açılır); baloncuğa basınca ya da iş başlayınca yeniden açılır.
      */
     private var coverIdleOk = true
+    /** v0.9.76: iş yokken gelen bu teklif perdede mi gösteriliyor (perde açıkken geldi). Bkz. [OfferPlace]. */
+    private var offerOnCover = false
     private var offerQueued = false
     private var skippedKey: String? = null
     private var unreadableOfferAt = 0L
@@ -1158,6 +1160,8 @@ class MartiAccessibilityService : AccessibilityService() {
         available = true
         // 17.12 kaydı: teklif geldi = Müsait; Meşgul hatırlatması ve perde notu biter ([BusyRemind])
         endBusyRemind("teklif geldi (Müsait)")
+        // v0.9.76: perde açıkken (ya da kısa süreliğine aralanmışken) gelen teklif perdede kalır
+        val coverUp = OfferPlace.onCover(cover?.isShown == true, now < peekUntil)
         peekUntil = 0L      // teklif gelince perde geri gelsin
         // Alıştaki iş düşmüşken gelen teklif "sıradaki" değildir (15.12 17:47: "Bu talep artık geçerli değil" ekranında
         // gelen yeni teklif sıradaki diye okundu): önce düşen iş kapanır.
@@ -1169,9 +1173,14 @@ class MartiAccessibilityService : AccessibilityService() {
         // "sıradaki" sanıldı, perde açıldı, iş kapanınca perde yine kapandı. Boş ekran görüldüyse iş önce kapanır.
         if (phase != Tracker.Phase.NONE && !queuedSet && idleSeenAt != 0L) confirmIdle()
         if (phase == Tracker.Phase.NONE) {
-            // Teklif yan kartta: perde iş kabul edilince açılır. İlk anlarda ekran dokunmaya kapalı (o an değen parmak sayılmasın)
-            coverIdleOk = false
-            if (prefs.bubble) bubble?.shield(1500)
+            // v0.9.76 (sürücü isteği, 17.12 kayıtları 21:41 / 21:47 / 22:27): perde açıksa teklif perdede gösterilir, perde
+            // kapanıp Martı ekranı açılmaz. Perde kapalıysa eskisi gibi yan kartta: perde iş kabul edilince açılır.
+            // İlk anlarda ekran dokunmaya kapalı (o an değen parmak sayılmasın)
+            offerOnCover = coverUp
+            if (!offerOnCover) {
+                coverIdleOk = false
+                if (prefs.bubble) bubble?.shield(1500)
+            }
         }
 
         val v = OfferParser.evaluate(offer, prefs)
@@ -5599,7 +5608,8 @@ class MartiAccessibilityService : AccessibilityService() {
             (isCallScreen(top) && !ringing())
         // v0.9.33: iş yokken gelen teklifte perde açılmaz, teklif yan kartta (KABUL ET / REDDET); perde iş kabul edilince
         // açılır. İş yokken perdeyi baloncuk getirir. Kart kapalıysa (baloncuk ayarı) eskisi gibi perde açılır.
-        val offerOnCard = prefs.bubble && phase == Tracker.Phase.NONE && offerVisible && skippedKey != lastOfferKey
+        // v0.9.76: perde açıkken gelen teklif perdede kalır ([offerOnCover]); yan kart yalnız perde kapalıyken.
+        val offerOnCard = prefs.bubble && phase == Tracker.Phase.NONE && offerVisible && skippedKey != lastOfferKey && !offerOnCover
         val idleBlocked = prefs.bubble && phase == Tracker.Phase.NONE && (offerOnCard || !coverIdleOk)
         // v0.9.43 hızlı temizlik: temizlik sürerken, uykuda ve hafif temizlikten sonra perde / baloncuk gizli kalır
         val hiddenByClean = cleaning || lightHidden || prefs.sleeping

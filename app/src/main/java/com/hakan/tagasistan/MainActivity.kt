@@ -1130,14 +1130,12 @@ class MainActivity : Activity() {
     }
 
     private fun pageEval(col: LinearLayout) {
-        col.addView(tv("Net = ücret/km − yakıt/km − paket/km (paket çıkana kadar)", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
-        val cost = prefs.fuelTlPerKm + prefs.packageTlPerKm
+        col.addView(tv("Net = ücret/km − yakıt/km (Martı paketi teklife sayılmaz, günün kazancından düşülür)", 13f, false, dim).apply { setPadding(0, dp(12), 0, 0) })
+        val cost = prefs.fuelTlPerKm
         val gross = cardBox(); col.addView(gross)
         gross.addView(cap("Şu an bir teklifin olması gereken"))
         gross.addView(tv("Makul: en az ${(prefs.minNetPerKm + cost).roundToInt()} TL/km\nKârlı: en az ${(prefs.goodNetPerKm + cost).roundToInt()} TL/km", 17f).apply { typeface = Ui.MEDIUM })
-        gross.addView(tv("Yakıt ₺${f2(prefs.fuelTlPerKm)}/km" +
-            (if (prefs.packageTlPerKm > 0f) " + paket ₺${f2(prefs.packageTlPerKm)}/km" else "") +
-            " dahil. Tüketim, yakıt fiyatı ya da paket değişince kendiliğinden güncellenir.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
+        gross.addView(tv("Yakıt ₺${f2(prefs.fuelTlPerKm)}/km dahil. Tüketim ya da yakıt fiyatı değişince kendiliğinden güncellenir.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
         col.addView(section("Kâr eşikleri (net TL/km)"))
         col.addView(label("Makul iş: en az"))
         col.addView(num(prefs.minNetPerKm).also { e -> onText(e) { t -> flt(t)?.let { prefs.minNetPerKm = it } } })

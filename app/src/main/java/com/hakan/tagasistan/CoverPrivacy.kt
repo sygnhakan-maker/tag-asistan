@@ -261,9 +261,10 @@ class CoverPrivacy(
         // İş kartı (teklif / yolculuk) hep en üstte; bildirimler altında (sürücü isteği, 17.12)
         addView(alarm, lp(top = 14))
         addView(runW, lp(top = 14))
-        addView(noticeBox, lp(top = 14))
+        // v0.9.76: telefon bildirimleri en altta (beklerken kutuların üstüne çıkıyordu).
         addView(row1, lp(top = 14)); addView(row2, lp(top = 10))
         addView(msg.first, lp(top = 10)); addView(bank.first, lp(top = 10))
+        addView(noticeBox, lp(top = 10))
     }
     private val bottomBar = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL

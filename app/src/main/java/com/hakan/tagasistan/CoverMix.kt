@@ -280,11 +280,12 @@ class CoverMix(
     private val body = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(0, dp(10), 0, dp(6))
-        // İş kartı hep en üstte durur; yolcu mesajı ve telefon bildirimleri altına dizilir (sürücü isteği, 17.12)
+        // İş kartı hep en üstte durur (sürücü isteği, 17.12). v0.9.76: yolcu mesajı ve telefon bildirimleri bizim
+        // içeriğin hepsinin altında; beklerken de (Bugün / hedef kutularının üstüne çıkıyordu).
         addView(pickCard, lp()); addView(offerCard, lp()); addView(rideCard, lp())
-        addView(chatBox, lp()); addView(noticeBox, lp())
         addView(row1, lp()); addView(row2, lp()); addView(emptyW, lp())
         addView(payBox, lp()); addView(noteRow, lp()); addView(extraW, lp())
+        addView(chatBox, lp()); addView(noticeBox, lp())
     }
     /**
      * İş kartı orta bölüme sığmıyorsa en az önemli satırlar sırayla kalkar ([droppable]: yol çubuğunun uç yazıları,

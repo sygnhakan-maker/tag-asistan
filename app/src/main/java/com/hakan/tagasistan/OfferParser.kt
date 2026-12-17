@@ -190,13 +190,18 @@ object OfferParser {
         return "+90$pick"
     }
 
+    /** Teklifin km başı neti: ücret/km − yakıt/km. Martı paket payı burada düşülmez (v0.9.76). */
+    fun netPerKm(perKm: Double, fuelPerKm: Double): Double = perKm - fuelPerKm
+
     fun evaluate(offer: Offer, p: Prefs): Verdict {
         // Teklifteki km, geçmiş işlerde GPS'in ölçtüğüne göre düzeltilir (yeterli iş yoksa aynen kalır)
         val total = p.kmFactors.adjust(offer.pickupKm, offer.tripKm).coerceAtLeast(0.1)
         val perKm = offer.fareTl / total
         val fuel = total * p.fuelTlPerKm
-        val pkg = total * p.packageTlPerKm
-        val netPerKm = perKm - p.fuelTlPerKm - p.packageTlPerKm
+        // v0.9.76 (sürücü isteği, 17.12): iş değerlendirilirken Martı paket payı sayılmaz, yalnız yakıt düşülür.
+        // Paket günün kazancında bir kez, bütün olarak düşülür ([Earnings]); eşikler (makul / kârlı) değişmedi.
+        val pkg = 0.0
+        val netPerKm = netPerKm(perKm, p.fuelTlPerKm.toDouble())
         val perHour = offer.totalMin?.takeIf { it > 0 }?.let { offer.fareTl / it * 60.0 }
         val level = when {
             netPerKm >= p.goodNetPerKm -> Verdict.Level.GOOD
