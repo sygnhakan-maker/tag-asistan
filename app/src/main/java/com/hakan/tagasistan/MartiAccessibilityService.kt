@@ -413,7 +413,15 @@ class MartiAccessibilityService : AccessibilityService() {
         cover?.onPress = { label, action -> coverPress(label, action) }
         voice = VoiceCode(this) { s -> cover?.setCodeStatus(s) }
         callGuard = CallGuard(this, prefs, { passengerPhones.toSet() }, { phase == Tracker.Phase.PICKUP },
-            onAnswered = { applyCallRoute("gelen arama") },
+            onAnswered = {
+                applyCallRoute("gelen arama")
+                // 18.12a kaydı: yolcuyla görüşme başladı; "ulaşılamadı" diye ertelenmiş iptal geçersiz
+                if (phase == Tracker.Phase.PICKUP && cancelDeferred()) {
+                    dropCancelDefer()
+                    cover?.feedback("Arama cevaplandı · ertelenen iptal kaldırıldı", Cover.FB_OK, 4000)
+                    scheduleCover()
+                }
+            },
             onEvent = { line -> h.post { statusNote = line; scheduleCover(); h.postDelayed({ if (statusNote == line) sayStatus("") }, 20_000) } },
             jobActive = { jobActiveForCalls() })
         callGuard?.start()
@@ -2244,6 +2252,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun onPickedUp(root: AccessibilityNodeInfo?, pkg: String) {
         if (phase != Tracker.Phase.PICKUP) return
         Tracker.onPickedUp(this)
+        dropCancelDefer()   // 18.12a kaydı: yolcu bindi; ertelenmiş iptal yapılmaz
         pickedUpAt = System.currentTimeMillis()
         passengerCallActive = false
         job.waitFrom = 0L
@@ -2378,6 +2387,7 @@ class MartiAccessibilityService : AccessibilityService() {
         (offerVisible && skippedKey != lastOfferKey && System.currentTimeMillis() - lastOfferAt < 60_000)
 
     private fun resetTrip() {
+        dropCancelDefer()   // 18.12 kaydı: ertelenmiş iptal yalnız kendi işinde yapılır
         runner.stop("iş kapandı")
         voice?.cancel()
         tripPassenger = null
@@ -3221,7 +3231,8 @@ class MartiAccessibilityService : AccessibilityService() {
             else -> "Yolculuk başladı." + ((v?.etaMin ?: legMin)?.let { " Varış $it dakika." } ?: "")
         })
         else {
-            (legMin ?: v?.etaMin)?.let { speaker?.say("${passengerName?.let { n -> "$n, " } ?: ""}yolcu $it dakika uzakta.") }
+            // 18.12 kaydı: sıradaki işte Haritalar 9 dk derken teklif anındaki "5 dakika" söylendi; Haritalar süresi önce gelir
+            PickupEta.pick(v?.etaMin, legMin, legFromQueue, now - jobFlowAt < 3 * 60_000)?.let { speaker?.say("${passengerName?.let { n -> "$n, " } ?: ""}yolcu $it dakika uzakta.") }
             contactAfterNav(v)
         }
     }
@@ -3236,7 +3247,8 @@ class MartiAccessibilityService : AccessibilityService() {
         // 15.12 20:10 kaydı: yolcu 300 m ötedeyken kabul mesajı + yaklaşma mesajı + Adresteyim 13 sn içinde art arda gitti.
         // Yolcu zaten yakındaysa kabul mesajı atlanır, tek yaklaşma akışı çalışır.
         val now = System.currentTimeMillis()
-        val eta = legMin?.takeIf { !legFromQueue && now - jobFlowAt < 3 * 60_000 } ?: v?.etaMin
+        // 18.12 kaydı: Martı 7 dk, Haritalar 6 dk dedi; doğrulanmış Haritalar süresi önce gelir, Martı'nınki yalnız yedek
+        val eta = PickupEta.pick(v?.etaMin, legMin, legFromQueue, now - jobFlowAt < 3 * 60_000)
         // 17.12 kaydı (inceleme): rota sürücüye bırakılınca kabul haberi rotasız gider; doğrulanmış navigasyon olmadan
         // yaklaşma kısayolu (otomatik Adresteyim) açılmaz.
         if (allowNear && Features.MARTI_AUTOMATION && !routeOwner.manual && AutoCall.nearAtStart(v?.km, eta, prefs.arriveMeters)) {
@@ -4424,10 +4436,14 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun acceptMessage(): String {
         // Martı panelindeki süre kabul anında yazılır ve güncellenmez (15.12 02:07: 150 m kala hâlâ "9 dk"): yalnız kabulün
         // hemen ardından kullanılır; sonrasında Haritalar'dan az önce okunan süre, o da yoksa dakika yazılmaz.
+        // 18.12 kaydı: sıradaki işte jobFlowAt sıra başlayınca sıfırlandığından teklif anındaki "5 dk" (Haritalar 9 dk)
+        // yolcuya yazıldı. Bu alışın doğrulanmış navigasyonundan okunan Haritalar süresi önce gelir; Martı'nınki yalnız yedek
+        // ve sıradaki işte hiç kullanılmaz.
         val now = System.currentTimeMillis()
-        val eta = legMin?.takeIf { now - jobFlowAt < 3 * 60_000 }
-            ?: Nav.mapsEtaMin?.takeIf { Nav.mapsAt >= navStartedAt + 2500 && now - Nav.mapsAt <= Reply.ETA_MAX_AGE_MS }
-        return if (eta != null) "Merhaba, yoldayım. Yaklaşık $eta dk içinde oradayım." else "Merhaba, yoldayım, birazdan oradayım."
+        val maps = Nav.mapsEtaMin?.takeIf {
+            job.navAt > 0L && Nav.mapsAt >= maxOf(navStartedAt + 2500, job.navAt) && now - Nav.mapsAt <= Reply.ETA_MAX_AGE_MS
+        }
+        return PickupEta.acceptText(PickupEta.pick(maps, legMin, legFromQueue, now - jobFlowAt < 3 * 60_000))
     }
 
 
@@ -4824,6 +4840,7 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Sebep seçildi ([reason]) ya da vazgeçildi (null). */
     private fun onCancelChoice(reason: String?) {
         cancelPickUntil = 0L
+        dropCancelDefer()   // 18.12 kaydı: yeni seçim (ya da vazgeç) ertelenmiş iptali geçersiz kılar
         if (reason != null && phase == Tracker.Phase.NONE) { Recorder.log(this, "YOLCULUK", "İptal istendi ama aktif iş yok"); scheduleCover(); return }
         if (reason == null) {
             Recorder.log(this, "YOLCULUK", "İptalden vazgeçildi")
@@ -4892,12 +4909,72 @@ class MartiAccessibilityService : AccessibilityService() {
         h.postDelayed({ dispatchGesture(g, null, null) }, 200)
     }
 
+    // 18.12 kaydı: bekleme sayacı dolmadan iptal "Yolcun seni bekliyor" onayına basılıp sürücü iptali sayıldı ([CancelWait]).
+    /** Ertelenmiş iptalin sebebi (yoksa null), ne zaman yapılacağı, hangi işe ait olduğu ve kaç kez ertelendiği. */
+    private var cancelDeferReason: String? = null
+    private var cancelDeferAt = 0L
+    private var cancelDeferJob: Long? = null
+    private var cancelDefers = 0
+    /** 18.12a kaydı: ertelemenin kurulduğu an (bu andan sonra cevaplanan arama iptali durdurur). */
+    private var cancelDeferSetAt = 0L
+    /** Martı'nın iptal düğmesindeki bekleme sayacının dolacağı an (okunamadıysa 0). */
+    private var cancelWaitDeadline = 0L
+    private val cancelDeferRun = Runnable {
+        val r = cancelDeferReason ?: return@Runnable
+        cancelDeferReason = null
+        // 18.12a kaydı: zamanı gelince yeniden denetlenir; yolcu bindiyse, görüşme sürüyorsa ya da bekleme sırasında
+        // arama cevaplandıysa iptal yapılmaz ve görüşme kapatılmaz (eskiden koşulsuz endCall + iptal vardı)
+        val skip = CancelWait.deferredSkip(
+            pickup = phase == Tracker.Phase.PICKUP,
+            sameJob = phase != Tracker.Phase.NONE && activeJobId() == cancelDeferJob,
+            inCall = inCall(),
+            answeredSince = (callGuard?.answeredIncomingAt ?: 0L) > cancelDeferSetAt)
+        if (skip != null) {
+            Recorder.log(this, "YOLCULUK", "Ertelenen iptal yapılmadı: $skip")
+            if (phase != Tracker.Phase.NONE) {
+                cover?.feedback("İptal yapılmadı: $skip", Cover.FB_OK, 5000)
+                speaker?.say("İptal etmedim, $skip. Gerekirse yeniden iptal seç.", always = true)
+            }
+            scheduleCover()
+            return@Runnable
+        }
+        Recorder.log(this, "YOLCULUK", "Bekleme süresi doldu, ertelenen iptal yapılıyor")
+        startCancel(r, cancelDefers)
+    }
+
+    // 18.12a kaydı: ertelenmiş iptal yalnız alış sırasında geçerlidir (yolcu binince kart da kalkar)
+    private fun cancelDeferred() = cancelDeferReason != null && phase == Tracker.Phase.PICKUP
+
+    private fun dropCancelDefer() {
+        if (cancelDeferReason == null) return
+        cancelDeferReason = null
+        h.removeCallbacks(cancelDeferRun)
+        Recorder.log(this, "YOLCULUK", "Ertelenen iptal kaldırıldı")
+    }
+
+    private fun deferCancel(reason: String, sec: Int, ms: Long, defers: Int) {
+        cancelDeferReason = reason
+        cancelDeferSetAt = System.currentTimeMillis()
+        cancelDeferAt = System.currentTimeMillis() + ms
+        cancelDeferJob = activeJobId()
+        cancelDefers = defers + 1
+        h.removeCallbacks(cancelDeferRun)
+        h.postDelayed(cancelDeferRun, ms)
+        Recorder.log(this, "YOLCULUK", "İptal ertelendi: Martı'nın bekleme sayacı sürüyor ($sec sn) · sebep: ${reason.trimEnd('.')}")
+        speaker?.say("Bekleme süresi $sec saniye sonra doluyor, dolunca iptal edeceğim.", always = true)
+        cover?.feedback("İptal bekleme süresi dolunca yapılacak", Cover.FB_OK, 4000)
+        h.postDelayed(coverRefresh, ms + 500)
+        scheduleCover()
+    }
+
     /** Martı'da işi [reason] sebebiyle iptal eder: İptal Et → sebep → onay → iş kapandı mı. */
-    private fun startCancel(reason: String) {
+    private fun startCancel(reason: String, defers: Int = 0) {
         lastUserTouchAt = System.currentTimeMillis()
         cancelScreenAt = System.currentTimeMillis()
+        cancelWaitDeadline = 0L
         var picked = false
         var confirmed = false
+        var held = false
         Recorder.log(this, "YOLCULUK", "İptal ediliyor · sebep: ${reason.trimEnd('.')}")
         // Martı'da iptal ekranı zaten açıksa (sen açtıysan) oradan devam edilir
         fun onCancelScreen() = martiTop() && mt().let { MartiScreen.isCancelReasons(it) || MartiScreen.isCancelConfirm(it) }
@@ -4912,9 +4989,18 @@ class MartiAccessibilityService : AccessibilityService() {
                     val t = textsOf(r)
                     // Adresteyim'den sonra düğmenin yazısı geri sayımla "İptal Et\n00:47" olur (14.12 23:32: üç kez bulunamadı)
                     if (r != null && !MartiScreen.isCancelReasons(t) && !MartiScreen.isCancelConfirm(t)) {
-                        val n = findNodeWhere(r) { MartiScreen.isCancelButton(it) }
-                        val ok = n != null && clickNode(n)
-                        if (!ok) Recorder.log(this, "YOLCULUK", "İptal Et düğmesi " + if (n == null) "bulunamadı" else "basılamadı")
+                        // 18.12 kaydı: sayaç sürerken bekleme sebebiyle iptal sürücü iptali sayıldı; sayaç dolana kadar ertelenir
+                        val sec = CancelWait.countdownSec(t)
+                        if (sec != null) cancelWaitDeadline = System.currentTimeMillis() + sec * 1000L
+                        val wait = CancelWait.deferMs(reason, sec, defers)
+                        if (wait != null && sec != null) {
+                            deferCancel(reason, sec, wait, defers)
+                            runner.stop("iptal bekleme sayacı dolunca yapılacak")
+                        } else {
+                            val n = findNodeWhere(r) { MartiScreen.isCancelButton(it) }
+                            val ok = n != null && clickNode(n)
+                            if (!ok) Recorder.log(this, "YOLCULUK", "İptal Et düğmesi " + if (n == null) "bulunamadı" else "basılamadı")
+                        }
                     }
                 },
                 done = { val t = mt(); MartiScreen.isCancelReasons(t) || MartiScreen.isCancelConfirm(t) },
@@ -4928,18 +5014,28 @@ class MartiAccessibilityService : AccessibilityService() {
                 ready = { val t = mt(); MartiScreen.isCancelConfirm(t) || !MartiScreen.isCancelReasons(t) },
                 act = {
                     val r = martiRoot()
-                    if (r != null && MartiScreen.isCancelConfirm(textsOf(r))) {
+                    val t = textsOf(r)
+                    // 18.12 kaydı: "Yolcun seni bekliyor … iptal oranını olumsuz etkiler" onayına sayaç sürerken basıldı.
+                    // Sayaç sürüyorsa asistan basmaz; karar sürücünün (Martı gösterilir).
+                    if (r != null && CancelWait.holdConfirm(t, cancelWaitDeadline, System.currentTimeMillis())) {
+                        held = true
+                        Recorder.log(this, "YOLCULUK", "İptal onayına basılmadı: Martı'nın bekleme sayacı sürüyor, karar sürücüde")
+                        speaker?.say("Martı, iptalin iptal oranını etkileyeceğini söylüyor. Bekleme süresi dolmadı, onaya basmadım. " +
+                            "İstersen Martı'da kendin onayla ya da vazgeç.", always = true)
+                        cover?.feedback("İptal onayı sende: bekleme süresi dolmadı", Cover.FB_FAIL, 6000)
+                        peek()
+                    } else if (r != null && MartiScreen.isCancelConfirm(t)) {
                         confirmed = clickByText(r, "İptal et", exact = true)
                         Recorder.log(this, "YOLCULUK", "İptal onayı: " + if (confirmed) "İptal et'e basıldı" else "basılamadı")
                         // İptal edilen işin bekleyen işleri (yarım kalan rota, mesaj, arama) düşer
                         if (confirmed) { cancelConfirmedAt = System.currentTimeMillis(); queue.clear() }
                     }
                 },
-                done = { !MartiScreen.isCancelConfirm(mt()) },
+                done = { held || !MartiScreen.isCancelConfirm(mt()) },
                 readyMs = 5000, doneMs = 3500, tries = 2),
             Step("İş kapandı",
-                ready = { phase == Tracker.Phase.NONE || !MartiScreen.isTripSheet(mt()) && !MartiScreen.isCancelReasons(mt()) },
-                act = { cover?.feedback("İş iptal edildi", Cover.FB_OK, 4000) },
+                ready = { held || phase == Tracker.Phase.NONE || !MartiScreen.isTripSheet(mt()) && !MartiScreen.isCancelReasons(mt()) },
+                act = { if (!held) cover?.feedback("İş iptal edildi", Cover.FB_OK, 4000) },
                 readyMs = 10_000, optional = true),
         ), onFail = { st ->
             Recorder.log(this, "YOLCULUK", "İptal akışı durdu: $st")
@@ -5725,6 +5821,11 @@ class MartiAccessibilityService : AccessibilityService() {
         return legMin
     }
 
+    private fun clockAfterSec(at: Long): String {
+        val c = java.util.Calendar.getInstance().apply { timeInMillis = at }
+        return "%02d:%02d:%02d".format(c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE), c.get(java.util.Calendar.SECOND))
+    }
+
     private fun clockAfter(now: Long, min: Int): String {
         val c = java.util.Calendar.getInstance().apply { timeInMillis = now + min * 60_000L }
         return "%02d:%02d".format(c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE))
@@ -5800,8 +5901,15 @@ class MartiAccessibilityService : AccessibilityService() {
                 caption = if (outgoing) "Yolcu aranıyor · $callAttempts. deneme" else "Görüşme",
                 big = passengerName ?: "Arama",
                 lines = listOf(if (speakerIsOn()) "Hoparlör açık" else "Hoparlör kapalı"),
-                note = if (outgoing) "Sesli mesaj ya da anons duyarsan: Ulaşılamadı" else "",
+                // 18.12a kaydı: görüşme sırasında da ertelenen iptal görünür ve vazgeçilebilir
+                note = if (cancelDeferred()) "İptal bekliyor (${clockAfterSec(cancelDeferAt)}) · görüşme sürerse yapılmaz"
+                    else if (outgoing) "Sesli mesaj ya da anons duyarsan: Ulaşılamadı" else "",
                 cardButtons = when {
+                    cancelDeferred() -> listOf(Cover.Btn("İptalden vazgeç", Ico.Kind.CHECK, Cover.GREEN) {
+                        dropCancelDefer()
+                        cover?.feedback("İptal etmekten vazgeçildi", Cover.FB_OK, 3000)
+                        scheduleCover()
+                    })
                     !outgoing -> emptyList()
                     callAttempts < 3 -> listOf(Cover.Btn("Ulaşılamadı · tekrar dene", Ico.Kind.PHONE, Cover.YELLOW) { onUnreachable() })
                     else -> listOf(
@@ -5883,6 +5991,22 @@ class MartiAccessibilityService : AccessibilityService() {
                     Cover.Btn(r.trimEnd('.'), null, Cover.GRAY) { onCancelChoice(r) }
                 } + Cover.Btn("İptal etmek istemiyorum", Ico.Kind.CHECK, Cover.GREEN) { onCancelChoice(null) },
                 cancelPicking = true,
+                today = today,
+            )
+        }
+
+        // 18.12 kaydı: iptal Martı'nın bekleme sayacı dolunca yapılacak; perdede vazgeçilebilir
+        if (cancelDeferred()) {
+            return Cover.State(
+                caption = "İptal bekliyor",
+                big = "Sayaç dolunca",
+                lines = listOf("Martı'nın bekleme süresi dolunca (${clockAfterSec(cancelDeferAt)}) iptal edilecek · " +
+                    (cancelDeferReason?.trimEnd('.') ?: "")),
+                cardButtons = listOf(Cover.Btn("İptalden vazgeç", Ico.Kind.CHECK, Cover.GREEN) {
+                    dropCancelDefer()
+                    cover?.feedback("İptal etmekten vazgeçildi", Cover.FB_OK, 3000)
+                    scheduleCover()
+                }),
                 today = today,
             )
         }
