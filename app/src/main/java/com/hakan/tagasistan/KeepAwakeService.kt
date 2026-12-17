@@ -33,6 +33,7 @@ class KeepAwakeService : Service(), LocationListener {
     private val ticker = object : Runnable {
         override fun run() {
             Tracker.tick(this@KeepAwakeService)
+            checkLocationType(appOpened = false)
             updateNotification()
             h.postDelayed(this, 60_000)
         }
@@ -52,6 +53,12 @@ class KeepAwakeService : Service(), LocationListener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 17.12 kaydı: uygulama öne geldi, eksik konum türü yeniden istenir (vardiya akışına dokunulmaz)
+        if (intent?.action == ACTION_LOCATION_RETRY) {
+            if (running) checkLocationType(appOpened = true)
+            else { try { stopSelf() } catch (_: Exception) {} ; return START_NOT_STICKY }
+            return START_STICKY
+        }
         if (intent?.action == ACTION_STOP || intent?.action == ACTION_END_DAY) {
             // STOP = mola: vardiya kapanır, gün açık kalır. END_DAY: gün de kapanır.
             lastSummary = Tracker.endShift(this)
@@ -138,6 +145,7 @@ class KeepAwakeService : Service(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
+        lastFixAt = System.currentTimeMillis()
         Tracker.onLocation(this, location)
     }
 
@@ -178,7 +186,7 @@ class KeepAwakeService : Service(), LocationListener {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentTitle("Asistan · vardiya açık")
-            .setContentText(text)
+            .setContentText(if (locationTypeMissing) "$text · ${FgsLocation.NOTIF}" else text)
             .setContentIntent(openIntent)
             .addAction(Notification.Action.Builder(null, "Mola (vardiyayı bitir)", stopIntent).build())
             .setOngoing(true)
@@ -193,13 +201,49 @@ class KeepAwakeService : Service(), LocationListener {
             if (hasLocation()) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             try {
                 startForeground(ID, n, type)
+                locationTypeMissing = false
             } catch (e: Exception) {
                 // Arka planda yeniden başlatılırken konum türüne izin verilmeyebilir
                 Recorder.log(this, "VARDİYA", "Konumlu başlatılamadı: ${e.message}")
                 startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                // 17.12 kaydı: tür kaybı bir daha istenmiyordu. Bayrak tutulur, [checkLocationType] yeniden dener
+                if (hasLocation() && !locationTypeMissing) {
+                    locationTypeMissing = true
+                    missingSince = System.currentTimeMillis()
+                    lastRetryAt = missingSince
+                    silentLogged = false
+                    CarNotify.post(this, CarNotify.ID_JOB, FgsLocation.CARD, important = true)
+                }
             }
         } else {
             startForeground(ID, n)
+        }
+    }
+
+    /**
+     * 17.12 kaydı: konum türü eksikse yeniden istenir ([FgsLocation]). Başarılıysa kayda "Konum türü geri alındı";
+     * hâlâ olmuyorsa sessiz kalır. Tür eksikken 2 dk konum gelmediyse bir kez "GPS gelmiyor" yazılır.
+     */
+    private fun checkLocationType(appOpened: Boolean) {
+        if (Build.VERSION.SDK_INT < 34 || !locationTypeMissing) return
+        val now = System.currentTimeMillis()
+        if (FgsLocation.gpsSilent(locationTypeMissing, missingSince, lastFixAt, now) && !silentLogged) {
+            silentLogged = true
+            Recorder.log(this, "VARDİYA", "GPS gelmiyor: konum türü yok, ${(now - maxOf(lastFixAt, missingSince)) / 1000} sn'dir konum gelmedi")
+        }
+        if (!FgsLocation.shouldRetry(locationTypeMissing, hasLocation(), lastRetryAt, appOpened, now)) return
+        lastRetryAt = now
+        try {
+            startForeground(ID, buildNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            locationTypeMissing = false
+            Recorder.log(this, "VARDİYA", "Konum türü geri alındı" + if (appOpened) " (uygulama açıldı)" else "")
+            // Konum dinleyicisi yeniden kurulur (tür yokken verilen istek sistemce kısılmış olabilir)
+            try { lm?.removeUpdates(this) } catch (_: Exception) {}
+            startGps()
+            updateNotification()
+        } catch (_: Exception) {
+            // İzin verilmeyen anda yeniden denenir; her başarısızlık kayda yazılmaz
         }
     }
 
@@ -213,6 +257,7 @@ class KeepAwakeService : Service(), LocationListener {
         h.removeCallbacks(firstUpdateCheck)
         try { lm?.removeUpdates(this) } catch (_: Exception) {}
         gpsOn = false
+        locationTypeMissing = false
         Tracker.flush(this)
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
@@ -229,9 +274,17 @@ class KeepAwakeService : Service(), LocationListener {
         const val ACTION_END_DAY = "com.hakan.tagasistan.END_DAY"
         /** 16.12 kaydı: yarım kalan vardiyayı sürdür (sürücü başlatması sayılmaz). */
         const val ACTION_RESUME = "com.hakan.tagasistan.RESUME"
+        /** 17.12 kaydı: eksik konum türünü yeniden iste (uygulama öndeyken). */
+        const val ACTION_LOCATION_RETRY = "com.hakan.tagasistan.LOCATION_RETRY"
         const val EXTRA_WHY = "why"
         @Volatile var running = false
         @Volatile var gpsOn = false
+        /** 17.12 kaydı: servis konum türü olmadan ön planda (bkz. [FgsLocation]). */
+        @Volatile var locationTypeMissing = false
+        private var missingSince = 0L
+        private var lastRetryAt = 0L
+        private var lastFixAt = 0L
+        private var silentLogged = false
         @Volatile var lastSummary: String = ""
     }
 }

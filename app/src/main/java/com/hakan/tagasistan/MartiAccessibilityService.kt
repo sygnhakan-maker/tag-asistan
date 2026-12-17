@@ -1644,7 +1644,9 @@ class MartiAccessibilityService : AccessibilityService() {
     } || MartiScreen.hasArrivedButton(t) || MartiScreen.hasStopButton(t)
 
     private fun isSelfieish(t: List<String>) = MartiScreen.isSelfieRequest(t) || MartiScreen.isCamera(t) ||
-        MartiScreen.isPhotoConfirm(t) || MartiScreen.isSelfieReady(t) || t.any { it.contains("Yeniden çek", true) }
+        MartiScreen.isPhotoConfirm(t) || MartiScreen.isSelfieReady(t) || t.any { it.contains("Yeniden çek", true) } ||
+        // 17.12 kaydı: Martı'nın yeni canlılık selfie ekranı ("Kimliğini Doğrulayalım") selfie sayılmıyordu, perde indi
+        LivenessSelfie.isScreen(t)
 
     /**
      * Martı'nın senin görmen gereken ekranları: selfie ve araç fotoğrafı (v0.9.45: otomatik çekim yok, hep sürücü).
@@ -5264,6 +5266,8 @@ class MartiAccessibilityService : AccessibilityService() {
         val hiddenByClean = cleaning || lightHidden || prefs.sleeping
         val want = Features.MARTI_AUTOMATION && prefs.cover && shift && !hiddenByClean &&
             now >= peekUntil && now >= coverSuppressUntil && !martiNeedsUser && topOk && !idleBlocked &&
+            // 17.12 kaydı: selfie isteğinden sonra Martı ana ekranı görülene kadar (en çok 60 sn) perde kameraya inmez
+            !LivenessSelfie.holdsCover(photoSeenAt, photoLeftAt, prefs.matchesPackage(top), now) &&
             // 16.12 kaydı: giriş bitene kadar perde Martı'nın üstüne inmez (baloncuğa basılsa da)
             !(martiLogin && prefs.matchesPackage(top))
         if (c.selfieOpen) c.closeSelfie()
