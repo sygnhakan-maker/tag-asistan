@@ -207,6 +207,8 @@ class Cover(
     private var shownAt = 0L
     private var lastSig = ""
     private var lastButtonsSig = "-"
+    // 17.12k kaydı: yuvadaki düğmelerin son değiştiği an; hemen sonraki dokunuş yeni eyleme gitmesin (bkz. [ButtonSwap])
+    private var buttonsChangedAt = 0L
     private var cardActions: List<Btn> = emptyList()
     private var shortcutActions: List<Btn> = emptyList()
 
@@ -231,6 +233,13 @@ class Cover(
         val now = System.currentTimeMillis()
         if (now - shownAt < TAP_GUARD_MS) return
         if (now - lastPressAt < PRESS_GAP_MS) return
+        // 17.12k kaydı (18:48:18): "Müsait ol" 318 ms önce "Mola ver"e dönmüştü, dokunuş Martı'yı Meşgul'e aldı.
+        // Düğmeler az önce değiştiyse dokunuş yutulur, sürücüye yeniden basması söylenir.
+        if (ButtonSwap.swallow(now, buttonsChangedAt)) {
+            Recorder.log(ctx, "PERDE", "Dokunuş yutuldu: düğmeler ${now - buttonsChangedAt} ms önce değişti ($label)")
+            feedback(ButtonSwap.NOTE, FB_FAIL, 3000)
+            return
+        }
         lastPressAt = now
         try {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY,
@@ -2122,7 +2131,11 @@ class Cover(
         show(extraCard, s.extra.isNotBlank())
 
         val newButtons = btnSig(s.shortcuts) + "#" + btnSig(s.cardButtons) + "#" + offer
-        if (newButtons != lastButtonsSig) { lastButtonsSig = newButtons; rebuildButtons(s, offer) }
+        if (newButtons != lastButtonsSig) {
+            // 17.12k kaydı: düğme değişim anı tutulur; parmağın altında değişen düğmeye gelen dokunuş [press]'te yutulur
+            buttonsChangedAt = System.currentTimeMillis()
+            lastButtonsSig = newButtons; rebuildButtons(s, offer)
+        }
         setHeroCount(if (offer) g?.countdown else null)
         glow.setTone(tone, hasWallpaper)
         lastTone = tone
