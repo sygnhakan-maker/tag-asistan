@@ -74,6 +74,42 @@ object BlankRow {
             .map { s -> val i = n.getOrDefault(s, 0); n[s] = i + 1; "$s#$i" }
     }
 
+    /**
+     * 17.12 kaydı (akşam, sürücü bildirdi): Adresteyim'den sonra Martı sohbete kendi satırını yazar ("Arkadaşından aldığın
+     * kodu girip, yolculuğu başlatabilirsin. 19:13"), rozet bununla artar. Sohbet o an ilk kez okunuyorsa daha eski bir
+     * yazısız satır da "yeni" görünüyor, "Yolcu yazısız bir şey gönderdi" deniyordu. Ekranda Martı'nın satırının
+     * ÜSTÜNDE kalan yazısız satırlar ondan eskidir; anahtarları burada döner.
+     */
+    fun keysAboveSystem(t: List<String>): Set<String> {
+        val from = t.indexOfFirst { it.trim().equals("Yolcuyu Ara", true) }
+        if (from < 0) return emptySet()
+        val rows = t.drop(from + 1).map { it.trim { c -> c.isWhitespace() || c == '\u200B' || c == '\uFEFF' } }
+        val lastSys = rows.indexOfLast { Chat.isSystemLine(it) }
+        if (lastSys < 0) return emptySet()
+        val n = HashMap<String, Int>()
+        val out = HashSet<String>()
+        rows.forEachIndexed { i, s ->
+            if (!timeOnly.matches(s)) return@forEachIndexed
+            val c = n.getOrDefault(s, 0); n[s] = c + 1
+            if (i < lastSys) out.add("$s#$c")
+        }
+        return out
+    }
+
+    /** Ekrandaki Martı satırlarının anahtarları (yazı + saat; yenisi görülünce rozet artışı onunla açıklanır). */
+    fun systemKeys(t: List<String>): List<String> {
+        val from = t.indexOfFirst { it.trim().equals("Yolcuyu Ara", true) }
+        if (from < 0) return emptyList()
+        return t.drop(from + 1).map { it.trim() }.filter { Chat.isSystemLine(it) }
+    }
+
+    /**
+     * Rozet artışını Martı'nın kendi satırı açıklıyor mu: yeni görülen yazısız satır Martı satırının üstündeyse
+     * ([aboveSystem]) ve Martı'nın satırı da bu okumada yeni görüldüyse ([systemNewAt], eşik [since]) uyarı verilmez.
+     */
+    fun systemExplains(aboveSystem: Boolean, systemNewAt: Long, since: Long): Boolean =
+        aboveSystem && systemNewAt > 0L && systemNewAt >= since
+
     /** Rozet adayı bulunamadı ([notFound]) ve bu okumada ([readStart]'tan sonra) yeni bir yazısız satır görüldü. */
     fun alert(notFound: Boolean, newAt: Long, readStart: Long): Boolean =
         notFound && newAt > 0L && newAt >= readStart

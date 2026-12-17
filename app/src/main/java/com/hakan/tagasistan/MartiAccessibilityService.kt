@@ -162,6 +162,10 @@ class MartiAccessibilityService : AccessibilityService() {
     /** 17.12 kaydı: sohbetteki yazısız (yalnız saatli) satırlar ve yenisinin en son görüldüğü an (bkz. [BlankRow]). */
     private val seenBlankRows = HashSet<String>()
     private var blankRowNewAt = 0L
+    /** 17.12 kaydı (akşam): Martı'nın sohbete yazdığı kendi satırları; yeni yazısız satır onun üstünde mi (bkz. [BlankRow.systemExplains]). */
+    private val seenSystemRows = HashSet<String>()
+    private var systemRowNewAt = 0L
+    private var blankRowAboveSystem = false
     /** Bu işin sohbet hafızası: asistanın gönderdikleri, bildirimden işlenenler, hazır cevaplar, sürücünün kutuya yazdıkları. */
     private val chatState = ChatGuard.State()
     private val sentTexts get() = chatState.sent
@@ -3845,7 +3849,10 @@ class MartiAccessibilityService : AccessibilityService() {
                 // sürücüye söylenir. Yolcu yazdı sayılmaz (cevap beklemesi / arama aynı sürer, 16.12 koruması).
                 // 17.12 kaydı (inceleme): aday LATER ile ikinci okumaya kalınca yazısız satır ilk okumada görülmüş oluyor,
                 // readStart'a göre eski sayılıp uyarı hiç verilmiyordu; yenilik rozet adayının anına göre ölçülür.
-                if (BlankRow.alert(true, blankRowNewAt, BlankRow.since(readStart, cand))) {
+                val since = BlankRow.since(readStart, cand)
+                if (BlankRow.alert(true, blankRowNewAt, since) && BlankRow.systemExplains(blankRowAboveSystem, systemRowNewAt, since)) {
+                    Recorder.log(this, "SOHBET", "Rozet Martı'nın kendi satırıyla arttı (kodu gir); üstündeki yazısız satır eski: uyarı verilmedi")
+                } else if (BlankRow.alert(true, blankRowNewAt, since)) {
                     Recorder.log(this, "SOHBET", "Rozet arttı, yazılı satır yok ama yazısız yeni bir satır var: sürücü uyarıldı")
                     addChat("Yolcu", BlankRow.LINE)
                     speaker?.say(BlankRow.SPEECH, chime = true)
@@ -4222,7 +4229,7 @@ class MartiAccessibilityService : AccessibilityService() {
     // ------------------------------------------------------------------ v0.6.5: yolcuyla mesajlaşma
 
     private fun clearConversation() {
-        chatLog.clear(); seenMsgs.clear(); chatState.clear(); seenBlankRows.clear(); blankRowNewAt = 0L
+        chatLog.clear(); seenMsgs.clear(); chatState.clear(); seenBlankRows.clear(); blankRowNewAt = 0L; seenSystemRows.clear(); systemRowNewAt = 0L; blankRowAboveSystem = false
         chatLeftAt = 0L; driverChatOn = false; chatSeenAt = 0L; typedByAssistant = ""
         lastPassengerMsgAt = 0L; chatHintAt = 0L; kabulSentAt = 0L; badgeCandidateAt = 0L; chatRowSeenAt = 0L
         aiBuf.clear(); h.removeCallbacks(aiFlush); recentReplies.clear()
@@ -4396,7 +4403,11 @@ class MartiAccessibilityService : AccessibilityService() {
             }
         }
         // 17.12 kaydı (13:07, 13:18, 13:28): yolcunun yazısız öğeleri ("  13:07") hiç bildirilmedi; yenisi işaretlenir
-        for (k in BlankRow.keys(t)) if (seenBlankRows.add(k)) blankRowNewAt = now
+        // 17.12 kaydı (akşam): Martı'nın kendi satırı ("Arkadaşından aldığın kodu girip…") da izlenir; onun üstündeki
+        // yazısız satır ondan eskidir, rozet artışı Martı'nın satırıyla açıklanır (yanlış "yazısız bir şey gönderdi")
+        for (k in BlankRow.systemKeys(t)) if (seenSystemRows.add(k)) systemRowNewAt = now
+        val aboveSys = BlankRow.keysAboveSystem(t)
+        for (k in BlankRow.keys(t)) if (seenBlankRows.add(k)) { blankRowNewAt = now; blankRowAboveSystem = k in aboveSys }
         // Uyarı geldi ama mesaj yazı olarak okunamadı: ekran görüntüsünden dene
         if (!fresh && now - chatHintAt < 30_000 && now - lastOcrAt > 20_000) {
             lastOcrAt = now
