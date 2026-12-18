@@ -413,16 +413,8 @@ class Prefs(private val context: Context) {
             .filter { it.isNotEmpty() }.any { p.contains(it) }
     }
 
-    // --- Günlük sayaç ---
-    private fun today() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-
-    private fun rollDay() {
-        if (sp.getString("dayKey", "") != today()) {
-            sp.edit().putString("dayKey", today())
-                .putInt("dayJobs", 0).putFloat("dayGross", 0f)
-                .putFloat("dayBonus", 0f).putFloat("dayKm", 0f).apply()
-        }
-    }
+    // 18.12 kaydı (v0.9.79 taraması): günlük sayaç (dayJobs, dayGross, dayBonus, dayKm) yazılıyor ama hiçbir yerde
+    // okunmuyordu, üstelik takvim gününe göre sıfırlanıyordu. Kaldırıldı; günün hesabı tek yerdedir ([Finance]).
 
     /** İşi kaydeder. Martı paketi bu işle çıktıysa true döner. */
     fun addJob(passengerTl: Double, bonusTl: Double, km: Double): Boolean {
@@ -435,13 +427,6 @@ class Prefs(private val context: Context) {
             if (newNet >= pkgAmount) { e.putLong("pkgDoneAt", System.currentTimeMillis()); justAmortized = true }
             e.apply()
         }
-        rollDay()
-        sp.edit()
-            .putInt("dayJobs", sp.getInt("dayJobs", 0) + 1)
-            .putFloat("dayGross", sp.getFloat("dayGross", 0f) + passengerTl.toFloat())
-            .putFloat("dayBonus", sp.getFloat("dayBonus", 0f) + bonusTl.toFloat())
-            .putFloat("dayKm", sp.getFloat("dayKm", 0f) + km.toFloat())
-            .apply()
         return justAmortized
     }
 
@@ -449,19 +434,6 @@ class Prefs(private val context: Context) {
     private fun stampOf(t: Long) = SimpleDateFormat("dd.MM HH:mm", Locale("tr", "TR")).format(Date(t))
     private fun fmt1(v: Float) = String.format(Locale("tr", "TR"), "%.1f", v)
     private fun fmt2(v: Float) = String.format(Locale("tr", "TR"), "%.2f", v)
-
-    data class Day(val jobs: Int, val gross: Float, val bonus: Float, val km: Float, val fuel: Float) {
-        val net: Float get() = gross + bonus - fuel
-    }
-
-    fun day(): Day {
-        rollDay()
-        val km = sp.getFloat("dayKm", 0f)
-        return Day(
-            sp.getInt("dayJobs", 0), sp.getFloat("dayGross", 0f),
-            sp.getFloat("dayBonus", 0f), km, km * fuelTlPerKm
-        )
-    }
 
     companion object {
         /** [acceptMode] değerleri (eski sürümlerin kayıtlı sayılarıyla uyumlu). */

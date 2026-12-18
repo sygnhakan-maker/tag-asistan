@@ -134,7 +134,7 @@ class EarningsTest {
             GİDER                       ₺3.247
               Yakıt (yakılan)           ₺1.012   202,3 km · 12,1 L
               Martı payı                ₺1.000
-              Diğer                     ₺1.235
+              Diğer (iş gideri)         ₺1.235
                 Market: ₺905 (2 alım)
                 Yemek: ₺210 (1 alım)
                 Kahve: ₺120 (1 alım)
@@ -148,7 +148,7 @@ class EarningsTest {
             Çalışma: 9 sa 55 dk (1 vardiya)
             Km (GPS): 202,3 km
               boş 78,0 km (%39) · yolcuya 44,3 km · yolcuyla 80,0 km
-            Yakıt, yakıldıkça km üzerinden düşülür. Diğer giderler: elle girdiklerin ve Enpara kartından yakalananlar.
+            Yakıt, yakıldıkça km üzerinden düşülür. Diğer giderler: iş gideri olarak yazdıkların; karttan yakalanan kişisel harcama nete girmez.
         """.trimIndent() + "\n"
         assertEquals(expected, text)
         assertFalse(text.contains("Km'den yakıt hesabı yapılmaz"))
@@ -159,22 +159,27 @@ class EarningsTest {
             "Gün 14.12.2026 18:14 – 04:10 · Net ₺1.183 (brüt ₺4.430 − yakıt ₺1.012 − Martı ₺1.000 − diğer ₺1.235)",
             Earnings.daySummary(day(), dayEnd, ist).replace("\n", " · "),
         )
-        // Vardiya: paket ve diğer harcamalar yazılmaz; brüt, yakıt, iş, km, süre
+        // 18.12 kaydı: vardiya özeti de günle aynı net tanımını kullanır (brüt − yakıt − Martı payı − iş gideri);
+        // "yakıt sonrası" ayrı adla ayrı satırdır, "net" adı tek tanıma aittir
         val s = Earnings.compute(input(
             Earnings.Kind.SHIFT, dayStart, dayEnd + 1, title = "Vardiya",
             shifts = listOf(dayShift), jobs = dayJobs, transfers = dayTransfers, incoming = dayIncoming, expenses = dayExpenses,
         ))
         assertEquals(
-            "Vardiya 18:14–04:10 · Brüt ₺4.430 · yakıt −₺1.012 · 12 iş · 202,3 km · 9 sa 55 dk",
+            "Vardiya 18:14–04:10 · Net ${Earnings.money(s.net)} (brüt ₺4.430 − yakıt ₺1.012 − Martı ${Earnings.money(s.martiShare)} − diğer ${Earnings.money(s.other)})" +
+                " · 12 iş · 202,3 km · 9 sa 55 dk",
             Earnings.shiftSummary(s, dayEnd, ist).replace("\n", " · "),
         )
         assertEquals(3417.65, s.shiftProfit, 0.005)
+        assertEquals(s.gross - s.fuelBurned - s.martiShare - s.other, s.net, 0.001)
         val text = Earnings.text(s, dayEnd, ist)
-        assertTrue(text.contains("VARDİYA KÂRI".padEnd(28) + "₺3.418\n"))
-        assertTrue(text.contains("YAKIT (yakılan)".padEnd(28) + "₺1.012   202,3 km · 12,1 L\n"))
-        assertTrue(text.contains("Saat başı kâr ₺345 · brüt ₺447 · 9 sa 55 dk\n"))
-        // Vardiyada net, gider toplamı, paket, diğer ve kasa satırı yok
-        listOf("NET KAZANÇ", "GİDER", "  Martı payı", "  Diğer", "Kasa", "Depoya alınan").forEach { assertFalse(it, text.contains(it)) }
+        fun line(label: String, value: String) = text.lines().any { it.startsWith(label) && it.endsWith(value) }
+        assertTrue(line("NET KAZANÇ", " " + Earnings.money(s.net)))
+        assertTrue(text.lines().any { it.startsWith("Yakıt sonrası") && it.contains(" ₺3.418   (brüt − yakıt; net değildir)") })
+        assertTrue(text.contains("  Yakıt (yakılan)".padEnd(28) + "₺1.012   202,3 km · 12,1 L\n"))
+        assertTrue(text.contains("Saat başı net "))
+        // Eski ikinci "net" (vardiya kârı) adıyla hiçbir satır yok; kasa ve depo satırı vardiyada yazılmaz
+        listOf("VARDİYA KÂRI", "Saat başı kâr", "Kasa", "Depoya alınan").forEach { assertFalse(it, text.contains(it)) }
     }
 
     @Test fun sifir_olan_satirlar_yazilmaz() {
@@ -230,10 +235,11 @@ class EarningsTest {
         assertEquals(1000.0, day("2026-12-23 23:30:00", "2026-12-24 05:00:00").martiShare, 0.001)
         assertEquals(0.0, day("2026-12-24 00:10:00", "2026-12-24 05:00:00").martiShare, 0.001)
         assertEquals(0.0, day("2026-12-16 18:00:00", "2026-12-17 03:00:00").martiShare, 0.001)
-        // Vardiya da başladığı güne göre 1/7 taşır ama vardiya kârına girmez
+        // Vardiya da başladığı güne göre 1/7 taşır: yakıt sonrasına girmez, nete girer (tek net tanımı)
         val s = day("2026-12-18 18:00:00", "2026-12-19 02:00:00", Earnings.Kind.SHIFT)
         assertEquals(1000.0, s.martiShare, 0.001)
         assertEquals(0.0, s.shiftProfit, 0.001)
+        assertEquals(-1000.0, s.net, 0.001)
         // Gün kapandıktan sonra alınan paket kapanmış günün hesabını değiştirmez
         assertEquals(0.0, day("2026-12-17 06:00:00", "2026-12-17 09:30:00").martiShare, 0.001)
     }

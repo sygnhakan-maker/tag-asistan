@@ -40,30 +40,32 @@ object Reports {
 
     // ------------------------------------------------------------ hesap
 
-    /**
-     * Dönemin kazanç tablosu ([Earnings.compute]): brüt, yakılan yakıt, Martı payı, diğer giderler, net.
-     * [kind]: vardiya, çalışma günü ya da takvim aralığı (haftalık paketin günlere bölünmesi buna bağlıdır).
-     * [expFrom]: harcamaların sayılmaya başladığı an. Çalışma gününde, bir önceki gün kapatıldıktan sonra
-     * (vardiya başlamadan) girilen paket ve harcama da o günündür; onun dışında [from] ile aynıdır.
-     */
     fun period(
         ctx: Context, title: String, kind: Earnings.Kind,
         from: Long, to: Long = Long.MAX_VALUE, expFrom: Long = from,
     ): Earnings.Totals = load(ctx).period(title, kind, from, to, expFrom)
 
-    /** Dosyalardan bir kez okunmuş kayıtlar: birçok dönemi (gün gün grafik) aynı okumayla hesaplamak için. */
-    class Loaded(
-        private val now: Long,
-        val shifts: List<Earnings.Shift>, val jobs: List<Earnings.Job>,
-        private val transfers: List<Earnings.Transfer>, private val incoming: List<Earnings.Incoming>,
-        private val expenses: List<Earnings.Expense>, private val fuel: Earnings.Fuel,
-    ) {
-        fun period(title: String, kind: Earnings.Kind, from: Long, to: Long = Long.MAX_VALUE, expFrom: Long = from) =
-            Earnings.compute(Earnings.Input(title, kind, from, to, expFrom, now, shifts, jobs, transfers, incoming, expenses, fuel))
-    }
+    /** Kazanç hesabına giren dosyalar: birine yazılınca bellekteki kayıtlar yeniden okunur ([Store.version]). */
+    val FINANCE_FILES = listOf(Store.JOBS, Store.SHIFTS, Expenses.FILE, Expenses.INCOME, Expenses.PAYMENTS, Store.DAYS)
 
-    fun load(ctx: Context): Loaded {
-        val now = System.currentTimeMillis()
+    /** Dosyalardan okunmuş kayıtlar (süren vardiya ve açık gün hariç: onlar her [load]'da taze eklenir). */
+    private class Files(
+        val key: String, val version: Long,
+        val shifts: List<Earnings.Shift>, val jobs: List<Earnings.Job>, val rawJobs: List<JSONObject>,
+        val transfers: List<Earnings.Transfer>, val incoming: List<Earnings.Incoming>,
+        val expenses: List<Earnings.Expense>, val days: List<Earnings.Span>,
+    )
+
+    @Volatile private var files: Files? = null
+
+    /**
+     * 18.12 kaydı (v0.9.79 taraması): her rapor beş dosyayı baştan okuyordu (ana ekran 3 sn'de bir, perde satırı üç kez).
+     * Kayıtlar bellekte tutulur; [Store] bu dosyalardan birine yazınca sayaç değişir ve bir kez yeniden okunur.
+     */
+    private fun files(ctx: Context): Files {
+        val key = Store.dataDir(ctx).path
+        val v = Store.version(FINANCE_FILES)
+        files?.let { if (it.key == key && it.version == v) return it }
         // Vardiya kapanırken saklanan yakıt hesabı; eski kayıtlarda yoktur (şimdiki ayar kullanılır)
         fun fuelOf(s: JSONObject): Earnings.Fuel? {
             val price = s.optDouble("fuelPrice", Double.NaN); val cons = s.optDouble("consumption", Double.NaN)
@@ -75,12 +77,9 @@ object Reports {
                 s.optDouble("empty", 0.0), s.optDouble("pickup", 0.0), s.optDouble("trip", 0.0), fuelOf(s),
                 s.optDouble("personal", 0.0),
             )
-        }.toMutableList()
-        if (Tracker.shiftActive) {
-            shifts += Earnings.Shift(Tracker.shiftStart, now, Tracker.emptyKm, Tracker.pickupKm, Tracker.tripKm,
-                personalKm = Tracker.personalKm)
         }
-        val jobs = Store.readAll(ctx, Store.JOBS).map { j ->
+        val rawJobs = Store.readAll(ctx, Store.JOBS)
+        val jobs = rawJobs.map { j ->
             Earnings.Job(
                 j.optLong("accepted"), j.optString("status") != "iptal",
                 j.optDouble("passenger", 0.0), j.optDouble("bonus", 0.0),
@@ -95,35 +94,57 @@ object Reports {
         val expenses = Expenses.counted(ctx, Long.MIN_VALUE).map {
             Earnings.Expense(
                 it.optLong("t"), it.optDouble("amount", 0.0), it.optString("category", "Diğer").ifBlank { "Diğer" },
-                it.optString("pkg"), it.optDouble("liters", 0.0),
+                it.optString("pkg"), it.optDouble("liters", 0.0), Expenses.isBusiness(it),
             )
         }
-        return Loaded(now, shifts, jobs, transfers, incoming, expenses, Prefs(ctx).fuel)
+        val days = Store.readAll(ctx, Store.DAYS).mapNotNull { d ->
+            val st = d.optLong("start"); val en = d.optLong("end")
+            if (st > 0L && en >= st) Earnings.Span(st, en, d.optLong("expFrom", st)) else null
+        }
+        return Files(key, v, shifts, jobs, rawJobs, transfers, incoming, expenses, days).also { files = it }
     }
 
-    /** [from] gününden başlayarak [days] takvim gününün hesabı (grafik için), tek okumayla. */
-    fun daily(ctx: Context, from: Long, days: Int): List<Earnings.Totals> {
-        val l = load(ctx)
-        return (0 until days).map { k ->
-            val a = Calendar.getInstance().apply { timeInMillis = dayStart(from); add(Calendar.DAY_OF_YEAR, k) }.timeInMillis
-            val b = Calendar.getInstance().apply { timeInMillis = a; add(Calendar.DAY_OF_YEAR, 1) }.timeInMillis
-            l.period("Gün", Earnings.Kind.CALENDAR, a, b)
-        }
+    /** İş kayıtları (ham), bellekten: ana ekranın "Son işler" listesi dosya okumasın. */
+    fun rawJobs(ctx: Context): List<JSONObject> = files(ctx).rawJobs
+
+    /** Kayıtlar (bellekten) + süren vardiya + çalışma günleri: bütün dönemler bundan hesaplanır ([Earnings.Book]). */
+    fun load(ctx: Context): Earnings.Book {
+        val now = System.currentTimeMillis()
+        val f = files(ctx)
+        val shifts = if (!Tracker.shiftActive) f.shifts else f.shifts + Earnings.Shift(
+            Tracker.shiftStart, now, Tracker.emptyKm, Tracker.pickupKm, Tracker.tripKm, personalKm = Tracker.personalKm)
+        // Çalışma günleri: kayıtlı günler + (kaydı yoksa) son kapatılan gün + açık gün
+        val spans = f.days.toMutableList()
+        val ls = WorkDay.lastStart(ctx); val le = WorkDay.lastEnd(ctx)
+        if (ls > 0L && le >= ls && spans.none { it.start == ls }) spans += Earnings.Span(ls, le, WorkDay.lastExpFrom(ctx))
+        val open = WorkDay.start(ctx)
+        if (open > 0L) spans += Earnings.Span(open, Long.MAX_VALUE, WorkDay.expFrom(ctx))
+        val pending = if (open <= 0L && le > 0L && f.expenses.any { it.t > le && it.category != Earnings.FUEL_CAT }) le + 1 else 0L
+        return Earnings.Book(now, shifts, f.jobs, f.transfers, f.incoming, f.expenses, Prefs(ctx).fuel, spans, pending)
     }
+
+    /**
+     * [from] gününden başlayarak [days] günün hesabı (grafik için), tek okumayla. Sütunlar çalışma gününe göredir:
+     * bir çalışma günü, başladığı takvim gününe yazılır ([Earnings.Book.daily]).
+     */
+    fun daily(ctx: Context, from: Long, days: Int): List<Earnings.Totals> = load(ctx).daily(from, days)
 
     /**
      * "Bugün" = çalışma günü: sürücü "Günü bitir" diyene kadar sürer, gece yarısında sıfırlanmaz.
      * Açık gün yoksa en son kapatılan gün gösterilir.
      */
-    fun today(ctx: Context): Earnings.Totals {
+    fun today(ctx: Context): Earnings.Totals = today(ctx, load(ctx))
+
+    fun today(ctx: Context, l: Earnings.Book): Earnings.Totals {
+        val title = "Günlük rapor (Z)"
         val s = WorkDay.start(ctx)
         val day = Earnings.Kind.WORKDAY
-        if (s > 0L) return period(ctx, "Günlük rapor (Z)", day, s, expFrom = WorkDay.expFrom(ctx))
+        if (s > 0L) return l.workDay(title, Earnings.Span(s, Long.MAX_VALUE, WorkDay.expFrom(ctx)))
         // Gün kapalıyken harcama girildiyse (paket, yakıt alımı) sıradaki günün hesabı gösterilir
-        if (todayPending(ctx)) return period(ctx, "Günlük rapor (Z)", day, WorkDay.lastEnd(ctx) + 1)
+        if (l.pendingFrom > 0L) return l.period(title, day, l.pendingFrom, skipWeekly = l.earlierSameDate(l.pendingFrom + 1))
         val ls = WorkDay.lastStart(ctx); val le = WorkDay.lastEnd(ctx)
-        if (ls > 0L && le >= ls) return period(ctx, "Günlük rapor (Z)", day, ls, le + 1, expFrom = WorkDay.lastExpFrom(ctx))
-        return period(ctx, "Günlük rapor (Z)", day, dayStart())
+        if (ls > 0L && le >= ls) return l.workDay(title, Earnings.Span(ls, le, WorkDay.lastExpFrom(ctx)))
+        return l.period(title, day, dayStart())
     }
 
     /** Gün kapalı ve son gün kapatıldıktan sonra gider girilmiş: bu giderler sıradaki güne yazılır. */
@@ -131,7 +152,7 @@ object Reports {
         if (WorkDay.isOpen(ctx)) return false
         val le = WorkDay.lastEnd(ctx)
         // Yakıt alımı gider değil (yaktıkça düşülür): yalnız yakıt alındıysa kapanan günün sonucu ekranda kalır
-        return le > 0L && Expenses.counted(ctx, le + 1).any { it.optString("category") != "Yakıt" }
+        return le > 0L && load(ctx).pendingFrom > 0L
     }
 
     /** Bu günün giderlerinin sayılmaya başladığı an ([today] ile aynı kural). */
@@ -142,13 +163,16 @@ object Reports {
     }
 
     fun dayText(t: Earnings.Totals, end: Long): String = Earnings.daySummary(t, end)
-    fun week(ctx: Context) = period(ctx, "Haftalık rapor", Earnings.Kind.CALENDAR, weekStart())
-    fun month(ctx: Context) = period(ctx, "Aylık rapor", Earnings.Kind.CALENDAR, monthStart())
+    // 18.12 kaydı: hafta ve ay da çalışma gününe yaslanır (pazar başlayıp pazartesiye sarkan gün pazarın haftasındadır)
+    fun week(ctx: Context) = week(load(ctx))
+    fun week(l: Earnings.Book) = l.calendar("Haftalık rapor", weekStart())
+    fun month(ctx: Context) = load(ctx).calendar("Aylık rapor", monthStart())
 
-    /** Süren vardiya: brüt, yakılan yakıt ve vardiya kârı ([Earnings.Totals.shiftProfit]); net günün hesabıdır. */
-    fun live(ctx: Context): Earnings.Totals? {
+    /** Süren vardiya: günle aynı tanımla net (brüt − yakıt − Martı payı − iş giderleri) ([Earnings.Book.shift]). */
+    fun live(ctx: Context): Earnings.Totals? = live(load(ctx))
+    fun live(l: Earnings.Book): Earnings.Totals? {
         if (!Tracker.shiftActive) return null
-        return period(ctx, "Bu vardiya", Earnings.Kind.SHIFT, Tracker.shiftStart)
+        return l.shift("Bu vardiya", Tracker.shiftStart)
     }
 
     // ------------------------------------------------------------ metin
@@ -156,23 +180,45 @@ object Reports {
     fun text(t: Earnings.Totals): String = Earnings.text(t, System.currentTimeMillis())
 
     fun shiftText(ctx: Context, o: JSONObject): String {
-        val t = period(ctx, "Vardiya", Earnings.Kind.SHIFT, o.optLong("start"), o.optLong("end") + 1)
+        val t = load(ctx).shift("Vardiya", o.optLong("start"), o.optLong("end") + 1)
         return Earnings.shiftSummary(t, o.optLong("end"))
     }
 
-    fun jobsCsv(ctx: Context, from: Long, to: Long = Long.MAX_VALUE): String = buildString {
-        append('﻿')
-        append("Tarih;Saat;Durum;Seviye;Teklif ücreti;Yolcudan;Bonus;Teklif km;GPS km;TL/km;Ödeme\n")
-        val paid = Store.readAll(ctx, Expenses.PAYMENTS).map { it.optLong("job") }.toSet()
-        Store.readAll(ctx, Store.JOBS).filter { it.optLong("accepted") in from until to }.forEach { j ->
+    /** İş listesinin satırı: kayıt + bu işe eşleşen havale (yoksa null) → ele geçen, bahşiş, eksik. */
+    class JobRow(val owed: Double, val got: Double?, val bonus: Double, val done: Boolean) {
+        val received: Double get() = if (!done) 0.0 else Earnings.receivedOf(owed, got)
+        val tip: Double get() = if (!done || got == null) 0.0 else Earnings.tipOf(owed, got)
+        val shortfall: Double get() = if (!done || got == null || owed <= 0 || got >= owed) 0.0 else owed - got
+        /** Brüte giren: alınan + bonus. Dönemin satırlarının toplamı [Earnings.Totals.gross] ile aynıdır. */
+        val gross: Double get() = if (done) received + bonus else 0.0
+    }
+
+    /**
+     * 18.12 kaydı (v0.9.79 taraması): iş listesinde yalnız borç (₺254) yazıyordu, havale fazlası (₺255 − ₺254) yalnız
+     * rapor toplamındaydı: liste 1384, brüt 1385. Listeye "Alınan", "Bahşiş" ve TOPLAM satırı eklendi; toplam = brüt.
+     */
+    fun jobsCsv(ctx: Context, from: Long, to: Long = Long.MAX_VALUE): String =
+        jobsCsv(Store.readAll(ctx, Store.JOBS), Store.readAll(ctx, Expenses.PAYMENTS), from, to)
+
+    fun jobsCsv(jobs: List<JSONObject>, payments: List<JSONObject>, from: Long, to: Long = Long.MAX_VALUE): String = buildString {
+        append('\uFEFF')
+        append("Tarih;Saat;Durum;Seviye;Teklif ücreti;Yolcudan;Alınan;Bahşiş;Bonus;Teklif km;GPS km;TL/km;Ödeme\n")
+        val paid = HashMap<Long, Double>()
+        payments.forEach { paid[it.optLong("job")] = (paid[it.optLong("job")] ?: 0.0) + it.optDouble("amount", 0.0) }
+        fun n(v: Double) = String.format(tr, "%.1f", v)
+        var owed = 0.0; var got = 0.0; var tips = 0.0; var bonus = 0.0
+        jobs.filter { it.optLong("accepted") in from until to }.forEach { j ->
             val t = Date(j.optLong("accepted"))
             val gps = j.optDouble("gpsPickupKm", 0.0) + j.optDouble("gpsTripKm", 0.0)
-            fun n(v: Double) = String.format(tr, "%.1f", v)
+            val done = j.optString("status") != "iptal"
+            val r = JobRow(j.optDouble("passenger", 0.0), paid[j.optLong("accepted")].takeIf { done }, j.optDouble("bonus", 0.0), done)
+            if (done) { owed += r.owed; got += r.received; tips += r.tip; bonus += r.bonus }
             append("${dayFmt.format(t)};${timeFmt.format(t)};${j.optString("status")};${j.optString("level")};")
-            append("${n(j.optDouble("fare", 0.0))};${n(j.optDouble("passenger", 0.0))};${n(j.optDouble("bonus", 0.0))};")
+            append("${n(j.optDouble("fare", 0.0))};${n(r.owed)};${n(r.received)};${n(r.tip)};${n(r.bonus)};")
             append("${n(j.optDouble("offerKm", 0.0))};${n(gps)};${n(j.optDouble("tlPerKm", 0.0))};")
-            append((if (j.optLong("accepted") in paid) "Havale" else j.optString("payMethod", "Nakit").ifBlank { "Nakit" }) + "\n")
+            append((if (r.got != null) "Havale" else j.optString("payMethod", "Nakit").ifBlank { "Nakit" }) + "\n")
         }
+        append("TOPLAM;;;;;${n(owed)};${n(got)};${n(tips)};${n(bonus)};;;;Brüt ${n(got + bonus)}\n")
     }
 
     // ------------------------------------------------------------ dosya
@@ -214,13 +260,13 @@ object Reports {
             val thisWeek = weekStart()
             val lastWeek = thisWeek - 7L * 24 * 3600 * 1000
             if (sp.getLong("autoWeekSaved", 0L) < lastWeek && Store.readAll(ctx, Store.SHIFTS).any { it.optLong("start") in lastWeek until thisWeek }) {
-                export(ctx, period(ctx, "Haftalık rapor", Earnings.Kind.CALENDAR, lastWeek, thisWeek))
+                export(ctx, load(ctx).calendar("Haftalık rapor", lastWeek, thisWeek))
                 sp.edit().putLong("autoWeekSaved", lastWeek).apply()
             }
             val thisMonth = monthStart()
             val lastMonth = Calendar.getInstance().apply { timeInMillis = thisMonth; add(Calendar.MONTH, -1) }.timeInMillis
             if (sp.getLong("autoMonthSaved", 0L) < lastMonth && Store.readAll(ctx, Store.SHIFTS).any { it.optLong("start") in lastMonth until thisMonth }) {
-                export(ctx, period(ctx, "Aylık rapor", Earnings.Kind.CALENDAR, lastMonth, thisMonth))
+                export(ctx, load(ctx).calendar("Aylık rapor", lastMonth, thisMonth))
                 sp.edit().putLong("autoMonthSaved", lastMonth).apply()
             }
         } catch (e: Exception) {
@@ -246,6 +292,7 @@ object Reports {
         if (Tracker.shiftActive) return null
         val backup = Backup.export(ctx) ?: return null
         Store.allFiles(ctx).forEach { it.delete() }
+        Store.bumpAll(); Finance.clear()
         Tracker.clearCaches()
         Expenses.resetMigration()
         val ed = ctx.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE).edit()
@@ -344,7 +391,10 @@ object Reports {
         }
     }
 
-    /** Otomatik günlük hedef: son 4 haftada en az 1 saat çalışılan günlerin net ortancası, 50'ye yuvarlı (en az 5 gün). */
+    /**
+     * Otomatik günlük hedef: son 4 haftada en az 1 saat çalışılan günlerin net ortancası, 50'ye yuvarlı (en az 5 gün).
+     * Günler çalışma günüdür ([daily]).
+     */
     fun updateAutoTarget(ctx: Context) {
         val start = dayStart() - 28L * 24 * 3600 * 1000
         val days = daily(ctx, start, 28).filter { it.onlineMin >= 60 }.map { it.net }
@@ -410,6 +460,7 @@ object WorkDay {
         val first = !sp(ctx).contains("workDayLastEnd")
         val from = if (first) minOf(now, Reports.dayStart(now)) else now
         sp(ctx).edit().putLong("workDayStart", from).apply()
+        Store.bumpAll()
         Recorder.log(ctx, "GÜN", "Yeni gün başladı")
     }
 
@@ -432,7 +483,10 @@ object WorkDay {
         val xf = expFrom(ctx)
         sp(ctx).edit().putLong("workDayLastStart", s).putLong("workDayLastEnd", e)
             .putLong("workDayLastExpFrom", xf).remove("workDayStart").apply()
-        val t = Reports.period(ctx, "Günlük rapor (Z)", Earnings.Kind.WORKDAY, s, e + 1, expFrom = xf)
+        // 18.12 kaydı: kapanan gün kaydedilir; hafta çubukları ve otomatik hedef takvim günü yerine bu günlerden hesaplanır
+        Store.append(ctx, Store.DAYS, JSONObject().put("start", s).put("end", e).put("expFrom", xf))
+        Store.bumpAll()
+        val t = Reports.load(ctx).workDay("Günlük rapor (Z)", Earnings.Span(s, e, xf))
         val summary = Reports.dayText(t, e)
         Recorder.log(ctx, "GÜN", "Bitti · " + summary.replace("\n", " · "))
         try { Reports.export(ctx, t) } catch (ex: Exception) { Recorder.log(ctx, "RAPOR", "Gün raporu yazılamadı: ${ex.message}") }

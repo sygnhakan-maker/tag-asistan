@@ -75,6 +75,13 @@ object AcceptTiming {
         pctRe.find(t.trim())?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in -20..100 }
     }
 
+    /**
+     * Kayda yazılan yüzde: 0–100'e sıkıştırılır.
+     * 18.12 kaydı (v0.9.79 taraması): Martı düğmede "-8%" gösterince kayıtta "teklif süresi %-8" çıkıyordu. Yalnız yazı
+     * düzeltildi; bekleme hesabı ([remainingMs], [delayMs]) okunan ham değerle aynen sürer.
+     */
+    fun shownPct(pct: Int): Int = pct.coerceIn(0, 100)
+
     /** Teklifin kapanmasına kalan tahmini süre (ms). */
     fun remainingMs(pct: Int): Long = ((100 - pct).coerceAtLeast(0)) * MS_PER_PCT
 

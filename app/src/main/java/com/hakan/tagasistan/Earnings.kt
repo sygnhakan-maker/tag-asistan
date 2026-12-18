@@ -13,8 +13,11 @@ import kotlin.math.roundToInt
  * kayıtlar düz veri olarak verilir, hesap testlerle sınanır ([Reports] dosyaları okuyup buraya verir).
  *
  *  Brüt  = yolcudan alınan + bahşiş (havale fazlası) − eksik ödenen + Martı bonusu
- *  Gider = yakılan yakıt (km × ₺/km) + Martı payı + diğer harcamalar
+ *  Gider = yakılan yakıt (km × ₺/km) + Martı payı + diğer İŞ giderleri
  *  Net   = Brüt − Gider
+ *
+ * 18.12 kaydı (v0.9.79 taraması): "net" her yerde bu tek tanımdır (ana ekran, perde, baloncuk, araç, vardiya özeti).
+ * Kişisel harcama (market gibi karttan yakalananlar) ödenenlerde görünür ama neti düşürmez ([Expense.business]).
  *
  * Pompada ödenen para (depo) gider değildir: yakıt, yakıldıkça km üzerinden düşer. Haftalık paket yedi
  * takvim gününe bölünür. Eski "ödenen para" hesabı [Totals.kasa] olarak bilgi satırında durur.
@@ -135,7 +138,12 @@ object Earnings {
     data class Expense(
         val t: Long, val amount: Double, val category: String,
         val pkg: String = "", val liters: Double = 0.0,
+        /** İş gideri mi: yalnız iş giderleri neti düşürür. Yakıt ve Martı her zaman iş gideridir. */
+        val business: Boolean = true,
     )
+
+    /** Çalışma günü: [end] açık günde Long.MAX_VALUE; [expFrom]: giderlerinin sayılmaya başladığı an (önceki günün kapanışı). */
+    data class Span(val start: Long, val end: Long, val expFrom: Long = start)
 
     /**
      * [from]–[to]: dönem ([to] açık dönemde Long.MAX_VALUE). [expFrom]: harcamaların sayılmaya başladığı an
@@ -152,6 +160,12 @@ object Earnings {
         val expenses: List<Expense>,
         val fuel: Fuel,
         val zone: TimeZone = TimeZone.getDefault(),
+        /** Haftalık paketin payı bu döneme yazılmaz (aynı günün payı başka yerde bir kez sayılıyor). */
+        val skipWeekly: Boolean = false,
+        /** Harcamaların sayılmasının bittiği an (çalışma gününe yaslanmış haftada [to]'dan farklı olabilir). */
+        val expTo: Long = to,
+        /** Takvim aralığında haftalık paketin günleri bu sınırlara göre sayılır (dönem çalışma gününe yaslansa da). */
+        val calFrom: Long = from, val calTo: Long = to,
     )
 
     data class Totals(
@@ -191,6 +205,8 @@ object Earnings {
         val tankLiters: Double = 0.0,
         /** "Müsait değil"ken gidilen yol (mola, şahsi iş): boş gezme oranına girmez. */
         val personalKm: Double = 0.0,
+        /** Dönemde ödenen KİŞİSEL harcamalar, kategoriye göre ([paid]'in içindedir): nete girmez. */
+        val personalPaid: Map<String, Double> = emptyMap(),
     ) {
         val gpsKm: Double get() = emptyKm + pickupKm + tripKm
         val emptyShare: Double get() = if (gpsKm > 0) emptyKm / gpsKm * 100 else 0.0
@@ -198,13 +214,18 @@ object Earnings {
 
         /** Brüt: işlerden gelen para. */
         val gross: Double get() = passenger + tips - shortfall + bonus
-        /** Diğer giderler: yakıt alımı ve Martı paketi dışındaki her harcama. */
-        val other: Double get() = paid.filterKeys { it != FUEL_CAT && it != PKG_CAT }.values.sum()
-        /** Gider: yakılan yakıt + Martı payı + diğer. */
+        /** Kişisel harcamalar (yakıt alımı ve Martı dışı): ödenenlerde görünür, neti düşürmez. */
+        val personal: Double get() = personalPaid.filterKeys { it != FUEL_CAT && it != PKG_CAT }.values.sum()
+        /** Diğer İŞ giderleri, kategoriye göre (yakıt alımı ve Martı paketi dışı; kişiseller ayıklanmış). */
+        val otherByCat: Map<String, Double> get() = paid.filterKeys { it != FUEL_CAT && it != PKG_CAT }
+            .mapValues { (k, v) -> v - (personalPaid[k] ?: 0.0) }.filterValues { it > 0.005 }
+        /** Diğer giderler: yakıt alımı ve Martı paketi dışındaki İŞ harcamaları. */
+        val other: Double get() = otherByCat.values.sum()
+        /** Gider: yakılan yakıt + Martı payı + diğer iş giderleri. */
         val cost: Double get() = fuelBurned + martiShare + other
-        /** Net = Brüt − Gider. Vardiyada gösterilmez ([shiftProfit] gösterilir). */
+        /** Net = Brüt − Gider: tek tanım (vardiya, gün, hafta, ay; ana ekran, perde, baloncuk, araç). */
         val net: Double get() = gross - cost
-        /** Vardiya kârı: brüt − yakılan yakıt (paket ve diğer harcamalar düşülmeden). */
+        /** Yakıt sonrası: brüt − yakılan yakıt (paket ve diğer giderler düşülmeden). "Net" değildir; ayrı satırdır. */
         val shiftProfit: Double get() = gross - fuelBurned
         val netPerHour: Double get() = if (onlineMin > 0) net / hours else 0.0
         val grossPerHour: Double get() = if (onlineMin > 0) gross / hours else 0.0
@@ -247,14 +268,15 @@ object Earnings {
      * Dönem bittikten sonra alınan paket o döneme yazılmaz (kapanmış günün hesabı sonradan değişmesin).
      */
     private fun weeklyDays(i: Input, boughtAt: Long): Int {
-        if (boughtAt >= i.to) return 0
+        if (i.skipWeekly) return 0
+        if (boughtAt >= (if (i.kind == Kind.CALENDAR) i.calTo else i.to)) return 0
         val w0 = dayStart(boughtAt, i.zone)
         return when (i.kind) {
             Kind.CALENDAR -> {
-                val end = minOf(i.to, if (i.now == Long.MAX_VALUE) i.now else i.now + 1)
+                val end = minOf(i.calTo, if (i.now == Long.MAX_VALUE) i.now else i.now + 1)
                 (0 until WEEK_DAYS).count { k ->
                     val d = addDays(w0, k, i.zone)
-                    d < end && addDays(w0, k + 1, i.zone) > i.from
+                    d < end && addDays(w0, k + 1, i.zone) > i.calFrom
                 }
             }
             else -> {
@@ -334,8 +356,11 @@ object Earnings {
             }.map { it.t to it.amount }
 
         // --- Harcamalar
-        val inPeriod = i.expenses.filter { it.t >= i.expFrom && it.t < i.to }
+        val inPeriod = i.expenses.filter { it.t >= i.expFrom && it.t < i.expTo }
         val byCat = inPeriod.groupBy { it.category.ifBlank { "Diğer" } }
+        // 18.12 kaydı: kişisel harcama (karttan yakalanan market vb.) neti düşürmez; yakıt ve Martı hep iş gideridir
+        val personalByCat = inPeriod.filter { !it.business && it.category != FUEL_CAT && it.category != PKG_CAT }
+            .groupBy { it.category.ifBlank { "Diğer" } }
         var marti = 0.0
         var weekly = 0
         for (e in i.expenses) {
@@ -344,7 +369,7 @@ object Earnings {
                 val d = weeklyDays(i, e.t)
                 weekly += d
                 marti += e.amount / WEEK_DAYS * d
-            } else if (e.t >= i.expFrom && e.t < i.to) marti += e.amount
+            } else if (e.t >= i.expFrom && e.t < i.expTo) marti += e.amount
         }
 
         return Totals(
@@ -362,7 +387,130 @@ object Earnings {
             paid = byCat.mapValues { (_, l) -> l.sumOf { it.amount } },
             counts = byCat.mapValues { (_, l) -> l.size },
             tankLiters = inPeriod.filter { it.category == FUEL_CAT }.sumOf { it.liters.coerceAtLeast(0.0) },
+            personalPaid = personalByCat.mapValues { (_, l) -> l.sumOf { it.amount } },
         )
+    }
+
+    // ------------------------------------------------------------ çalışma gününe göre gün gün
+
+    private fun mergeMaps(a: Map<String, Double>, b: Map<String, Double>) = (a.keys + b.keys).associateWith { (a[it] ?: 0.0) + (b[it] ?: 0.0) }
+
+    /** İki dönemin toplamı (aynı takvim gününe düşen çalışma günleri için). Başlık ve sınırlar [a]'dan. */
+    fun plus(a: Totals, b: Totals): Totals = a.copy(
+        shifts = a.shifts + b.shifts, onlineMin = a.onlineMin + b.onlineMin,
+        emptyKm = a.emptyKm + b.emptyKm, pickupKm = a.pickupKm + b.pickupKm, tripKm = a.tripKm + b.tripKm,
+        jobsDone = a.jobsDone + b.jobsDone, jobsCancel = a.jobsCancel + b.jobsCancel,
+        passenger = a.passenger + b.passenger, tips = a.tips + b.tips, shortfall = a.shortfall + b.shortfall,
+        bonus = a.bonus + b.bonus, cash = a.cash + b.cash, transfer = a.transfer + b.transfer,
+        unmatchedIn = a.unmatchedIn + b.unmatchedIn, unmatchedCount = a.unmatchedCount + b.unmatchedCount,
+        fuelKm = a.fuelKm + b.fuelKm, fuelLiters = a.fuelLiters + b.fuelLiters, fuelBurned = a.fuelBurned + b.fuelBurned,
+        fuelFromJobs = a.fuelFromJobs || b.fuelFromJobs, fuel = if (a.fuel == b.fuel) a.fuel else null,
+        martiShare = a.martiShare + b.martiShare, weeklyDays = a.weeklyDays + b.weeklyDays,
+        paid = mergeMaps(a.paid, b.paid),
+        counts = (a.counts.keys + b.counts.keys).associateWith { (a.counts[it] ?: 0) + (b.counts[it] ?: 0) },
+        tankLiters = a.tankLiters + b.tankLiters, personalKm = a.personalKm + b.personalKm,
+        personalPaid = mergeMaps(a.personalPaid, b.personalPaid),
+    )
+
+    /**
+     * Okunmuş kayıtların tamamı + çalışma günleri: bütün dönemler aynı kayıtlardan, dosyaya dokunmadan hesaplanır.
+     * [spans]: kapatılmış günler ve (varsa) açık gün. [pendingFrom]: gün kapalıyken son kapanıştan sonra gider
+     * girildiyse o an (sıradaki günün gideri), yoksa 0.
+     *
+     * 18.12 kaydı (v0.9.79 taraması): "Bugün" çalışma günüydü, hafta çubukları, hafta toplamı ve otomatik hedef takvim
+     * günü: gece yarısını geçen günün işleri ikiye bölünüyordu. Artık her yerde çalışma günü; bir çalışma günü,
+     * başladığı takvim gününün sütununa yazılır. Haftalık paketin payı her takvim gününe bir kez düşer.
+     */
+    data class Book(
+        val now: Long,
+        val shifts: List<Shift>, val jobs: List<Job>,
+        val transfers: List<Transfer>, val incoming: List<Incoming>,
+        val expenses: List<Expense>, val fuel: Fuel,
+        val spans: List<Span> = emptyList(), val pendingFrom: Long = 0L,
+        val zone: TimeZone = TimeZone.getDefault(),
+    ) {
+        fun period(
+            title: String, kind: Kind, from: Long, to: Long = Long.MAX_VALUE, expFrom: Long = from,
+            skipWeekly: Boolean = false, expTo: Long = to, calFrom: Long = from, calTo: Long = to,
+        ): Totals = compute(Input(title, kind, from, to, expFrom, now, shifts, jobs, transfers, incoming, expenses, fuel, zone,
+            skipWeekly, expTo, calFrom, calTo))
+
+        private val sorted: List<Span> by lazy { spans.sortedBy { it.start } }
+        /** Çalışma günü kaydının başladığı an: öncesi (eski kayıtlar) takvim gününe göre sayılır. */
+        private val logFrom: Long by lazy { sorted.minOfOrNull { minOf(it.start, it.expFrom) } ?: Long.MAX_VALUE }
+
+        /** Aynı takvim gününde daha önce başlamış bir çalışma günü var mı (haftalık pay ikinci kez düşülmesin). */
+        fun earlierSameDate(start: Long): Boolean {
+            val d = dayStart(start, zone)
+            return sorted.any { it.start < start && dayStart(it.start, zone) == d }
+        }
+
+        /** Çalışma günü: haftalık pay, aynı takvim gününde ikinci günse yazılmaz. */
+        fun workDay(title: String, s: Span): Totals = period(
+            title, Kind.WORKDAY, s.start, if (s.end == Long.MAX_VALUE) s.end else s.end + 1, s.expFrom,
+            skipWeekly = earlierSameDate(s.start),
+        )
+
+        /** Vardiya: aynı tanımla net. Günün ilk vardiyası günün giderlerini ve paket payını taşır; sonrakiler yalnız kendi arasını. */
+        fun shift(title: String, start: Long, to: Long = Long.MAX_VALUE): Totals {
+            val day = sorted.lastOrNull { it.start <= start && start <= it.end }
+            val prevEnd = if (day == null) null else shifts.filter { it.start >= day.start && it.start < start }.maxOfOrNull { it.end }
+            return when {
+                day == null -> period(title, Kind.SHIFT, start, to)
+                prevEnd == null -> period(title, Kind.SHIFT, start, to, expFrom = minOf(day.expFrom, start), skipWeekly = earlierSameDate(day.start))
+                else -> period(title, Kind.SHIFT, start, to, expFrom = minOf(prevEnd + 1, start), skipWeekly = true)
+            }
+        }
+
+        /** [a] takvim gününe düşen haftalık paket payı (tutar, paket sayısı): gün başladıysa, pakette 7 günün biriyse. */
+        private fun weeklyOn(a: Long): Pair<Double, Int> {
+            if (a > now) return 0.0 to 0
+            var sum = 0.0; var n = 0
+            for (e in expenses) {
+                if (e.category != PKG_CAT || e.pkg != WEEKLY) continue
+                val w0 = dayStart(e.t, zone)
+                if (a >= w0 && a < addDays(w0, WEEK_DAYS, zone)) { sum += e.amount / WEEK_DAYS; n++ }
+            }
+            return sum to n
+        }
+
+        /**
+         * [from] gününden başlayarak [days] günün hesabı (grafik, hafta toplamı, otomatik hedef). Her sütun: o takvim
+         * gününde BAŞLAYAN çalışma günleri (gece yarısını geçse de bütün olarak) + o güne düşen haftalık paket payı.
+         * Çalışma günü kaydından önceki eski kayıtlar takvim gününe göre sayılır.
+         */
+        fun daily(from: Long, days: Int): List<Totals> {
+            val d0 = dayStart(from, zone)
+            return (0 until days).map { k ->
+                val a = addDays(d0, k, zone); val b = addDays(d0, k + 1, zone)
+                val parts = ArrayList<Totals>()
+                if (a < logFrom) parts += period("Gün", Kind.CALENDAR, a, minOf(b, logFrom), skipWeekly = true)
+                sorted.filter { it.start >= a && it.start < b }.forEach {
+                    parts += period("Gün", Kind.WORKDAY, it.start, if (it.end == Long.MAX_VALUE) it.end else it.end + 1, it.expFrom, skipWeekly = true)
+                }
+                if (pendingFrom > 0L && sorted.isNotEmpty() && now >= a && now < b) {
+                    parts += period("Gün", Kind.WORKDAY, pendingFrom, skipWeekly = true)
+                }
+                val base = if (parts.isEmpty()) period("Gün", Kind.CALENDAR, a, a, skipWeekly = true) else parts.reduce { x, y -> plus(x, y) }
+                val (share, n) = weeklyOn(a)
+                base.copy(from = a, to = b, martiShare = base.martiShare + share, weeklyDays = base.weeklyDays + n)
+            }
+        }
+
+        /** Takvim sınırının çalışma gününe yaslanmışı: sınırı aşan gün, başladığı tarafta kalır. (işlerin sınırı, giderlerin sınırı) */
+        private fun edge(c: Long): Pair<Long, Long> {
+            if (c == Long.MAX_VALUE) return c to c
+            val prev = sorted.lastOrNull { it.start < c } ?: return c to c
+            // Açık gün sınırı aşmışsa: şu ana kadarki her şey o günün, bu döneme henüz bir şey düşmedi
+            val end = if (prev.end == Long.MAX_VALUE) maxOf(now, c) else prev.end
+            return maxOf(c, end + 1) to (end + 1)
+        }
+
+        /** Hafta / ay: takvim aralığı, sınırları çalışma gününe yaslanmış ([daily] sütunlarının toplamıyla aynı kural). */
+        fun calendar(title: String, calFrom: Long, calTo: Long = Long.MAX_VALUE): Totals {
+            val (f, xf) = edge(calFrom); val (t, xt) = edge(calTo)
+            return period(title, Kind.CALENDAR, minOf(f, t), t, expFrom = minOf(xf, xt), expTo = xt, calFrom = calFrom, calTo = calTo)
+        }
     }
 
     // ------------------------------------------------------------ yazı
@@ -402,7 +550,9 @@ object Earnings {
         append("${t.title}\n${dt.format(Date(t.from))} – $toTxt\n")
         append("────────────────────\n")
         val shift = t.kind == Kind.SHIFT
-        append(if (shift) row("VARDİYA KÂRI", money(t.shiftProfit)) else row("NET KAZANÇ", money(t.net)))
+        // 18.12 kaydı: vardiyada "vardiya kârı" (brüt − yakıt), günde "net" yazıyordu: iki ayrı rakam "net" diye okunuyordu.
+        // Artık her dönemde aynı tablo; yakıt sonrası tutar ayrı adla ayrı satırdır.
+        append(row("NET KAZANÇ", money(t.net)))
         append(row("BRÜT (işlerden gelen)", money(t.gross)))
         append(row("  Yolcudan alınan", money(t.passenger), "(${t.jobsDone} iş)"))
         append("    nakit ${money(t.cash)} · havale ${money(t.transfer)}\n")
@@ -410,24 +560,19 @@ object Earnings {
         if (t.shortfall > 0) append(row("  Eksik ödenen (havale)", money(-t.shortfall)))
         if (t.bonus > 0) append(row("  Martı bonusu", money(t.bonus)))
         val fuelNote = "${km(t.fuelKm)} · ${f1(t.fuelLiters)} L" + (if (t.fuelFromJobs) " (GPS yok: iş km'si)" else "")
-        if (shift) {
-            append(row("YAKIT (yakılan)", money(t.fuelBurned), fuelNote))
-        } else {
-            append(row("GİDER", money(t.cost)))
-            append(row("  Yakıt (yakılan)", money(t.fuelBurned), fuelNote))
-            append(row("  Martı payı", money(t.martiShare), if (t.weeklyDays > 0) "haftalık paket: ${t.weeklyDays} gün × 1/7" else ""))
-            append(row("  Diğer", money(t.other)))
-            fun times(k: String) = t.counts[k]?.let { " ($it alım)" } ?: ""
-            t.paid.filterKeys { it != FUEL_CAT && it != PKG_CAT }.entries.sortedByDescending { it.value }.forEach { (k, v) ->
-                append("    $k: ${money(v)}${times(k)}\n")
-            }
+        append(row("GİDER", money(t.cost)))
+        append(row("  Yakıt (yakılan)", money(t.fuelBurned), fuelNote))
+        append(row("  Martı payı", money(t.martiShare), if (t.weeklyDays > 0) "haftalık paket: ${t.weeklyDays} gün × 1/7" else ""))
+        append(row("  Diğer (iş gideri)", money(t.other)))
+        fun times(k: String) = t.counts[k]?.takeIf { (t.personalPaid[k] ?: 0.0) <= 0.0 }?.let { " ($it alım)" } ?: ""
+        t.otherByCat.entries.sortedByDescending { it.value }.forEach { (k, v) ->
+            append("    $k: ${money(v)}${times(k)}\n")
         }
+        if (shift) append(row("Yakıt sonrası", money(t.shiftProfit), "(brüt − yakıt; net değildir)"))
         if (t.onlineMin > 0) {
-            append(
-                if (shift) "Saat başı kâr ${money(t.shiftProfitPerHour)} · brüt ${money(t.grossPerHour)} · ${hm(t.onlineMin)}\n"
-                else "Saat başı net ${money(t.netPerHour)} · brüt ${money(t.grossPerHour)} · ${hm(t.onlineMin)}\n"
-            )
+            append("Saat başı net ${money(t.netPerHour)} · brüt ${money(t.grossPerHour)} · ${hm(t.onlineMin)}\n")
         }
+        if (t.personal > 0) append("Kişisel harcama: ${money(t.personal)} — nete girmez.\n")
         if (!shift) {
             tankLine(t).takeIf { it.isNotBlank() }?.let { append(it + "\n") }
             append("Kasa (cebe giren − ödenen): ${money(t.kasa)}\n")
@@ -440,20 +585,45 @@ object Earnings {
         append("Km (GPS): ${km(t.gpsKm)}\n")
         append("  boş ${km(t.emptyKm)} (%${t.emptyShare.roundToInt()}) · yolcuya ${km(t.pickupKm)} · yolcuyla ${km(t.tripKm)}\n")
         append(
-            if (shift) "Vardiya kârı = brüt − yakılan yakıt. Martı payı ve diğer harcamalar günün hesabında düşülür.\n"
-            else "Yakıt, yakıldıkça km üzerinden düşülür. Diğer giderler: elle girdiklerin ve Enpara kartından yakalananlar.\n"
+            if (shift) "Net = brüt − yakılan yakıt − Martı payı − iş giderleri (günle aynı tanım). Günün ilk vardiyası günün paket payını taşır.\n"
+            else "Yakıt, yakıldıkça km üzerinden düşülür. Diğer giderler: iş gideri olarak yazdıkların; karttan yakalanan kişisel harcama nete girmez.\n"
         )
     }
 
-    /** Vardiya sonu özeti (kayıt satırı ve pencere): "Vardiya 18:14–04:10" + "Brüt … · yakıt −… · N iş · km · süre". */
+    /**
+     * Vardiya sonu özeti (kayıt satırı ve pencere): "Vardiya 18:14–04:10" + "Net … (brüt … − yakıt … − Martı … − diğer …) · N iş · km · süre".
+     * 18.12 kaydı: vardiya özeti de günle aynı net tanımını kullanır.
+     */
     fun shiftSummary(t: Totals, end: Long, zone: TimeZone = TimeZone.getDefault()): String {
         val time = fmt("HH:mm", zone)
         return "Vardiya ${time.format(Date(t.from))}–${time.format(Date(end))}\n" +
-            "Brüt ${money(t.gross)} · yakıt −${money(t.fuelBurned)} · ${t.jobsDone} iş · ${km(t.fuelKm)} · ${hm(t.onlineMin)}"
+            "Net ${money(t.net)} (brüt ${money(t.gross)} − yakıt ${money(t.fuelBurned)} − Martı ${money(t.martiShare)} − diğer ${money(t.other)})" +
+            " · ${t.jobsDone} iş · ${km(t.fuelKm)} · ${hm(t.onlineMin)}"
     }
 
     /** Gün sonu özeti: "Gün 14.12.2026 18:14 – 04:10" + "Net … (brüt … − yakıt … − Martı … − diğer …)". */
     fun daySummary(t: Totals, end: Long, zone: TimeZone = TimeZone.getDefault()): String =
         "Gün ${fmt("dd.MM.yyyy HH:mm", zone).format(Date(t.from))} – ${fmt("HH:mm", zone).format(Date(end))}\n" +
             "Net ${money(t.net)} (brüt ${money(t.gross)} − yakıt ${money(t.fuelBurned)} − Martı ${money(t.martiShare)} − diğer ${money(t.other)})"
+
+    // ------------------------------------------------------------ tutar: söz ve iş kaydı
+
+    /**
+     * Sesli tutar: "255 lira", kuruşluysa "254 lira 50 kuruş".
+     * 18.12 kaydı (v0.9.79 taraması): tutar toInt() ile kırpılıyordu (₺254,99 "254 lira" deniyordu).
+     */
+    fun spoken(amount: Double): String {
+        val kurus = Math.round(amount * 100.0)
+        val lira = kurus / 100; val k = (kurus % 100).toInt()
+        return if (k == 0) "$lira lira" else "$lira lira $k kuruş"
+    }
+
+    /**
+     * Havaleyle ödenen işte bahşiş (borçtan fazla gelen). Borç okunamadıysa (0) gelen para borcun kendisidir: bahşiş 0.
+     * [compute] ile aynı kural; iş kaydına ve iş listesine yazılır ki liste toplamı brütle tutsun.
+     */
+    fun tipOf(owed: Double, got: Double): Double = if (owed > 0 && got > owed) Math.round((got - owed) * 100.0) / 100.0 else 0.0
+
+    /** İşten ele geçen: havale geldiyse gelen tutar (bahşiş dahil, eksikse eksiğiyle), gelmediyse borç. Bonus ayrıdır. */
+    fun receivedOf(owed: Double, got: Double?): Double = got ?: owed
 }

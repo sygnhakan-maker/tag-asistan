@@ -237,7 +237,6 @@ class MartiAccessibilityService : AccessibilityService() {
 
     // --- Meşgul / Müsait ve fotoğraf istekleri
     /** true = Müsait, false = Meşgul, null = bilinmiyor (Martı bunu ekranda yazmıyor, olaylardan çıkarılır). */
-    private var autoTargetTried = false
     private var available: Boolean? = null
         set(v) {
             val was = field
@@ -386,6 +385,7 @@ class MartiAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         prefs = Prefs(this)
+        Finance.addListener(financeChanged)
         runner = FlowRunner({ ms, r -> h.postDelayed({ r() }, ms) }) { Recorder.log(this, "AKIŞ", it) }
         runner.paused = { f -> flowPaused(f) }
         runner.onEnd = { name, ok, why -> onFlowEnd(name, ok, why) }
@@ -1489,8 +1489,8 @@ class MartiAccessibilityService : AccessibilityService() {
         h.postDelayed(r, delay)
         Recorder.log(this, "ASISTAN", "Otomatik kabul ${delay / 1000.0} sn sonra" + when {
             timerPct == null -> ""
-            delay == setting -> " · teklif süresi %$timerPct (kalan ~${AcceptTiming.remainingMs(timerPct) / 100 / 10.0} sn)"
-            else -> " · teklif süresi %$timerPct, kalan ~${AcceptTiming.remainingMs(timerPct) / 100 / 10.0} sn: bekleme " +
+            delay == setting -> " · teklif süresi %${AcceptTiming.shownPct(timerPct)} (kalan ~${AcceptTiming.remainingMs(timerPct) / 100 / 10.0} sn)"
+            else -> " · teklif süresi %${AcceptTiming.shownPct(timerPct)}, kalan ~${AcceptTiming.remainingMs(timerPct) / 100 / 10.0} sn: bekleme " +
                 "${setting / 1000.0} sn yerine ${delay / 1000.0} sn"
         })
         scheduleCover()
@@ -1615,7 +1615,7 @@ class MartiAccessibilityService : AccessibilityService() {
         h.postDelayed(r, delay)
         Recorder.log(this, "ASISTAN", "Otomatik ret ${delay / 1000.0} sn sonra · Martı kabul oranı %${prefs.martiAcceptRate}" +
             " (okumadan beri kaçan ${prefs.missedSinceRate}, otomatik ret ${prefs.rejectsSinceRate}) · eşik %${prefs.autoRejectMinRate}" +
-            (timerPct?.let { " · teklif süresi %$it" } ?: ""))
+            (timerPct?.let { " · teklif süresi %${AcceptTiming.shownPct(it)}" } ?: ""))
         scheduleCover()
         val tick = object : Runnable {
             override fun run() { if (pendingReject === r) { scheduleCover(); h.postDelayed(this, 500) } }
@@ -6299,28 +6299,29 @@ class MartiAccessibilityService : AccessibilityService() {
             Earnings.km(d.fuelKm.takeIf { it > 0 } ?: d.gpsKm), Earnings.hm(d.onlineMin)).joinToString(" · ")
     }
 
+    /**
+     * 18.12 kaydı (v0.9.79 taraması): bu satır 30 sn'lik önbellekten geliyordu ve her yenilemede beş dosyayı üç kez
+     * okuyordu; iş bitince / para gelince / gider yazılınca perde ve baloncuk eski rakamda kalıyordu. Artık [Finance]
+     * görüntüsünden beslenir: dosya okumaz, yazımda kendiliğinden yenilenir ([financeChanged]).
+     */
     private fun todayLine(now: Long): String {
-        if (now - todayAt > 30_000 || todayCache.isEmpty()) {
-            todayAt = now
-            todayCache = try {
-                val d = Reports.today(this)
-                cover?.totals = d
-                cover?.week = Reports.week(this)
-                // Günlük hedef: elle verilmediyse ilk seferde geçmişten otomatik çıkarılır
-                if (prefs.effectiveDailyTarget <= 0f && !autoTargetTried) { autoTargetTried = true; Reports.updateAutoTarget(this) }
-                val target = prefs.effectiveDailyTarget
-                cover?.target = target.toDouble()
-                cover?.weekDays = try {
-                    val ws = Reports.weekStart(); val now2 = System.currentTimeMillis()
-                    Reports.daily(this, ws, 7).mapIndexed { i, t -> if (ws + i * 86_400_000L > now2) null else t.net }
-                } catch (_: Exception) { emptyList() }
-                bubble?.setProgress(if (target > 0f) (d.net / target).toFloat() else null)
-                bubble?.setNet(if (prefs.coverStyle == "gizli") "" else Earnings.money(d.net))
-                "Bugün ${Earnings.money(d.net)} net · ${d.jobsDone} iş"
-            } catch (_: Exception) { "" }
+        val f = Finance.snapshot(this) ?: return todayCache
+        if (f.at != todayAt) {
+            todayAt = f.at
+            val d = f.today
+            cover?.totals = d
+            cover?.week = f.week
+            cover?.target = f.target
+            cover?.weekDays = f.weekDays
+            bubble?.setProgress(f.day.progress)
+            bubble?.setNet(if (prefs.coverStyle == "gizli") "" else Earnings.money(d.net))
+            todayCache = "Bugün ${Earnings.money(d.net)} net · ${d.jobsDone} iş"
         }
         return todayCache
     }
+
+    /** Kazanç görüntüsü yenilendi: perde ve baloncuk beklemeden yeni rakamı alır. */
+    private val financeChanged: () -> Unit = { try { todayLine(System.currentTimeMillis()); scheduleCover() } catch (_: Throwable) {} }
 
     private fun userAccept() {
         lastUserTouchAt = System.currentTimeMillis()
@@ -7420,6 +7421,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        Finance.removeListener(financeChanged)
         try { (getSystemService(CAMERA_SERVICE) as CameraManager).unregisterAvailabilityCallback(cameraWatch) } catch (_: Exception) {}
         Car.unwatch(this)
         Car.onChange = null

@@ -10,7 +10,15 @@ package com.hakan.tagasistan
  *  - Gelen para: "... hesabınıza ... adlı göndericiden/kişiden ... TL ... gelmiştir / yapıldı" gibi.
  */
 object BankParser {
-    enum class Type { IN, OUT_CARD, OUT_TRANSFER, OWN_DEPOSIT, UNKNOWN }
+    enum class Type { IN, OUT_CARD, OUT_TRANSFER, OWN_DEPOSIT, REFUND, UNKNOWN }
+
+    // 18.12 kaydı (v0.9.79 taraması): kart iadesi "gelen para" sayılıp tutarı tutan işe havale diye eşleşebiliyordu.
+    // İade ayrı türdür: yolcu ödemesi sayılmaz, işle eşleşmez.
+    private val refundRe = Regex("""(?<!\p{L})iade""")
+    private val cardWords = listOf("harcama", "firmasında", "kart", "encard", "üye işyeri", "işyerinden", "alışveriş")
+
+    /** Kart iadesi mi: "iade" sözü + kart / harcama / işyeri bağlamı (gönderenin adında "iade" geçmesi yetmez). */
+    fun isRefund(low: String): Boolean = refundRe.containsMatchIn(low) && cardWords.any { low.contains(it) }
 
     data class Tx(val type: Type, val amount: Double?, val party: String?)
 
@@ -55,9 +63,9 @@ object BankParser {
         val low = raw.lowercase(tr)
         val amount = amount(raw)
 
+        if (isRefund(low)) return Tx(Type.REFUND, amount, merchant(raw))
         // Kart harcaması (Encard ile ... firmasında ... harcama yapıldı)
         if (low.contains("harcama") || (low.contains("firmasında") && low.contains("kart"))) {
-            if (low.contains("iade")) return Tx(Type.IN, amount, merchant(raw))
             return Tx(Type.OUT_CARD, amount, merchant(raw))
         }
         // ATM'den kendi hesabına para yatırma: yolcu ödemesi değildir

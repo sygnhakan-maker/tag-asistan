@@ -42,6 +42,6 @@ object Payments {
         else o.remove(job.toString())
         Store.writeObj(ctx, CASH_FILE, o)
         Recorder.log(ctx, "ÖDEME", (if (on) "Nakit alındı" else "Nakit işareti kaldırıldı") +
-            " · ₺${amount?.toInt() ?: "?"} · iş ${java.text.SimpleDateFormat("HH:mm", java.util.Locale("tr", "TR")).format(java.util.Date(job))}")
+            " · ₺${amount?.let { Math.round(it) } ?: "?"} · iş ${java.text.SimpleDateFormat("HH:mm", java.util.Locale("tr", "TR")).format(java.util.Date(job))}")
     }
 }

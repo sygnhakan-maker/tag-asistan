@@ -11,7 +11,8 @@ import org.json.JSONObject
  * Ödenen her şey burada birer harcama satırıdır: sürücünün elle girdikleri (yakıt alımı, Martı paketi,
  * diğer) + Enpara kartından yakalananlar; vardiya ya da asistan kapalıyken girilenler de yazılır.
  * Kazanç tablosunda ([Earnings]) yakıt alımı gider değildir (yakıt km üzerinden, yakıldıkça düşer),
- * haftalık paket yedi güne bölünür, öbür satırlar ödendiği dönemin gideridir.
+ * haftalık paket yedi güne bölünür, öbür satırlardan İŞ gideri olanlar ödendiği dönemin gideridir; kişisel
+ * harcamalar (karttan yakalanan market vb.) ödenenlerde görünür ama neti düşürmez ([isBusiness]).
  */
 object Expenses {
     val CATEGORIES = listOf("Yemek", "Kahve", "Market", "Otopark", "Köprü/Otoyol", "Yakıt", "Martı", "Transfer", "Diğer")
@@ -38,10 +39,11 @@ object Expenses {
 
     /**
      * Banka bildirimini inceler ([BankParser]).
-     *  - Kart harcaması → gider olarak kaydedilir (vardiya kapalı olsa da: Enpara hesabı yalnız iş için kullanılıyor).
+     *  - Kart harcaması → harcama olarak kaydedilir (vardiya kapalı olsa da). Yakıt ve Martı iş gideridir; öbürleri
+     *    kişisel sayılır, neti düşürmez ([isBusiness]). Kart iadesi ödeme sayılmaz.
      *    Martı'ya yapılan ödeme bilinen bir paket fiyatını tutuyorsa paket o türle kendiliğinden başlar.
      *  - Gelen para → kaydedilir ve son işlerden aynı tutarlısıyla eşleştirilir (havale ile ödendi).
-     *  - Giden transfer → gider olarak kaydedilir ("Transfer"; şahsiyse Giderler'den silinir).
+     *  - Giden transfer → harcama olarak kaydedilir ("Transfer"; kişisel sayılır, iş içinse Giderler'den işaretlenir).
      * Sesli söylenecek kısa bir cümle döner (yoksa null).
      */
     fun fromBankNotification(ctx: Context, pkg: String, raw: String): String? {
@@ -61,11 +63,15 @@ object Expenses {
                 return if (job != null) {
                     Store.append(ctx, PAYMENTS, JSONObject().put("t", now).put("amount", amount)
                         .put("job", job).put("from", tx.party ?: ""))
-                    Recorder.log(ctx, "PARA GELDİ", "₺$amount$who · ${timeOf(job)} işinin ödemesi (havale)")
-                    "${amount.toInt()} lira geldi. İşin ödemesi."
+                    // 18.12 kaydı (v0.9.79 taraması): ₺255 havale ₺254 işe eşleşince 1 TL bahşiş yalnız toplamda vardı;
+                    // iş kaydında görünmediği için iş listesi 1384, brüt 1385 çıkıyordu. Bahşiş işin kaydına yazılır, söylenir.
+                    val tip = markPaid(ctx, job, amount)
+                    Recorder.log(ctx, "PARA GELDİ", "₺$amount$who · ${timeOf(job)} işinin ödemesi (havale)" +
+                        (if (tip > 0) " · bahşiş ₺$tip" else ""))
+                    incomeSpeech(amount, true, tip)
                 } else {
                     Recorder.log(ctx, "PARA GELDİ", "₺$amount$who · bir işle eşleşmedi")
-                    "${amount.toInt()} lira geldi."
+                    incomeSpeech(amount, false, 0.0)
                 }
             }
             BankParser.Type.OUT_CARD -> {
@@ -73,6 +79,8 @@ object Expenses {
                 val note = tx.party ?: raw.take(120)
                 // v0.9.33: Enpara'dan gelen her harcama iş harcamasıdır, vardiya kapalıyken de kaydedilir
                 // (15.12 14:25: vardiyadan önceki ₺270 market harcaması kaydedilmemiş, elle girilmişti)
+                // 18.12 kaydı: yazılır ama yalnız yakıt ve Martı iş gideridir; karttan gelen öbür harcama kişisel sayılır,
+                // neti düşürmez (sürücü Giderler'de "İş gideri yap" derse düşer) ([isBusiness])
                 val cat = categorize(note)
                 add(ctx, amount, cat, note.take(120), "banka")
                 if (cat == "Martı") autoPackage(ctx, amount)
@@ -81,6 +89,11 @@ object Expenses {
             BankParser.Type.OUT_TRANSFER -> {
                 if (amount == null) { Recorder.log(ctx, "BANKA", "Giden transfer, tutar okunamadı: $raw"); return null }
                 add(ctx, amount, "Transfer", (tx.party ?: raw.take(120)).take(120), "banka")
+                return null
+            }
+            BankParser.Type.REFUND -> {
+                // 18.12 kaydı: kart iadesi yolcu ödemesi değildir; gelen paraya yazılmaz, işle eşleşmez
+                Recorder.log(ctx, "BANKA", "Kart iadesi: ₺${amount ?: "?"} (yolcu ödemesi sayılmadı)")
                 return null
             }
             BankParser.Type.OWN_DEPOSIT -> {
@@ -122,6 +135,62 @@ object Expenses {
         LateTransfer.match(amount, now, recent, paid)?.let { return it }
         return candidates.filter { (acc, fare) -> acc !in paid && kotlin.math.abs(fare - amount) <= 1.0 }
             .maxByOrNull { it.first }?.first
+    }
+
+    /** Gelen paranın sözü: "255 lira geldi. İşin ödemesi. 1 lira bahşiş." Tutar yuvarlanır, kuruşluysa kuruşuyla söylenir. */
+    fun incomeSpeech(amount: Double, matched: Boolean, tip: Double): String =
+        "${Earnings.spoken(amount)} geldi." + (if (matched) " İşin ödemesi." else "") +
+            (if (matched && tip >= 0.5) " ${Earnings.spoken(tip)} bahşiş." else "")
+
+    /**
+     * Havalesi eşleşen işin kaydına gelen tutarı ve bahşişi yazar (iş bitmiş ve kayıtlıysa); bahşişi döner.
+     * İş sürüyorsa kaydı henüz yoktur: bahşiş, iş kaydedilirken [Tracker] tarafından [tipFor] ile yazılır.
+     */
+    private fun markPaid(ctx: Context, job: Long, amount: Double): Double {
+        var tip = 0.0
+        var found = false
+        Store.update(ctx, Store.JOBS) { all ->
+            val j = all.lastOrNull { it.optLong("accepted") == job } ?: return@update false
+            found = true
+            tip = Earnings.tipOf(j.optDouble("passenger", 0.0), amount)
+            j.put("bankPaid", amount).put("tip", tip)
+            true
+        }
+        if (!found) Tracker.activeJob()?.let { (acc, fare) -> if (acc == job && fare != null) tip = Earnings.tipOf(fare, amount) }
+        return tip
+    }
+
+    /** İş kaydedilirken: bu işe daha önce eşleşmiş havale varsa (tutar, bahşiş); yoksa null. */
+    fun tipFor(ctx: Context, job: Long, owed: Double): Pair<Double, Double>? {
+        val got = Store.readAll(ctx, PAYMENTS).filter { it.optLong("job") == job }.sumOf { it.optDouble("amount", 0.0) }
+        return if (got > 0) got to Earnings.tipOf(owed, got) else null
+    }
+
+    private val BUSINESS_CATS = setOf(Earnings.FUEL_CAT, Earnings.PKG_CAT)
+
+    /**
+     * İş gideri mi (neti düşürür mü)? Yakıt ve Martı her zaman iş gideri. Sürücü işaretlediyse o ("biz");
+     * işaretlemediyse: elle girilen harcama iş gideri (sürücü bu uygulamaya iş için yazdı), karttan yakalanan öbür
+     * harcamalar ve giden transferler kişisel.
+     */
+    fun isBusiness(o: JSONObject): Boolean =
+        isBusiness(o.optString("category"), o.optString("source"), if (o.has("biz")) o.optBoolean("biz") else null)
+
+    /** [mark]: sürücünün işareti (yoksa null). */
+    fun isBusiness(category: String, source: String, mark: Boolean?): Boolean = when {
+        category in BUSINESS_CATS -> true
+        mark != null -> mark
+        else -> source != "banka"
+    }
+
+    /** Harcamayı iş gideri / kişisel olarak işaretler (iş gideri neti düşürür, kişisel düşürmez). */
+    fun setBusiness(ctx: Context, t: Long, amount: Double, business: Boolean): Boolean {
+        val ok = Store.update(ctx, FILE) { all ->
+            val o = all.firstOrNull { same(it, t, amount) } ?: return@update false
+            o.put("biz", business); true
+        }
+        if (ok) Recorder.log(ctx, "HARCAMA", "₺$amount · " + if (business) "iş gideri yapıldı (neti düşürür)" else "kişisel yapıldı (nete girmez)")
+        return ok
     }
 
     private fun timeOf(t: Long) = java.text.SimpleDateFormat("HH:mm", java.util.Locale("tr", "TR")).format(java.util.Date(t))

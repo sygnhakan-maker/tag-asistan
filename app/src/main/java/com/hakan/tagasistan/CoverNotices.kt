@@ -56,6 +56,7 @@ object CoverNotices {
         return when {
             tl == null -> "Yeni hesap hareketi"
             tx.type == BankParser.Type.IN || tx.type == BankParser.Type.OWN_DEPOSIT -> "$tl geldi"
+            tx.type == BankParser.Type.REFUND -> "$tl iade"
             tx.type == BankParser.Type.OUT_CARD -> "$tl harcama"
             tx.type == BankParser.Type.OUT_TRANSFER -> "$tl gönderildi"
             else -> "Yeni hesap hareketi"

@@ -82,6 +82,8 @@ object Backup {
         files.forEach { (n, b) -> File(dir, n).writeBytes(b) }
         // Yedek alınırken süren vardiya/iş geri gelmesin
         Store.delete(ctx, Store.LIVE)
+        // 18.12 kaydı: dosyalar dışarıdan değişti; bellekteki kazanç kayıtları ve görüntü geçersiz
+        Store.bumpAll(); Finance.clear()
         Expenses.resetMigration()
         Recorder.log(ctx, "YEDEK", "Yedek geri yüklendi: ${files.size} dosya")
         null

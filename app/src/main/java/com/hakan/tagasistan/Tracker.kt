@@ -355,6 +355,10 @@ object Tracker {
                 zoneAdd(ctx, cell, "net", net)
                 amortized = prefs.addJob(j.optDouble("passenger", 0.0), j.optDouble("bonus", 0.0), km)
             }
+            // 18.12 kaydı: iş sürerken eşleşen havalenin tutarı ve bahşişi işin kaydında görünür (liste toplamı = brüt)
+            if (!cancelled) try {
+                Expenses.tipFor(ctx, j.optLong("accepted"), j.optDouble("passenger", 0.0))?.let { (got, tip) -> j.put("bankPaid", got).put("tip", tip) }
+            } catch (_: Exception) {}
             Store.append(ctx, Store.JOBS, j)
             Recorder.log(ctx, "İŞ", j.toString())
         }
