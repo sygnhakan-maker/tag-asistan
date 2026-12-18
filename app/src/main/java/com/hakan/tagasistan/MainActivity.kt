@@ -1579,9 +1579,9 @@ class MainActivity : Activity() {
                     1 -> nav(j.drop)
                     2 -> try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Portfolio.waLink(j.phone, "")))) } catch (_: Exception) { toast("WhatsApp açılamadı") }
                     else -> {
-                        prefs.subJob = ""
+                        // v0.9.85: perdedeki "İşi bitir" ile aynı işlev ([MartiAccessibilityService.finishSubJob])
                         val svc = MartiAccessibilityService.instance
-                        if (svc != null) svc.subJobEnded("sürücü kapattı") else prefs.subBusySet = false
+                        if (svc != null) svc.finishSubJob("sürücü kapattı") else { prefs.subJob = ""; prefs.subBusySet = false }
                         showTab(0)
                     }
                 }

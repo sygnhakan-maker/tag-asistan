@@ -977,4 +977,234 @@ class ScreenTest {
         listOf(9.0, 18.0, 27.0).forEach { v -> c4.addView(Charts.ScaleBar(ctx).apply { set(v, 15.0, 22.0) }) }
         assertPainted(draw(col, "rapor_grafikleri", 786))
     }
+
+    // ------------------------------------------------------------ v0.9.85 perdenin üst katmanı: mesaj, QR, işi bitir
+
+    private fun talk(sent: ArrayList<String>, retried: ArrayList<Long>, seen: IntArray, calls: IntArray, msgs: List<CoverChat.Msg>, unread: Int) =
+        CoverChat.Talk("Deneme Y.", "alışa 3 dk", msgs, unread, seenAt = 1_500L,
+            send = { t, _ -> sent += t }, retry = { m -> retried += m.id }, seen = { seen[0]++ }, call = { calls[0]++ })
+
+    private val talkMsgs = listOf(
+        CoverChat.Msg(1, CoverChat.From.AUTO, "Merhaba, sürücünüzüm. 4 dakikaya alış noktasındayım.", 1_000L, why = "kabul"),
+        CoverChat.Msg(2, CoverChat.From.PASSENGER, "Tamam, eczanenin önündeyim", 2_000L),
+        CoverChat.Msg(3, CoverChat.From.PASSENGER, "Mavi montluyum, köşede bekliyorum", 3_000L),
+        CoverChat.Msg(4, CoverChat.From.DRIVER, "Geliyorum", 4_000L, CoverChat.Status.SENDING),
+        CoverChat.Msg(5, CoverChat.From.DRIVER, "Konumdayım", 5_000L, CoverChat.Status.FAILED),
+    )
+
+    private fun jobShortcuts(open: () -> Unit, unread: Int) = listOf(
+        Cover.Btn("Yol tarifi", Ico.Kind.NAV) {},
+        Cover.Btn("Mesaj", Ico.Kind.CHAT, badge = unread, quiet = true) { open() },
+        Cover.Btn("Adresteyim", Ico.Kind.KEYPAD, Cover.GREEN) {},
+        Cover.Btn("Ara", Ico.Kind.PHONE, tucked = true) {},
+        Cover.Btn("Harita", Ico.Kind.PIN, tucked = true) {},
+        Cover.Btn("QR", Ico.Kind.QR, quiet = true, tucked = true) {},
+    )
+
+    /** Dock sırasındaki yuvarlak düğmelerin adları (soldan sağa). */
+    private fun dockLabels(root: View): List<String> {
+        val gizle = find(root) { it.contentDescription == "Perdeyi gizle" || it.contentDescription == "Perdeyi göster" }!!
+        val row = gizle.parent as android.view.ViewGroup
+        return (0 until row.childCount).map { row.getChildAt(it).contentDescription.toString() }
+    }
+
+    /** Perde 900 ms'den eskiymiş gibi: yeni gelen perdede dokunuş koruması testte beklenmesin. */
+    private fun shownLongAgo(c: Cover) {
+        val f = Cover::class.java.getDeclaredField("shownAt"); f.isAccessible = true; f.setLong(c, 0L)
+        val b = Cover::class.java.getDeclaredField("buttonsChangedAt"); b.isAccessible = true; b.setLong(c, 0L)
+    }
+
+    @Test fun perdeMesajPaneli() {
+        Prefs(ctx).coverStyle = "karisim"
+        val sent = ArrayList<String>(); val retried = ArrayList<Long>(); val seen = IntArray(1); val calls = IntArray(1)
+        val c = cover()
+        fun state(unread: Int) = pickupState.copy(shortcuts = jobShortcuts({ c.openMessages() }, unread),
+            talk = talk(sent, retried, seen, calls, talkMsgs, unread))
+        c.render(state(2))
+        draw(c.rootForTest, "perde_mesaj_dugme", 786, 1704)
+        // İş sürerken sıra: Tarif, Mesaj (rozetli), Gizle, Diğer; Ara ve Harita yalnız "Diğer"de
+        assertEquals(listOf("Yol tarifi", "Mesaj · 2 yeni", "Perdeyi gizle", "Diğer işlemler"), dockLabels(c.mixForTest))
+        assertTrue("rozet yok", find(c.mixForTest) { (it as? android.widget.TextView)?.text?.toString() == "2" && it.height > 0 } != null)
+        assertEquals(CoverSheet.Mode.NONE, c.sheetMode)
+        shownLongAgo(c)
+        find(c.mixForTest) { it.contentDescription == "Mesaj · 2 yeni" }!!.performClick()
+        ShadowLooper.idleMainLooper()
+        assertEquals(CoverSheet.Mode.MSG, c.sheetMode)
+        assertEquals("panel açılınca okundu sayılmadı", 1, seen[0])
+        assertPainted(draw(c.rootForTest, "perde_mesaj_paneli", 786, 1704))
+        val sh = c.sheetsForTest.messagesForTest
+        fun texts() = all(sh) { it is android.widget.TextView && shown(it, sh) }.map { (it as android.widget.TextView).text.toString() }
+        assertTrue("ad başlıkta yok", "Deneme Y." in texts())
+        assertTrue("alt satır", "Yolcu · alışa 3 dk · 2 yeni mesaj" in texts())
+        assertTrue("otomatik rozeti yok", "otomatik" in texts())
+        assertTrue("yeni ayracı yok", "YENİ" in texts())
+        assertTrue("otomatik mesajın tam metni yok", talkMsgs[0].text in texts())
+        assertTrue("gönderiliyor yok", CoverChat.SENDING in texts())
+        assertTrue("gönderilemedi yok", CoverChat.FAILED in texts())
+        // Panel perdenin üstünde: saat ve halka görünür kalsın diye üstten 160 dp açık
+        val dn = ctx.resources.displayMetrics.density
+        assertTrue("panel üstte yer bırakmadı", topIn(sh, c.rootForTest) >= (CoverSheet.PEEK_DP * dn).toInt())
+        // Yolcu solda, sürücü sağda
+        val left = find(sh) { it.contentDescription == "Yolcu: Tamam, eczanenin önündeyim" }!!
+        val right = find(sh) { it.contentDescription?.startsWith("Sen: Geliyorum") == true }!!
+        assertTrue("yolcu solda değil", left.left < sh.width / 4)
+        assertTrue("sürücü sağda değil", right.right > left.right && right.left > left.left)
+        // Dört hazır yanıt 56 dp, yazı alanı ve Gönder 56 dp
+        val quick = all(sh) { it.contentDescription?.startsWith("Hazır yanıt: ") == true }
+        assertEquals(4, quick.size)
+        assertTrue("hazır yanıt 56 dp değil", quick.all { it.height >= (56 * dn).toInt() })
+        assertTrue("gönder 56 dp değil", find(sh) { it.contentDescription == "Gönder" }!!.let { it.height >= (56 * dn).toInt() && it.width >= (56 * dn).toInt() })
+        assertTrue("yazı alanı 56 dp değil", c.sheetsForTest.inputForTest.height >= (56 * dn).toInt())
+        // Hazır yanıt tek dokunuşla gider; yazılan da Gönder ile
+        quick[0].performClick()
+        assertEquals(listOf("Geliyorum"), sent)
+        ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.SECONDS)
+        Thread.sleep(850)
+        c.sheetsForTest.inputForTest.setText("  Kapının önündeyim ")
+        find(sh) { it.contentDescription == "Gönder" }!!.performClick()
+        assertEquals(listOf("Geliyorum", "Kapının önündeyim"), sent)
+        assertEquals("gönderince yazı alanı boşalmadı", "", c.sheetsForTest.inputForTest.text.toString())
+        // Gönderilemeyen mesaja dokununca yeniden denenir
+        find(sh) { it.contentDescription == "Gönderilemedi: yeniden denemek için dokun" }!!.performClick()
+        assertEquals(listOf(5L), retried)
+        // Başlıktaki Ara: panel kapanır, arama istenir
+        find(sh) { it.contentDescription == "Yolcuyu ara" }!!.performClick()
+        assertEquals(1, calls[0])
+        assertEquals(CoverSheet.Mode.NONE, c.sheetMode)
+        // İş bitince (yazışma yok) açık panel kapanır
+        c.openMessages(); assertEquals(CoverSheet.Mode.MSG, c.sheetMode)
+        c.render(idleState)
+        assertEquals(CoverSheet.Mode.NONE, c.sheetMode)
+        // İş yokken Mesaj açılmaz
+        c.openMessages(); assertEquals(CoverSheet.Mode.NONE, c.sheetMode)
+    }
+
+    @Test fun perdeMesajPaneliGizli() {
+        Prefs(ctx).coverStyle = "gizli"
+        try {
+            val sent = ArrayList<String>(); val retried = ArrayList<Long>(); val seen = IntArray(1); val calls = IntArray(1)
+            val c = cover()
+            c.render(pickupState.copy(shortcuts = jobShortcuts({ c.openMessages() }, 2), talk = talk(sent, retried, seen, calls, talkMsgs, 2)))
+            draw(c.rootForTest, "perde_gizli_mesaj_dugme", 786, 1704)
+            assertEquals(listOf("Yol tarifi", "Mesaj · 2 yeni", "Perdeyi göster", "Diğer işlemler"), dockLabels(c.privacyForTest))
+            c.openMessages()
+            ShadowLooper.idleMainLooper()
+            assertPainted(draw(c.rootForTest, "perde_gizli_mesaj_paneli", 786, 1704))
+            val sh = c.sheetsForTest.messagesForTest
+            fun texts() = all(sh) { it is android.widget.TextView && shown(it, sh) }.map { (it as android.widget.TextView).text.toString() }
+            assertTrue("başlık Mesajlar değil", "Mesajlar" in texts())
+            assertTrue("alt satır baş harf değil", "D. · 2 yeni" in texts())
+            assertTrue("yolcunun adı gizli modda görünüyor", texts().none { it.contains("Deneme") })
+            assertTrue("otomatik mesaj özet değil", "Karşılama gönderildi" in texts())
+            assertTrue("otomatik mesajın metni açık", talkMsgs[0].text !in texts())
+            assertTrue("yolcunun yazdığı görünmüyor", "Tamam, eczanenin önündeyim" in texts())
+            // Özete dokununca tam metin
+            find(sh) { it.contentDescription?.startsWith("Karşılama gönderildi") == true }!!.performClick()
+            draw(c.rootForTest, "perde_gizli_mesaj_acik", 786, 1704)
+            assertTrue("dokununca tam metin açılmadı", talkMsgs[0].text in texts())
+        } finally { Prefs(ctx).coverStyle = "klasik" }
+    }
+
+    @Test fun perdeQr() {
+        Prefs(ctx).coverStyle = "karisim"
+        val p = Prefs(ctx)
+        val c = cover()
+        c.render(idleState.copy(big = "Müsait", shortcuts = listOf(
+            Cover.Btn("Mola ver", Ico.Kind.CUP, Cover.YELLOW) {},
+            Cover.Btn("QR", Ico.Kind.QR, quiet = true) { c.openQr() }, Cover.Btn("Harita", Ico.Kind.PIN) {})))
+        draw(c.rootForTest, "perde_qr_dugme", 786, 1704)
+        // Beklerken QR kısayol sırasında
+        assertEquals(listOf("QR", "Harita", "Perdeyi gizle"), dockLabels(c.mixForTest))
+        shownLongAgo(c)
+        // Numara yazılmadıysa kod yerine ne yapılacağı yazılır
+        p.waNumber = ""
+        find(c.mixForTest) { it.contentDescription == "QR" }!!.performClick()
+        assertEquals(CoverSheet.Mode.QR, c.sheetMode)
+        val card = c.sheetsForTest.qrForTest
+        draw(c.rootForTest, "perde_qr_yok", 786, 1704)
+        assertTrue("kod yokken resim görünüyor", find(card) { it.contentDescription == "QR kod" }!!.visibility == View.GONE)
+        find(card) { it.contentDescription == "QR kodu kapat" }!!.performClick()
+        assertEquals(CoverSheet.Mode.NONE, c.sheetMode)
+        try {
+            p.waNumber = "905000000000"
+            c.openQr()
+            assertEquals(CoverSheet.Mode.QR, c.sheetMode)
+            val bmp = draw(c.rootForTest, "perde_qr", 786, 1704)
+            assertPainted(bmp)
+            val img = find(card) { it.contentDescription == "QR kod" }!! as android.widget.ImageView
+            assertTrue("QR resmi yok", img.visibility == View.VISIBLE && img.drawable != null && img.width > 0)
+            // Kodun zemini beyaz, kareleri siyah (okuyucular için): kartın içinde ikisi de var
+            var white = 0; var black = 0
+            val x0 = (bmp.width - img.width) / 2
+            val y0 = topIn(img, c.rootForTest)
+            for (y in y0 until y0 + img.height step 3) for (x in x0 until x0 + img.width step 3) {
+                val px = bmp.getPixel(x, y)
+                if (px == android.graphics.Color.WHITE) white++ else if (px == android.graphics.Color.BLACK) black++
+            }
+            assertTrue("QR beyaz zeminli değil ($white beyaz, $black siyah)", white > 500 && black > 200)
+            // Teklif gelince kart kapanır
+            c.render(offerState(Verdict.Level.GOOD, 402.0, 25.4, null))
+            assertEquals(CoverSheet.Mode.NONE, c.sheetMode)
+            // Gizli modda da açılır; numara yazılmaz
+            p.coverStyle = "gizli"
+            c.render(idleState.copy(big = "Meşgul"))
+            c.openQr()
+            assertEquals(CoverSheet.Mode.QR, c.sheetMode)
+            draw(c.rootForTest, "perde_gizli_qr", 786, 1704)
+            assertTrue("gizli modda numara yazıyor", all(card) { it is android.widget.TextView && it.visibility == View.VISIBLE }
+                .none { (it as android.widget.TextView).text.contains("500") })
+        } finally { p.waNumber = ""; p.coverStyle = "klasik" }
+    }
+
+    @Test fun perdeAboneIsiBitir() {
+        Prefs(ctx).coverStyle = "karisim"
+        var finished = 0
+        val c = cover()
+        val j = SubReply.Job("905000000000", "Abone", SubReply.Place(41.0, 29.0, "Alış yeri"), SubReply.Place(41.1, 29.1, "Varış yeri"), 350, 0L)
+        val st = Cover.State(caption = CoverJob.CAPTION, big = j.name, lines = CoverJob.lines(j), shortcuts = listOf(
+            Cover.Btn(CoverJob.FINISH, Ico.Kind.CHECK, Cover.GREEN, quiet = true) { c.confirm("Abone işi bitiriliyor") { finished++ } },
+            Cover.Btn("Alışa rota", Ico.Kind.NAV) {}, Cover.Btn("Varışa rota", Ico.Kind.PIN) {},
+            Cover.Btn("Müsait ol", Ico.Kind.WHEEL, Cover.GREEN, tucked = true) {},
+            Cover.Btn("QR", Ico.Kind.QR, quiet = true, tucked = true) {},
+        ))
+        c.render(st)
+        assertPainted(draw(c.rootForTest, "perde_abone_isi", 786, 1704))
+        // Abone işi yolculuk kartı dilinde: başlık, alış, varış, tutar; ana düğme "İşi bitir" 64 dp
+        fun texts() = all(c.mixForTest) { it is android.widget.TextView && shown(it, c.mixForTest) }.map { (it as android.widget.TextView).text.toString() }
+        assertTrue("başlık yok", "ABONE İŞİ" in texts())
+        assertTrue("alış yok", "Alış yeri" in texts()); assertTrue("varış yok", "Varış yeri" in texts())
+        assertTrue("tutar yok", "₺350" in texts())
+        val dn = ctx.resources.displayMetrics.density
+        val main = find(c.mixForTest) { it.contentDescription == CoverJob.FINISH }!!
+        assertTrue("ana düğme 64 dp değil", main.height >= (CoverGlass.MAIN_H * dn).toInt() && main.width > c.mixForTest.width / 2)
+        assertEquals(listOf("Alışa rota", "Varışa rota", "Perdeyi gizle", "Diğer işlemler"), dockLabels(c.mixForTest))
+        shownLongAgo(c)
+        // Dokununca hemen bitmez: 1,5 sn vazgeçme şeridi; Vazgeç'e basınca iş açık kalır
+        main.performClick()
+        assertEquals(CoverSheet.Mode.CONFIRM, c.sheetMode)
+        assertEquals(0, finished)
+        val box = c.sheetsForTest.confirmForTest
+        // Looper'ı yürütmeden ölç (yürütülürse animasyon saati ilerletir, vazgeçme süresi dolar)
+        c.rootForTest.measure(View.MeasureSpec.makeMeasureSpec(786, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1704, View.MeasureSpec.EXACTLY))
+        c.rootForTest.layout(0, 0, 786, 1704)
+        val cancel = find(box) { it.contentDescription == "Vazgeç" }!!
+        assertTrue("Vazgeç 64 dp değil", cancel.height >= (64 * dn).toInt())
+        cancel.performClick()
+        assertEquals(CoverSheet.Mode.NONE, c.sheetMode)
+        c.sheetsForTest.fireConfirmForTest()
+        assertEquals("vazgeçilen iş bitti", 0, finished)
+        // Süre dolunca aynı işlev bir kez çağrılır
+        main.performClick()
+        assertEquals(CoverSheet.Mode.CONFIRM, c.sheetMode)
+        c.render(st)   // durum yenilense de şerit sürer
+        assertEquals(CoverSheet.Mode.CONFIRM, c.sheetMode)
+        // (çizim sırasında animasyon saati ilerletir; süre burada dolabilir, işlev yine bir kez çağrılır)
+        assertPainted(draw(c.rootForTest, "perde_abone_vazgec", 786, 1704))
+        c.sheetsForTest.fireConfirmForTest()
+        assertEquals(1, finished)
+        assertEquals(CoverSheet.Mode.NONE, c.sheetMode)
+        c.sheetsForTest.fireConfirmForTest()
+        assertEquals(1, finished)
+        Prefs(ctx).coverStyle = "klasik"
+    }
 }

@@ -589,7 +589,7 @@ class CoverMix(
         val plan = CoverNotices.plan(notices, phaseOf(s))
         val sig = listOf(s.cancelPicking, s.caption, s.big, s.bigColor, s.lines, s.note, s.headNote, s.verdict, s.pay, s.payColor, s.chat, s.extra,
             s.glance?.copy(countdown = null), s.idle, s.stats, s.eta, s.etaUnit, s.progress?.let { (it * 100).toInt() }, s.legs, s.today,
-            s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color },
+            s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color + "/" + it.badge + it.tucked },
             day, s.live, tone,
             plan.sig(now)).joinToString("|")
         if (sig != lastSig) {
@@ -709,7 +709,8 @@ class CoverMix(
         }
 
         // --- eylemler (yalnız düğmeler değiştiyse yeniden kurulur: geri sayım sürerken düğme yerinde kalır)
-        val dockSig = listOf(offer, pick, s.idle, inCar(s), s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color }).joinToString("|")
+        val dockSig = listOf(offer, pick, s.idle, inCar(s), s.cardButtons.map { it.label + it.color },
+            s.shortcuts.map { it.label + it.color + "/" + it.badge + it.tucked }).joinToString("|")
         if (dockSig != lastDock) { lastDock = dockSig; buildDock(s, offer) }
         else actions = (s.shortcuts + s.cardButtons).associateBy { it.label + it.color }
     }
@@ -936,7 +937,10 @@ class CoverMix(
     private fun roundFor(b: Cover.Btn): View {
         val tint = when (b.color) { Cover.GREEN, Cover.YELLOW, Cover.RED -> Cover.softTone(b.color); else -> Ui.FG }
         val tone = when (b.color) { Cover.GREEN -> Ui.SUCCESS; Cover.YELLOW -> Ui.WARNING; Cover.RED -> Ui.DANGER; else -> null }
-        return g.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), tone, desc = b.label, tint = tint) { v -> tap(v, b) }
+        // Okunmamış mesaj varken düğme hafif vurgu tonunda ve sayı rozetli
+        val unread = b.badge > 0
+        return g.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), if (unread) Ui.ACCENT else tone,
+            desc = b.label + if (unread) " · ${b.badge} yeni" else "", tint = if (unread) Color.rgb(0xC4, 0xE2, 0xFF) else tint, badge = b.badge) { v -> tap(v, b) }
     }
 
     private fun buildDock(s: Cover.State, offer: Boolean) {
@@ -949,7 +953,7 @@ class CoverMix(
         if (s.cancelPicking) {
             // Sebepler kartta alt alta; altta yalnız kısayollar
             shown += s.cardButtons
-            s.shortcuts.filterNot { isRare(it) }.take(3).forEach { shown += it; rounds += roundFor(it) }
+            s.shortcuts.filterNot { isRare(it) || it.tucked }.take(3).forEach { shown += it; rounds += roundFor(it) }
         } else if (offer) {
             val acc = s.cardButtons.firstOrNull { it.color == Cover.GREEN }
             val rej = s.cardButtons.firstOrNull { it !== acc }
@@ -961,12 +965,13 @@ class CoverMix(
             s.cardButtons.filter { it !== acc && it !== rej }.take(3).forEach { shown += it; rounds += roundFor(it) }
         } else {
             val all = s.shortcuts + s.cardButtons
-            val common = all.filterNot { isRare(it) }
+            val common = all.filterNot { isRare(it) || it.tucked }
             val primary = common.firstOrNull { it.color == Cover.GREEN } ?: common.firstOrNull { it.color == Cover.YELLOW }
             if (primary != null) shown += primary
             // Yolcu araçtayken asıl düğme çerçeveli kalır (taslak 3: yolcunun gözüne renkli alan girmesin)
             if (primary != null) primaryBox.addView(bigBtn(primary, !s.idle && !inCar(s), false), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, h))
             // Renkli (önemli) düğmeler öne; üçten fazlası "Diğer"de
+            // v0.9.85: iş sürerken sıra Tarif, Mesaj, Gizle, Diğer; Ara mesaj panelinin başlığında ve "Diğer"de ([Cover.Btn.tucked])
             common.filter { it !== primary }.sortedByDescending { it.color == Cover.GREEN || it.color == Cover.YELLOW }.take(3).forEach { shown += it; rounds += roundFor(it) }
             // v0.9.85: Gizli moda geçişin TEK yolu (seçim kalıcı; geri dönüş gizli perdedeki "Göster")
             rounds += g.roundBtn(Ico.Kind.LOCK, "Gizle", desc = "Perdeyi gizle") { onPrivacy() }

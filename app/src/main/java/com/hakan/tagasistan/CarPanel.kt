@@ -99,7 +99,11 @@ object CarPanel {
         // Kartın düğmeleri (teklifte Kabul et / Reddet) her zaman önce: yeşil bir kısayol (Meşgul ol) Reddet'in yerini almasın
         val card = s.cardButtons.filter { it.label != "İşi iptal et" }.sortedByDescending { it.color == Cover.GREEN }
         val btns = (if (s.cancelPicking) s.cardButtons.filter { it.color == Cover.GREEN }
-            else card + s.shortcuts.filter { it.label != "Harita" && it.label != "İşi iptal et" }.sortedByDescending { it.color == Cover.GREEN })
+            // v0.9.85: perdenin kendi katmanını açan düğmeler (Mesaj, QR) araç ekranına çıkmaz. Perdede Ara "Diğer"e indi;
+            // araç ekranında yolcuya giderken eskisi gibi asıl düğmenin yanında kalır.
+            else card + s.shortcuts.filter { it.label != "Harita" && it.label != "İşi iptal et" && !it.quiet }
+                .sortedByDescending { it.label == "Ara" && s.caption.contains("Yolcuya", true) }
+                .sortedByDescending { it.color == Cover.GREEN })
             .take(2)
         return Info(
             caption = s.caption.ifBlank { "Durum" } + (if (s.headNote.isNotBlank()) " · ${s.headNote}" else ""),

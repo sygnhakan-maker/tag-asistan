@@ -160,6 +160,8 @@ class MartiAccessibilityService : AccessibilityService() {
     // v0.6.5: yolcuyla mesajlaşma, aramalar, WhatsApp
     private var callGuard: CallGuard? = null
     private val chatLog = ArrayList<String>()
+    /** v0.9.85 perdedeki mesaj panelinin yazışması (okunan yolcu mesajları, asistanın ve sürücünün gönderdikleri). */
+    private val panelChat = CoverChat.Log()
     private val seenMsgs = HashSet<String>()
     /** 17.12 kaydı: sohbetteki yazısız (yalnız saatli) satırlar ve yenisinin en son görüldüğü an (bkz. [BlankRow]). */
     private val seenBlankRows = HashSet<String>()
@@ -3084,13 +3086,15 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun enqueue(
         kind: JobQueue.Kind, why: String, text: String = "", chip: String? = null,
         front: Boolean = false, byDriver: Boolean = false, askedAt: Long = 0L,
+        /** Sürücünün öne aldığı iş süren akışı yarıda keser; panelden yazılan mesaj kesmez ([sendFromCover]). */
+        interrupt: Boolean = true,
     ): Boolean {
         if (phase == Tracker.Phase.NONE) return false
         val t = JobQueue.Task(kind, text, chip, why, byDriver, System.currentTimeMillis(), askedAt)
         // Sürücünün perdeden istediği iş bekletilmez: süren sıra işi yarıda kesilir (silinmez, başa geri konur),
         // sürücünün işi onun da önüne geçer.
         val run = queue.running
-        if (byDriver && front && run != null && !run.same(t) && runner.current == flowOf(run.kind)) runner.stop("yerine sürücünün istediği iş: $t")
+        if (byDriver && front && interrupt && run != null && !run.same(t) && runner.current == flowOf(run.kind)) runner.stop("yerine sürücünün istediği iş: $t")
         val ok = queue.add(t, front)
         queueLog(if (ok) "Eklendi: $t · bekleyen ${queue.size}" + (queue.running?.let { " · çalışan: $it" } ?: "")
             else "Zaten sırada: $t")
@@ -3152,7 +3156,10 @@ class MartiAccessibilityService : AccessibilityService() {
             return
         }
         pumpBlockedAt = 0L; pumpBlockLogged = false
-        val t = queue.take({ wanted(it) }) { queueLog("Düştü (artık gerekmiyor): $it") } ?: return
+        val t = queue.take({ wanted(it) }) {
+            queueLog("Düştü (artık gerekmiyor): $it")
+            if (it.kind == JobQueue.Kind.MSG && it.why == CoverChat.WHY_DRIVER) panelChat.failed(it.text)
+        } ?: return
         queueLog("Başlıyor: $t · bekleyen ${queue.size}")
         liveSince = System.currentTimeMillis()
         val f = when (t.kind) {
@@ -3173,6 +3180,11 @@ class MartiAccessibilityService : AccessibilityService() {
         // Araya acil iş girdi (kod, bitir, iptal…): yarım kalan iş silinmez. Gönderilemeyen mesaj da yeniden denenir.
         val interrupted = !ok && !t.done && phase != Tracker.Phase.NONE && (why.startsWith("yerine") || t.kind == JobQueue.Kind.MSG)
         val back = queue.finished(interrupted)
+        // v0.9.85: sürücünün panelden yazdığı mesaj gitmediyse (akış bitti, mesaj gönderilmedi) panelde "Gönderilemedi"
+        if (t.kind == JobQueue.Kind.MSG && t.why == CoverChat.WHY_DRIVER && !t.done && !back && panelChat.failed(t.text)) {
+            Recorder.log(this, "SOHBET", "Perdeden yazılan mesaj gönderilemedi: panelde 'Yeniden dene'")
+            scheduleCover()
+        }
         if (ok || t.done) CoverLive.stepOf(t.kind)?.let { liveDone += it }
         queueLog((if (ok) "Bitti: $t" else "Olmadı: $t · $why") + if (back) " · sıranın başına geri kondu" else "")
         // Mesaj üç denemede de gönderilemedi: yolcu habersiz kalmasın, cevap beklemeden aranır
@@ -3188,6 +3200,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun onJobTick() {
         val now = System.currentTimeMillis()
         trackDriverChat(now)
+        if (panelChat.expire(now)) scheduleCover()
         // Martı'yı sürücü kendi öne aldı mı (asistan az önce öne almadıysa): Haritalar hemen geri çekilmez
         val mTop = martiTop()
         if (mTop && !martiWasTop && now - martiLaunchAt > 4000) martiByUserAt = now
@@ -4613,6 +4626,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun clearConversation() {
         chatLog.clear(); seenMsgs.clear(); chatState.clear(); seenBlankRows.clear(); blankRowNewAt = 0L; nearTriggerAt = 0L; seenSystemRows.clear(); systemRowNewAt = 0L; blankRowAboveSystem = false
+        panelChat.clear()
         chatLeftAt = 0L; driverChatOn = false; chatSeenAt = 0L; typedByAssistant = ""
         lastPassengerMsgAt = 0L; chatHintAt = 0L; kabulSentAt = 0L; badgeCandidateAt = 0L; chatRowSeenAt = 0L
         cancelAskedAt = 0L; notifMsgReadAt.clear()
@@ -4624,7 +4638,116 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun addChat(who: String, text: String) {
         chatLog += "$who: ${text.replace("\n", " ").take(120)}"
         while (chatLog.size > 8) chatLog.removeAt(0)
+        // v0.9.85 mesaj paneli: aynı kayıt, kim yazdıysa onunla (sıradaki yolcunun mesajı bu işin yazışması değildir)
+        val now = System.currentTimeMillis()
+        when (who) {
+            "Yolcu" -> panelChat.passenger(text, now)
+            "Sen" -> {
+                val run = queue.running?.takeIf { it.kind == JobQueue.Kind.MSG }
+                panelChat.sent(text, now, run?.why ?: "", run?.takeIf { it.why == CoverChat.WHY_DRIVER }?.text)
+            }
+        }
         scheduleCover()
+    }
+
+    /**
+     * v0.9.85 perdedeki mesaj panelinden gönder: asistanın kendi mesaj sırasına girer (Martı sohbeti perdenin arkasında
+     * açılır, yazılır, gönderilir). Süren akış yarıda kesilmez; bekleyen otomatik işlerin önüne geçer.
+     */
+    private fun sendFromCover(text: String, chip: String?) {
+        val now = System.currentTimeMillis()
+        lastUserTouchAt = now
+        if (phase == Tracker.Phase.NONE) { tapNote("Mesaj gönderilemedi: süren iş yok", Cover.FB_FAIL, 4000); return }
+        val m = panelChat.outgoing(text, now, chip)
+        if (m == null) { liveNote("Zaten gönderiliyor"); return }
+        Recorder.log(this, "SOHBET", "Perdeden mesaj sıraya alındı (${m.text.length} harf)")
+        enqueue(JobQueue.Kind.MSG, CoverChat.WHY_DRIVER, text = m.text, chip = chip, front = true, byDriver = true, interrupt = false)
+        scheduleCover()
+    }
+
+    /** Panelde "Gönderilemedi · Yeniden dene": aynı mesaj yeniden sıraya girer. */
+    private fun retryFromCover(m: CoverChat.Msg) {
+        val now = System.currentTimeMillis()
+        lastUserTouchAt = now
+        val again = panelChat.retry(m.id, now) ?: return
+        if (phase == Tracker.Phase.NONE) { panelChat.failed(again.text); scheduleCover(); return }
+        Recorder.log(this, "SOHBET", "Perdeden mesaj yeniden deneniyor (${again.text.length} harf)")
+        enqueue(JobQueue.Kind.MSG, CoverChat.WHY_DRIVER, text = again.text, chip = again.chip, front = true, byDriver = true, interrupt = false)
+        scheduleCover()
+    }
+
+    /** Perdeye verilen yazışma ([Cover.State.talk]). */
+    private fun coverTalk(now: Long): CoverChat.Talk = CoverChat.Talk(
+        name = passengerName ?: "",
+        note = when (phase) {
+            Tracker.Phase.PICKUP -> if (arrived) "adrestesin" else etaMin()?.let { "alışa $it dk" } ?: ""
+            Tracker.Phase.DROPOFF -> "araçta"
+            else -> ""
+        },
+        msgs = panelChat.all(), unread = panelChat.unread(), seenAt = panelChat.seenAt,
+        send = { text, chip -> sendFromCover(text, chip) },
+        retry = { m -> retryFromCover(m) },
+        seen = { panelChat.seen(System.currentTimeMillis()); scheduleCover() },
+        call = { startCallNow() },
+    )
+
+    /** Kısayol sırasındaki "Mesaj": okunmamış sayısı rozette; paneli açar. [tucked]: yalnız "Diğer"de. */
+    private fun msgBtn(tucked: Boolean = false) = Cover.Btn("Mesaj", Ico.Kind.CHAT, badge = panelChat.unread(), quiet = true, tucked = tucked) {
+        lastUserTouchAt = System.currentTimeMillis()
+        cover?.openMessages()
+    }
+
+    /** Abone QR kodu (yolcu okutur, WhatsApp sürücünün numarasıyla açılır). */
+    private fun qrBtn(tucked: Boolean = false) = Cover.Btn("QR", Ico.Kind.QR, quiet = true, tucked = tucked) {
+        lastUserTouchAt = System.currentTimeMillis()
+        cover?.openQr()
+    }
+
+    /**
+     * v0.9.85 abone işini bitir: ana sayfadaki "İşi bitir" ile perdedeki düğme aynı işlevi çağırır. İş kapanır;
+     * Martı'yı bu iş için asistan Meşgul'e aldıysa yeniden Müsait'e alır ([subJobEnded]).
+     */
+    fun finishSubJob(why: String) {
+        prefs.subJob = ""
+        subJobEnded(why)
+        tapNote("Abone işi bitti", Cover.FB_OK, 4000)
+        refreshCover()
+    }
+
+    /** Abone işinin alışına / varışına Haritalar navigasyonu (ana sayfadaki "rota aç" ile aynı bağlantı). */
+    private fun subNav(p: SubReply.Place, what: String) {
+        val now = System.currentTimeMillis()
+        lastUserTouchAt = now; userMapsAt = now
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${p.lat},${p.lon}")).setPackage(MAPS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Recorder.log(this, "PORTFÖY", "Abone işi: $what rotası açılıyor")
+        } catch (e: Exception) {
+            Recorder.log(this, "PORTFÖY", "Abone işi: Haritalar açılamadı (${e.javaClass.simpleName})")
+            tapNote("Haritalar açılamadı", Cover.FB_FAIL, 4000)
+        }
+    }
+
+    /** Abone işi açıkken (Martı işi yokken) perde: yolculuk kartı dilinde iş kartı, ana düğme "İşi bitir". */
+    private fun subJobState(now: Long, today: String, extra: String, flowNote: String, status: Cover.Btn, mapsBtn: Cover.Btn): Cover.State? {
+        val j = CoverJob.open(prefs.subJob, now) ?: return null
+        return Cover.State(
+            caption = CoverJob.CAPTION,
+            big = j.name,
+            lines = CoverJob.lines(j),
+            note = flowNote,
+            shortcuts = listOf(
+                // Bitirmeden önce 1,5 sn vazgeçme şeridi (yanlış dokunuş işi kapatmasın)
+                Cover.Btn(CoverJob.FINISH, Ico.Kind.CHECK, Cover.GREEN, quiet = true) {
+                    lastUserTouchAt = System.currentTimeMillis()
+                    cover?.confirm("Abone işi bitiriliyor") { finishSubJob("sürücü perdeden bitirdi") }
+                },
+                Cover.Btn("Alışa rota", Ico.Kind.NAV) { subNav(j.pickup, "alış") },
+                Cover.Btn("Varışa rota", Ico.Kind.PIN) { subNav(j.drop, "varış") },
+                status.copy(tucked = true), qrBtn(tucked = true), mapsBtn.copy(tucked = true),
+            ),
+            today = today, extra = extra,
+        )
     }
 
     /** Kabulde yolcuya giden ilk mesaj (plaka/araç bilgisi yok; yolcu sorarsa yapay zekâ cevabında yazılır). */
@@ -6080,6 +6203,12 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun coverState(now: Long, top: String?): Cover.State {
+        val s = coverStateOf(now, top)
+        // v0.9.85: iş sürerken her ekranda (arama, iptal…) yazışma perdeyle gider; teklifte ve iş yokken panel yok
+        return if (phase != Tracker.Phase.NONE && s.talk == null && s.verdict.isBlank()) s.copy(talk = coverTalk(now)) else s
+    }
+
+    private fun coverStateOf(now: Long, top: String?): Cover.State {
         val today = todayLine(now)
         val queuedLine = if (queuedSet) "Sıradaki: " + listOfNotNull(
             queued?.offer?.fareTl?.let { "₺${it.roundToInt()}" }, queuedAddr.ifBlank { null }
@@ -6223,6 +6352,14 @@ class MartiAccessibilityService : AccessibilityService() {
         val pickupShort = MartiScreen.shortAddress(Nav.pickupAddr)
         // Adres yerine Martı'nın düğme yazısı okunduysa ("Yol tarifi") kartta adres diye gösterilmez
         val dropShort = MartiScreen.shortAddress(Nav.dropAddr).takeUnless { it.trim().equals("Yol tarifi", ignoreCase = true) } ?: ""
+        // Tek düğme: şu anki durumu gösterir, basınca diğerine geçer
+        val statusBtn = when (available) {
+            // Simge şimdiki durumu gösterir: yeşil direksiyon = çalışıyorsun, sarı fincan = dinleniyorsun
+            // v0.9.52: "Meşgul ol" → "Mola ver" (aynı eylem: Martı'da Meşgul); perdede asıl düğme, amber
+            true -> Cover.Btn("Mola ver", Ico.Kind.CUP, Cover.YELLOW) { startSetAvailable(false) }
+            false -> Cover.Btn("Müsait ol", Ico.Kind.WHEEL, Cover.GREEN) { startSetAvailable(true) }
+            null -> Cover.Btn("Müsait ol", Ico.Kind.WHEEL, Cover.GREEN) { startSetAvailable(true) }
+        }
         return when (phase) {
             Tracker.Phase.PICKUP -> Cover.State(
                 caption = "Yolcuya gidiyorsun",
@@ -6257,11 +6394,13 @@ class MartiAccessibilityService : AccessibilityService() {
                         else -> ""
                     }
                 },
+                // v0.9.85 sıra: Tarif, Mesaj (+ perdenin Gizle ve Diğer'i). Ara mesaj panelinin başlığına taşındı, "Diğer"de de durur.
                 shortcuts = listOf(
-                    Cover.Btn("Ara", Ico.Kind.PHONE) { startCallNow() },
                     Cover.Btn("Yol tarifi", Ico.Kind.NAV) { askRoute() },
+                    msgBtn(),
                     Cover.Btn(if (arrived) "Kod" else "Adresteyim", Ico.Kind.KEYPAD, Cover.GREEN) { onCodeButton() },
-                    mapsBtn,
+                    Cover.Btn("Ara", Ico.Kind.PHONE, tucked = true) { startCallNow() },
+                    mapsBtn.copy(tucked = true), qrBtn(tucked = true),
                 ),
                 today = today, extra = extra,
             )
@@ -6286,12 +6425,14 @@ class MartiAccessibilityService : AccessibilityService() {
                     // Çok durakta Bitir yoktur: sıradaki durağa varışı sürücü buradan onaylar
                     if (job.stop > 0) Cover.Btn("${job.stop}. durak", Ico.Kind.CHECK, Cover.GREEN) { startStopArrive() }
                     else Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) { startFinish() },
-                    Cover.Btn("Ara", Ico.Kind.PHONE) { startCallNow() },
-                    mapsBtn,
+                    // Yolcu araçtayken Mesaj yalnız okunmamış varsa sıraya çıkar (taslak 3: sessiz görünüm); yoksa "Diğer"de
+                    msgBtn(tucked = panelChat.unread() == 0),
+                    Cover.Btn("Ara", Ico.Kind.PHONE, tucked = true) { startCallNow() },
+                    mapsBtn.copy(tucked = true), qrBtn(tucked = true),
                 ),
                 today = today, extra = extra,
             )
-            Tracker.Phase.NONE -> Cover.State(
+            Tracker.Phase.NONE -> subJobState(now, today, extra, flowNote, statusBtn, mapsBtn) ?: Cover.State(
                 pay = recentEndedJob(now)?.let { "Son iş: " + payLine(it, lastEndedFare).first } ?: "",
                 payColor = recentEndedJob(now)?.let { payLine(it, lastEndedFare).second } ?: Cover.FG,
                 cardButtons = recentEndedJob(now)?.let { cashButtons(it, lastEndedFare) } ?: emptyList(),
@@ -6304,17 +6445,8 @@ class MartiAccessibilityService : AccessibilityService() {
                     null -> "Düğmeye basınca Müsait olursun"
                 }),
                 note = flowNote,
-                shortcuts = listOf(
-                    // Tek düğme: şu anki durumu gösterir, basınca diğerine geçer
-                    when (available) {
-                        // Simge şimdiki durumu gösterir: yeşil direksiyon = çalışıyorsun, sarı fincan = dinleniyorsun
-                        // v0.9.52: "Meşgul ol" → "Mola ver" (aynı eylem: Martı'da Meşgul); perdede asıl düğme, amber
-                        true -> Cover.Btn("Mola ver", Ico.Kind.CUP, Cover.YELLOW) { startSetAvailable(false) }
-                        false -> Cover.Btn("Müsait ol", Ico.Kind.WHEEL, Cover.GREEN) { startSetAvailable(true) }
-                        null -> Cover.Btn("Müsait ol", Ico.Kind.WHEEL, Cover.GREEN) { startSetAvailable(true) }
-                    },
-                    mapsBtn,
-                ),
+                // v0.9.85: beklerken kısayol sırasında QR (yolcu okutur, WhatsApp'tan yazar)
+                shortcuts = listOf(statusBtn, qrBtn(), mapsBtn),
                 today = today, extra = extra,
             )
         }

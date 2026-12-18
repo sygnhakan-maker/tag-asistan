@@ -355,7 +355,7 @@ class CoverPrivacy(
             offer -> CoverNotices.Phase.OFFER; s.idle -> CoverNotices.Phase.WAIT
             inCar -> CoverNotices.Phase.IN_CAR; else -> CoverNotices.Phase.JOB })
         val sig = listOf(s.caption, s.big, s.headNote, s.verdict, s.lines, s.chat, s.pay, s.glance, s.idle, s.live,
-            s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color },
+            s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color + "/" + it.badge + it.tucked },
             t?.net, t?.onlineMin, target, weekDays, o,
             plan.sig(now)).joinToString("|")
         if (sig == lastSig) { updateCount(s); return }
@@ -466,7 +466,7 @@ class CoverPrivacy(
         val rounds = ArrayList<View>()
         if (!offer) {
             val all = s.shortcuts + s.cardButtons
-            val common = all.filterNot { isRare(it) }
+            val common = all.filterNot { isRare(it) || it.tucked }
             val main = common.firstOrNull { it.color == Cover.GREEN } ?: if (s.idle) common.firstOrNull { it.color == Cover.YELLOW } else null
             if (main != null) primaryBox.addView(TextView(ctx).apply {
                 val c = if (main.color == Cover.YELLOW) Ui.WARNING else Ui.SUCCESS
@@ -482,7 +482,10 @@ class CoverPrivacy(
             if (main != null) shown += main
             common.filter { it !== main }.take(3).forEach { b ->
                 shown += b
-                rounds += glassKit.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), desc = b.label) { v -> run(v, actions[b.label + b.color] ?: b) }
+                val unread = b.badge > 0
+                rounds += glassKit.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), if (unread) Ui.ACCENT else null,
+                    desc = b.label + if (unread) " · ${b.badge} yeni" else "", tint = if (unread) Color.rgb(0xC4, 0xE2, 0xFF) else Ui.FG,
+                    badge = b.badge) { v -> run(v, actions[b.label + b.color] ?: b) }
             }
             // v0.9.85: normal moda dönüşün TEK yolu (seçim kalıcı)
             rounds += glassKit.roundBtn(Ico.Kind.UNLOCK, "Göster", desc = "Perdeyi göster") { onShow() }

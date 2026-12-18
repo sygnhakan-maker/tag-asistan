@@ -55,7 +55,13 @@ class Cover(
     private val onSwipe: () -> Unit,
     private val onOpenApp: () -> Unit = {},
 ) {
-    data class Btn(val label: String, val icon: Ico.Kind? = null, val color: Int = 0, val action: () -> Unit)
+    /**
+     * Perde düğmesi. v0.9.85: [badge] kısayolun köşesindeki sayı (okunmamış mesaj); [quiet] perdenin kendi katmanını açan
+     * düğme (Mesaj, QR, vazgeçme şeritli İşi bitir): "yapılıyor…" yazısı çıkmaz, akış takibine girmez; [tucked] kısayol
+     * sırasına çıkmaz, yalnız "Diğer"de durur.
+     */
+    data class Btn(val label: String, val icon: Ico.Kind? = null, val color: Int = 0,
+                   val badge: Int = 0, val quiet: Boolean = false, val tucked: Boolean = false, val action: () -> Unit)
 
     data class State(
         val caption: String,
@@ -102,6 +108,8 @@ class Cover(
         val live: CoverLive.Line? = null,
         /** Durum satırındaki "Yeniden dene": takılan adımı yeniden sıraya koyar. */
         val liveRetry: Btn? = null,
+        /** v0.9.85 mevcut işin yolcusuyla yazışma: perdedeki mesaj paneli bundan çizilir ([CoverChat]); iş yokken null. */
+        val talk: CoverChat.Talk? = null,
     )
 
     /**
@@ -270,6 +278,24 @@ class Cover(
         feedback("$label · yapılıyor…", FB_WORK, 20_000)
         val wrap = onPress
         if (wrap != null) wrap(label, action) else action()
+    }
+
+    /** Düğme basışı: perdenin kendi katmanını açan sessiz düğme ([Btn.quiet]) doğrudan çalışır, gerisi [press]'ten geçer. */
+    private fun tapBtn(v: View, b: Btn) {
+        if (!b.quiet) { press(v, b.label) { b.action() }; return }
+        val now = System.currentTimeMillis()
+        if (now - shownAt < TAP_GUARD_MS) return
+        if (ButtonSwap.swallow(now, buttonsChangedAt)) {
+            Recorder.log(ctx, "PERDE", "Dokunuş yutuldu: düğmeler ${now - buttonsChangedAt} ms önce değişti (${b.label})")
+            feedback(ButtonSwap.NOTE, FB_FAIL, 3000)
+            return
+        }
+        try {
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY,
+                HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
+        } catch (_: Throwable) {}
+        Recorder.log(ctx, "PERDE", "Düğme: ${b.label}")
+        b.action()
     }
 
     private val fbHide = Runnable { fbTv.visibility = View.GONE }
@@ -1184,12 +1210,26 @@ class Cover(
             run { top = ins.systemWindowInsetTop; bottom = ins.systemWindowInsetBottom; left = ins.systemWindowInsetLeft; right = ins.systemWindowInsetRight }
             if (Build.VERSION.SDK_INT >= 29) { @Suppress("DEPRECATION") val g = ins.systemGestureInsets; gl = g.left; gr = g.right; gb = g.bottom }
         }
+        // v0.9.85 klavye: mesaj yazılırken yazı alanı klavyenin üstünde kalsın
+        var ime = 0
+        if (winFocus) {
+            if (Build.VERSION.SDK_INT >= 30) ime = ins.getInsets(android.view.WindowInsets.Type.ime()).bottom
+            else if (bottom > dp(160)) { ime = bottom; bottom = 0 }
+            if (ime == 0) try {
+                // Bazı cihazlar kaplama penceresine klavye boşluğunu bildirmez: görünen alandan hesaplanır
+                val r = android.graphics.Rect(); root.getWindowVisibleDisplayFrame(r)
+                val gap = root.rootView.height - r.bottom
+                if (root.rootView.height > 0 && r.bottom > 0 && gap > dp(160)) ime = gap
+            } catch (_: Throwable) {}
+        }
+        imePx = ime
         if (bottom == 0) bottom = navBarFallback()
         edgeL = gl; edgeR = gr; edgeB = maxOf(gb, bottom)
         content.setPadding(maxOf(dp(16), left + dp(8)), maxOf(dp(44), top + dp(8)),
             maxOf(dp(16), right + dp(8)), maxOf(dp(8), bottom + dp(8)))
         privacy.setInsets(maxOf(dp(32), top), maxOf(0, bottom), maxOf(left, right))
         mix.setInsets(maxOf(dp(28), top), maxOf(0, bottom), maxOf(left, right))
+        sheets.setInsets(maxOf(dp(28), top), maxOf(0, bottom), maxOf(left, right), imePx)
         val sig = "$top|$bottom|$left|$right|$gl|$gr|$gb"
         if (sig != insetsSig) {
             insetsSig = sig
@@ -1739,7 +1779,7 @@ class Cover(
      * Aynı durum, aynı düğme eylemleri ve korumaları; iptal sebebi, kod ve selfie klasik perdede açılır.
      */
     private val privacy = CoverPrivacy(ctx,
-        run = { v, b -> press(v, b.label) { b.action() } },
+        run = { v, b -> tapBtn(v, b) },
         onBack = { v -> guarded { openMarti(v) } },
         onAcil = { v -> guarded { quickClean(v) } },
         onShow = { guarded { togglePrivacy() } })
@@ -1751,7 +1791,7 @@ class Cover(
      * "Diğer" o durum için eski perdeyi gösterir (seyrek eylemler orada).
      */
     private val mix = CoverMix(ctx,
-        run = { v, b -> press(v, b.label) { b.action() } },
+        run = { v, b -> tapBtn(v, b) },
         onBack = { v -> guarded { openMarti(v) } },
         onAcil = { v -> guarded { quickClean(v) } },
         onPrivacy = { guarded { togglePrivacy() } })
@@ -1803,8 +1843,77 @@ class Cover(
             (if (!want && p.coverStyle == "gizli") " (zorunlu ekran; seçili mod Gizli, bitince geri gelir)" else ""))
     }
 
+    // ------------------------------------------------------------ v0.9.85 üst katman: mesaj paneli, QR, vazgeçme şeridi
+
+    private val sheetKit = CoverGlass(ctx)
+    private val sheets = CoverSheet(ctx, sheetKit, hidden = { privacyOn }, onWindow = { focus, bright -> setWindowMode(focus, bright) })
+    private var winFocus = false
+    private var winBright = false
+    private var imePx = 0
+
+    /**
+     * Perde penceresi normalde odak almaz (alttaki uygulamanın klavyesi ve geri tuşu bozulmasın). Mesaj yazılırken klavye
+     * için odak alır; QR gösterilirken parlaklık en yükseğe çıkar. Panel kapanınca ikisi de eski hâline döner.
+     */
+    private fun setWindowMode(focus: Boolean, bright: Boolean) {
+        if (focus == winFocus && bright == winBright) return
+        winFocus = focus; winBright = bright
+        lp.flags = if (focus) lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            else lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        lp.softInputMode = if (focus) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+            else WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
+        lp.screenBrightness = if (bright) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        if (!focus) imePx = 0
+        if (isShown) try { wm.updateViewLayout(root, lp) } catch (e: Exception) {
+            Recorder.log(ctx, "PERDE", "Pencere kipi değişmedi: ${e.message}")
+        }
+        Recorder.log(ctx, "PERDE", "Pencere: " + (if (focus) "klavye için odakta" else "odak almıyor") + (if (bright) " · parlaklık en yüksek" else ""))
+    }
+
+    /** Mesaj panelini açar (iş sürerken; yazışma [State.talk]). */
+    fun openMessages() {
+        val t = lastState?.talk
+        if (t == null || codeOpen || selfieOpen) { feedback("Mesajlar için süren iş yok", FB_FAIL, 3000); return }
+        mix.closeMore(); privacy.closeMore()
+        sheets.openMessages(t)
+    }
+
+    /** Abone QR kodunu perdenin üstünde gösterir (yolcu WhatsApp'tan yazsın diye; [Qr], [Portfolio.waLink]). */
+    fun openQr() {
+        if (codeOpen || selfieOpen) return
+        mix.closeMore(); privacy.closeMore()
+        val p = Prefs(ctx)
+        val phone = p.waNumber
+        if (phone.isBlank()) { sheets.openQr(null, "", "Önce WhatsApp numaranı yaz: Ayarlar → Portföy"); return }
+        val bmp = try { Qr.bitmap(Portfolio.waLink(phone, p.qrGreeting), sheets.qrSidePx) } catch (e: Exception) {
+            Recorder.log(ctx, "PERDE", "QR üretilemedi: ${e.javaClass.simpleName}")
+            null
+        }
+        if (bmp == null) sheets.openQr(null, "", "QR üretilemedi") else sheets.openQr(bmp, Portfolio.pretty(phone))
+    }
+
+    /** [label] için 1,5 sn'lik vazgeçme şeridi; süre dolunca [action] çalışır (ekrana dokunmak vazgeçer). */
+    fun confirm(label: String, ms: Long = CoverSheet.CONFIRM_MS, action: () -> Unit) {
+        mix.closeMore(); privacy.closeMore()
+        sheets.confirm(label, ms, action)
+    }
+
+    val sheetMode: CoverSheet.Mode get() = sheets.mode
+    internal val sheetsForTest: CoverSheet get() = sheets
+
     private val root: FrameLayout = object : FrameLayout(ctx) {
+        // Klavye için odak alınmışken geri tuşu açık paneli kapatır
+        override fun dispatchKeyEvent(e: android.view.KeyEvent): Boolean {
+            if (e.keyCode == android.view.KeyEvent.KEYCODE_BACK && sheets.isOpen) {
+                if (e.action == android.view.KeyEvent.ACTION_UP) sheets.close("geri tuşu")
+                return true
+            }
+            return super.dispatchKeyEvent(e)
+        }
+
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+            // Panel açıkken yana kaydırma (Haritalar) çalışmaz: dokunuş yalnız panele gider
+            if (sheets.isOpen) { swipeArmed = false; return super.dispatchTouchEvent(e) }
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY
@@ -1841,6 +1950,7 @@ class Cover(
         addView(content, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(mix.view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(privacy.view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(sheets.view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(selfieLayer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         isClickable = true   // altına dokunuş geçmesin
         setOnApplyWindowInsetsListener { _, ins -> applyInsets(ins); ins }
@@ -1964,6 +2074,7 @@ class Cover(
 
     fun hide() {
         if (!isShown) return
+        sheets.close("perde kapandı")
         try { wm.removeView(root) } catch (_: Exception) {}
         isShown = false
         h.removeCallbacks(clockTick)
@@ -1984,11 +2095,14 @@ class Cover(
     fun render(s: State) {
         syncQuickBtn()
         updateClock()
-        if (selfieOpen) return
+        if (selfieOpen) { sheets.close("selfie"); return }
         cardActions = s.cardButtons
         shortcutActions = s.shortcuts
         lastState = s
-        if (codeOpen) return
+        if (codeOpen) { sheets.close("kod"); return }
+        // Teklif gelince açık panel kapanır: kabul / ret düğmeleri hemen görünsün. Vazgeçme şeridi durum değişse de sürer.
+        if (s.verdict.isNotBlank() && sheets.mode != CoverSheet.Mode.CONFIRM) sheets.close("teklif geldi")
+        sheets.update(s.talk)
 
         // Bugün: net (brüt − gider) ve günün saatlik neti (net ÷ çalışılan süre)
         val t = totals
@@ -2342,7 +2456,7 @@ class Cover(
     /** Seyrek kullanılan, ana sıraya çıkmayan eylem: iptal, Meşgul ol, nakit "geri al". */
     private fun isRare(b: Btn): Boolean {
         val l = b.label.lowercase(tr)
-        return l.contains("iptal") || l.startsWith("meşgul") || l.contains("geri al")
+        return b.tucked || l.contains("iptal") || l.startsWith("meşgul") || l.contains("geri al")
     }
 
     /** Ana eylemlerin sırası: asıl (yeşil) iş, ödeme, yol/arama, harita. Aynı sıradakiler servisin sırasını korur. */
@@ -2355,10 +2469,10 @@ class Cover(
 
     private fun runSlot(v: View, sl: Slot) {
         if (sl.src == 2) { guarded(onOpenApp); return }
-        press(v, sl.btn.label) {
-            val list = if (sl.src == 0) shortcutActions else cardActions
-            list.getOrNull(sl.idx)?.action?.invoke()
-        }
+        val list = if (sl.src == 0) shortcutActions else cardActions
+        val cur = list.getOrNull(sl.idx)
+        if (cur?.quiet == true) { tapBtn(v, cur); return }
+        press(v, sl.btn.label) { cur?.action?.invoke() }
     }
 
     /** Asıl eylem: tam genişlik, 80 dp, durum renginde soluk zemin ve kenar; simge solda, büyük yazı. */

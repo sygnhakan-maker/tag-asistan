@@ -22,6 +22,7 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
         PENCIL, PLUS, MONEY_IN, MONEY_OUT,
         STEPS, UNLOCK, BELL_OFF,
         CHAT, RETRY,
+        SEND, QR,
     }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -320,6 +321,19 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
             Kind.RETRY -> {
                 c.drawArc(RectF(5f, 5f, 19f, 19f), -50f, 300f, false, stroke)
                 poly(c, false, 13.5f, 4.2f, 17.2f, 6.4f, 15f, 10f)
+            }
+            // Kâğıt uçak: mesajı gönder
+            Kind.SEND -> {
+                poly(c, true, 20.5f, 3.5f, 3.5f, 10.5f, 10.5f, 13.5f, 13.5f, 20.5f)
+                line(c, 10.5f, 13.5f, 20.5f, 3.5f)
+            }
+            // QR kod: üç köşe karesi ve sağ altta noktalar
+            Kind.QR -> {
+                c.drawRoundRect(RectF(4f, 4f, 10.5f, 10.5f), 1.2f, 1.2f, stroke)
+                c.drawRoundRect(RectF(13.5f, 4f, 20f, 10.5f), 1.2f, 1.2f, stroke)
+                c.drawRoundRect(RectF(4f, 13.5f, 10.5f, 20f), 1.2f, 1.2f, stroke)
+                line(c, 14f, 14f, 14f, 16.5f); line(c, 17.5f, 14f, 20f, 14f)
+                line(c, 20f, 17.5f, 20f, 20f); line(c, 14f, 20f, 16.5f, 20f); line(c, 17f, 17f, 17f, 17.1f)
             }
             Kind.BACKSPACE -> {
                 poly(c, true, 8.5f, 5.5f, 20.5f, 5.5f, 20.5f, 18.5f, 8.5f, 18.5f, 3f, 12f)

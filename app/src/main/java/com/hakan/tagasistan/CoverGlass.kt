@@ -174,14 +174,28 @@ class CoverGlass(private val ctx: Context) {
      * (sıraya eşit paylaştırılınca 64 dp'yi geçer). [tone] verilirse etkin / önemli düğmenin hafif vurgusu.
      */
     fun roundBtn(icon: Ico.Kind, label: String, tone: Int? = null, desc: String = label, tint: Int = Ui.FG,
-                 onTap: (View) -> Unit) = LinearLayout(ctx).apply {
+                 badge: Int = 0, onTap: (View) -> Unit) = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
         minimumWidth = dp(ROUND_COL)
+        clipChildren = false; clipToPadding = false
+        // v0.9.85 sayı rozeti (okunmamış mesaj): dairenin sağ üst köşesinde, 20 dp, vurgu renginde
         addView(FrameLayout(ctx).apply {
-            background = face(Ui.R_FULL, tone)
+            clipChildren = false
+            addView(FrameLayout(ctx).apply {
+                background = face(Ui.R_FULL, tone)
+                isDuplicateParentStateEnabled = true
+                addView(ImageView(ctx).apply { setImageDrawable(Ico(icon, tint, 2.1f)) },
+                    FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            }, FrameLayout.LayoutParams(dp(ROUND_VISUAL), dp(ROUND_VISUAL)))
             isDuplicateParentStateEnabled = true
-            addView(ImageView(ctx).apply { setImageDrawable(Ico(icon, tint, 2.1f)) },
-                FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            if (badge > 0) addView(TextView(ctx).apply {
+                Ui.style(this, Ui.Type.NAV, Ui.ON_PRIMARY)
+                typeface = Ui.TEXT_SEMIBOLD
+                text = if (badge > 9) "9+" else badge.toString(); gravity = Gravity.CENTER; includeFontPadding = false
+                minWidth = dp(20); setPadding(dp(5), 0, dp(5), 0)
+                background = GradientDrawable().apply { setColor(Ui.ACCENT); cornerRadius = dpf(10f) }
+                translationX = dpf(4f)
+            }, FrameLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(20), Gravity.TOP or Gravity.END))
         }, LinearLayout.LayoutParams(dp(ROUND_VISUAL), dp(ROUND_VISUAL)))
         addView(tv(Ui.Type.NAV, Color.argb(210, 255, 255, 255)).apply { text = label; gravity = Gravity.CENTER; maxLines = 1 },
             lp(LinearLayout.LayoutParams.WRAP_CONTENT, top = 4))
