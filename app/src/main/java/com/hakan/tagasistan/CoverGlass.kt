@@ -24,6 +24,13 @@ import android.widget.TextView
  * aynı bildirim kartını kullanır.
  */
 class CoverGlass(private val ctx: Context) {
+    companion object {
+        /** v0.9.85 düğme ailesinin ölçüleri (dp). */
+        const val TOP_VISUAL = 42; const val TOP_TOUCH = 56; const val TOP_BAR = 44; const val TOP_OUT = 7
+        const val ROUND_VISUAL = 52; const val ROUND_COL = 56
+        const val MAIN_H = 64; const val MAIN_R = 20f
+    }
+
     private val d = ctx.resources.displayMetrics.density
     fun dp(v: Int) = (v * d).toInt()
     fun dpf(v: Float) = v * d
@@ -59,21 +66,128 @@ class CoverGlass(private val ctx: Context) {
         addView(tv(Ui.Type.CAPTION, Color.argb(210, 255, 255, 255)).apply { text = label; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
     }
 
-    /** Yuvarlak düğme (64 dp) ve altında kısa adı. */
-    fun roundBtn(icon: Ico.Kind, label: String, tint: Int, ring: Int, desc: String = label, fill: Int = Color.argb(40, 255, 255, 255),
+    // ------------------------------------------------------------ v0.9.85 düğme ailesi
+
+    /**
+     * Cam düğme yüzü: dikey geçiş (üstte açık, altta koyu), 1 dp kenar, üstte ince ışık çizgisi ve altta yumuşak iç gölge.
+     * Bulanıklık ve gölge katmanı yok; iki geçiş ve iki çizgi çizilir. [radius] büyükse (≥ yüksekliğin yarısı) daire olur.
+     */
+    class Face(private val top: Int, private val bottom: Int, private val edge: Int, private val radius: Float,
+               private val light: Int = Color.argb(77, 255, 255, 255), private val shade: Int = Color.argb(41, 0, 0, 0),
+               private val density: Float = 1f) : Drawable() {
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val dark = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val r = RectF()
+        private var a = 255
+        override fun onBoundsChange(b: android.graphics.Rect) {
+            val t = b.top.toFloat(); val h = b.height().toFloat()
+            fill.shader = LinearGradient(0f, t, 0f, t + h, top, bottom, Shader.TileMode.CLAMP)
+            dark.shader = LinearGradient(0f, t + h * 0.62f, 0f, t + h, Color.TRANSPARENT, shade, Shader.TileMode.CLAMP)
+        }
+        override fun draw(c: Canvas) {
+            val b = bounds
+            if (b.isEmpty) return
+            val w = density
+            r.set(b.left + w / 2, b.top + w / 2, b.right - w / 2, b.bottom - w / 2)
+            val rad = minOf(radius, r.height() / 2f, r.width() / 2f)
+            fill.alpha = a; dark.alpha = a
+            c.drawRoundRect(r, rad, rad, fill)
+            c.drawRoundRect(r, rad, rad, dark)
+            line.strokeWidth = w
+            line.shader = null; line.color = edge; line.alpha = Color.alpha(edge) * a / 255
+            c.drawRoundRect(r, rad, rad, line)
+            // Üst ışık: kenarın 1 dp içinde, yukarıdan aşağı sönen çizgi (yalnız üst kavis görünür)
+            r.inset(w, w)
+            line.shader = LinearGradient(0f, r.top, 0f, r.top + minOf(rad, r.height() * 0.4f), light, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            line.alpha = a
+            c.drawRoundRect(r, (rad - w).coerceAtLeast(0f), (rad - w).coerceAtLeast(0f), line)
+        }
+        override fun setAlpha(alpha: Int) { a = alpha; invalidateSelf() }
+        override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+        @Deprecated("Deprecated in Java") override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+    }
+
+    private fun press(face: Drawable, radiusDp: Float): Drawable =
+        android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(40, 255, 255, 255)), face,
+            Ui.shape(ctx, Color.WHITE, radiusDp))
+
+    /**
+     * Düğme ailesinin ortak yüzü. [tone] yoksa nötr cam (beyaz %20 → %7); varsa o tonun hafif vurgusu (etkin düğme,
+     * Acil'de kırmızı). Dokununca hafif parlar.
+     */
+    fun face(radiusDp: Float = Ui.R_FULL, tone: Int? = null): Drawable {
+        val f = if (tone == null) Face(Color.argb(51, 255, 255, 255), Color.argb(18, 255, 255, 255), Color.argb(41, 255, 255, 255), dpf(radiusDp), density = d)
+            else Face(Ui.withAlpha(tone, 64), Ui.withAlpha(tone, 22), Ui.withAlpha(tone, 110), dpf(radiusDp), density = d)
+        return press(f, radiusDp)
+    }
+
+    /** Ana düğmenin dolu hali (iş sürerken asıl eylem): tonun kendisi, üstte ışık. Yazı koyu ([Ui.ON_PRIMARY]). */
+    fun faceFill(tone: Int, radiusDp: Float = MAIN_R): Drawable =
+        press(Face(Ui.blend(tone, Color.WHITE, 0.12f), Ui.blend(tone, Color.BLACK, 0.07f), Color.TRANSPARENT, dpf(radiusDp),
+            light = Color.argb(115, 255, 255, 255), shade = Color.argb(20, 0, 0, 0), density = d), radiusDp)
+
+    /** Ana düğmenin çerçeveli hali (beklerken, yolcu araçtayken): nötr cam, [tone] verilirse o tonda kenar ve hafif zemin. */
+    fun faceLine(tone: Int? = null, radiusDp: Float = MAIN_R): Drawable =
+        press(if (tone == null) Face(Color.argb(38, 255, 255, 255), Color.argb(15, 255, 255, 255), Color.argb(77, 255, 255, 255), dpf(radiusDp),
+                light = Color.argb(66, 255, 255, 255), shade = Color.argb(31, 0, 0, 0), density = d)
+            else Face(Ui.withAlpha(tone, 56), Ui.withAlpha(tone, 26), Ui.withAlpha(tone, 190), dpf(radiusDp),
+                light = Color.argb(66, 255, 255, 255), shade = Color.argb(31, 0, 0, 0), density = d), radiusDp)
+
+    /**
+     * Üst çubuk düğmesi (Acil, Geri): 42 dp görsel, etiketsiz ([desc] ekran okuyucuya), dokunma alanı 56 dp.
+     * Çubuk 44 dp görünsün diye dokunma alanı görselin 7 dp dışına taşar ([TOP_OUT]); yerleştiren eksi kenar boşluğu verir.
+     */
+    fun topBtn(icon: Ico.Kind, desc: String, tone: Int? = null, tint: Int = Ui.FG, onTap: (View) -> Unit): FrameLayout = FrameLayout(ctx).apply {
+        addView(FrameLayout(ctx).apply {
+            background = face(Ui.R_FULL, tone)
+            isDuplicateParentStateEnabled = true
+            addView(ImageView(ctx).apply { setImageDrawable(Ico(icon, tint, 2.1f)) }, FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER))
+        }, FrameLayout.LayoutParams(dp(TOP_VISUAL), dp(TOP_VISUAL), Gravity.CENTER))
+        minimumWidth = dp(TOP_TOUCH); minimumHeight = dp(TOP_TOUCH)
+        isClickable = true
+        contentDescription = desc
+        setOnClickListener { v -> onTap(v) }
+    }
+
+    /**
+     * Üst çubuk: solda Acil, ortada [mid] (durum hapı ya da tarih), sağda Geri. Görünen yükseklik 44 dp; düğmelerin 56 dp
+     * dokunma alanı çubuğun dışına taşar (eksi kenar boşluğu; alttaki yazı dokunuşu yutmaz).
+     */
+    fun topBar(acil: View, mid: View, back: View): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        val t = dp(TOP_TOUCH); val out = -dp(TOP_OUT)
+        addView(acil, LinearLayout.LayoutParams(t, t).apply { marginStart = out })
+        addView(FrameLayout(ctx).apply {
+            addView(mid, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(1); marginEnd = dp(1) })
+        addView(back, LinearLayout.LayoutParams(t, t).apply { marginEnd = out })
+    }
+
+    /** [topBar]'ın yerleşim ölçüsü: 56 dp'lik satırın altı ve üstü 6'şar dp komşusuna taşar, görünen çubuk 44 dp kalır. */
+    fun topBarLp() = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(TOP_TOUCH)).apply {
+        topMargin = -dp((TOP_TOUCH - TOP_BAR) / 2); bottomMargin = -dp((TOP_TOUCH - TOP_BAR) / 2)
+    }
+
+    /**
+     * Yuvarlak kısayol: 52 dp cam daire ve altında kısa adı; sütun en az 56 dp. Sütunun tamamı dokunma alanıdır
+     * (sıraya eşit paylaştırılınca 64 dp'yi geçer). [tone] verilirse etkin / önemli düğmenin hafif vurgusu.
+     */
+    fun roundBtn(icon: Ico.Kind, label: String, tone: Int? = null, desc: String = label, tint: Int = Ui.FG,
                  onTap: (View) -> Unit) = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-        val circle = FrameLayout(ctx).apply {
-            background = Ui.pressable(ctx, fill, Ui.R_FULL, ring, strokeDp = 1.5f)
-            addView(ImageView(ctx).apply { setImageDrawable(Ico(icon, tint, 2.2f)) },
-                FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
-            isClickable = true
-            contentDescription = desc
-            setOnClickListener { v -> onTap(v) }
-        }
-        addView(circle, LinearLayout.LayoutParams(dp(Ui.TOUCH.toInt()), dp(Ui.TOUCH.toInt())))
-        addView(tv(Ui.Type.CAPTION, Color.argb(220, 255, 255, 255)).apply { text = label; gravity = Gravity.CENTER; maxLines = 1 },
+        minimumWidth = dp(ROUND_COL)
+        addView(FrameLayout(ctx).apply {
+            background = face(Ui.R_FULL, tone)
+            isDuplicateParentStateEnabled = true
+            addView(ImageView(ctx).apply { setImageDrawable(Ico(icon, tint, 2.1f)) },
+                FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(dp(ROUND_VISUAL), dp(ROUND_VISUAL)))
+        addView(tv(Ui.Type.NAV, Color.argb(210, 255, 255, 255)).apply { text = label; gravity = Gravity.CENTER; maxLines = 1 },
             lp(LinearLayout.LayoutParams.WRAP_CONTENT, top = 4))
+        isClickable = true
+        contentDescription = desc
+        setOnClickListener { v -> onTap(v) }
     }
 
     fun pair(a: View, b: View, gapDp: Int = 10) = LinearLayout(ctx).apply {
@@ -166,33 +280,76 @@ class CoverGlass(private val ctx: Context) {
     }
 
     /**
-     * Telefonun gelen bildirimleri [box] içine dizilir (en yenisi üstte, en çok [max]; kalanı "+N bildirim daha").
-     * Karta dokununca o bildirim perdeden kalkar.
+     * v0.9.85 telefonun bildirimleri, uygulama başına tek satır ([CoverNotices.plan]): tek cam kutuda simge, ad, son
+     * zaman ve (birden çoksa) sayı; altında "+N bildirim daha · M uygulama". Ödeme (banka) satırı en üstte, özetiyle.
+     * Yolcu araçtayken yalnız "Bildirimler sessizde · N bekliyor". Satıra dokununca o uygulamanın bildirimleri kalkar.
+     * [hidden] (Gizli perde): satırda yalnız uygulama adı ve "Yeni bildirim" yazar (17.12 kaydı: içerik görünmesin).
      */
-    fun fillNotices(box: LinearLayout, all: List<CoverNotices.Notice>, max: Int, now: Long, compact: Boolean = false,
-                    bodyless: Boolean = false) {
+    fun fillNotices(box: LinearLayout, plan: CoverNotices.Plan, now: Long, hidden: Boolean = false) {
         box.removeAllViews()
-        all.take(max).forEachIndexed { i, n ->
-            // 17.12 kaydı (21:31:16): Gizli görünümde yolcu yanındayken bildirim metni (banka, kişi adı) görünüyordu;
-            // [bodyless] iken yalnız uygulama adı ve zaman ("Yeni bildirim") gösterilir
-            if (bodyless) {
-                val v = notice(Ico.Kind.BELL, Ui.ACCENT, appLabel(n.pkg) + " · " + CoverNotices.ago(n.at, now), "", "Yeni bildirim",
-                    image = appIcon(n.pkg), bodyLines = 1) { CoverNotices.remove(n.id) }
+        box.visibility = if (plan.empty) View.GONE else View.VISIBLE
+        if (plan.empty) return
+        val rows = plan.priority + plan.rows
+        if (hidden) {
+            rows.forEachIndexed { i, n ->
+                val v = notice(Ico.Kind.BELL, Ui.ACCENT, appLabel(n.pkg) + " · " + CoverNotices.ago(n.at, now), "",
+                    if (n.count > 1) "${n.count} yeni bildirim" else "Yeni bildirim", image = appIcon(n.pkg), bodyLines = 1) { CoverNotices.removePkg(n.pkg) }
                 v.contentDescription = "Bildirim: ${appLabel(n.pkg)} · kapatmak için dokun"
                 box.addView(v, lp(top = if (i > 0) 8 else 0))
-                return@forEachIndexed
             }
-            // Kompakt (iş sürerken): başlık üst satıra çıkar, metin tek satır
-            val app = appLabel(n.pkg) + " · " + CoverNotices.ago(n.at, now)
-            val v = if (compact) notice(Ico.Kind.BELL, Ui.ACCENT, listOf(n.title, app).filter { it.isNotBlank() }.joinToString(" · "), "",
-                    n.text.ifBlank { n.title }, image = appIcon(n.pkg), bodyLines = 1) { CoverNotices.remove(n.id) }
-                else notice(Ico.Kind.BELL, Ui.ACCENT, app, n.title, n.text, image = appIcon(n.pkg)) { CoverNotices.remove(n.id) }
-            v.contentDescription = "Bildirim: ${appLabel(n.pkg)} · kapatmak için dokun"
-            box.addView(v, lp(top = if (i > 0) 8 else 0))
+        } else if (rows.isNotEmpty() || plan.moreCount > 0) {
+            val group = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                background = glass(20f, 30)
+                setPadding(dp(14), dp(2), dp(14), dp(2))
+            }
+            rows.forEachIndexed { i, n ->
+                if (i > 0) group.addView(View(ctx).apply { setBackgroundColor(Color.argb(23, 255, 255, 255)) }, lp(h = dp(1)))
+                group.addView(noticeRow(n, now), lp(h = dp(50)))
+            }
+            if (plan.moreCount > 0) {
+                if (rows.isNotEmpty()) group.addView(View(ctx).apply { setBackgroundColor(Color.argb(23, 255, 255, 255)) }, lp(h = dp(1)))
+                group.addView(tv(Ui.Type.LABEL, Ui.MUTED).apply { text = plan.more; gravity = Gravity.CENTER_VERTICAL; maxLines = 1 }, lp(h = dp(40)))
+            }
+            box.addView(group, lp())
         }
-        if (all.size > max) box.addView(tv(Ui.Type.CAPTION, Color.argb(190, 255, 255, 255)).apply {
-            text = "+${all.size - max} bildirim daha"; gravity = Gravity.CENTER
+        if (hidden && plan.moreCount > 0) box.addView(tv(Ui.Type.CAPTION, Color.argb(190, 255, 255, 255)).apply {
+            text = "+${plan.moreCount} bildirim daha"; gravity = Gravity.CENTER
         }, lp(top = 6))
-        box.visibility = if (all.isEmpty()) View.GONE else View.VISIBLE
+        if (plan.quietCount > 0) box.addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply { setColor(Color.argb(18, 255, 255, 255)); cornerRadius = dpf(18f) }
+            setPadding(dp(14), 0, dp(14), 0)
+            contentDescription = plan.quiet
+            addView(ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.BELL_OFF, Color.argb(200, 255, 255, 255), 1.9f)) },
+                LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) })
+            addView(tv(Ui.Type.LABEL, Color.argb(200, 255, 255, 255)).apply { text = if (hidden) "Sessizde" else "Bildirimler sessizde"; maxLines = 1 },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(tv(Ui.Type.FIGURE_S, Color.argb(210, 255, 255, 255)).apply { text = "${plan.quietCount} bekliyor"; textSize = 17f; maxLines = 1 })
+        }, lp(h = dp(44), top = if (box.childCount > 0) 8 else 0))
+    }
+
+    /** Uygulama satırı: simge, ad (ödeme satırında özet: "Hesap · 265 TL geldi"), son zaman, sağda büyük rakamla sayı. */
+    private fun noticeRow(n: CoverNotices.Group, now: Long): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        val img = if (n.priority) null else appIcon(n.pkg)
+        val tile: View = if (img != null) ImageView(ctx).apply { setImageDrawable(img) } else FrameLayout(ctx).apply {
+            background = GradientDrawable().apply { setColor(Ui.withAlpha(if (n.priority) Ui.SUCCESS else Ui.ACCENT, 60)); cornerRadius = dpf(8f) }
+            addView(ImageView(ctx).apply { setImageDrawable(Ico(if (n.priority) Ico.Kind.CASH else Ico.Kind.BELL, Color.WHITE, 2.2f)) },
+                FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
+        }
+        addView(tile, LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(10) })
+        // Banka adı perdede yazmaz: ödeme satırı "Hesap" diye geçer, yanında yalnız yön ve tutar
+        val name = if (n.priority) listOf("Hesap", n.text).filter { it.isNotBlank() }.joinToString(" · ") else appLabel(n.pkg)
+        addView(tv(Ui.Type.STRONG).apply { text = name; maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(tv(Ui.Type.CAPTION, Ui.MUTED).apply { text = CoverNotices.ago(n.at, now); maxLines = 1 },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+        if (n.count > 1) addView(tv(Ui.Type.FIGURE_M).apply { text = n.count.toString(); textSize = 22f; gravity = Gravity.END; minWidth = dp(26); maxLines = 1 },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+        background = Ui.pressable(ctx, Color.TRANSPARENT, 12f)
+        isClickable = true
+        contentDescription = "Bildirim: ${if (n.priority) "Hesap" else appLabel(n.pkg)}" + (if (n.count > 1) " · ${n.count}" else "") + " · kapatmak için dokun"
+        setOnClickListener { CoverNotices.removePkg(n.pkg) }
     }
 }

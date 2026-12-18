@@ -958,7 +958,8 @@ class MartiAccessibilityService : AccessibilityService() {
         // v0.9.67: perde açıkken telefonun bildirim balonu altta kalıyordu; bildirim perdede kart olarak gösterilir.
         // İçerik kayda yazılmaz (yalnız paket adı).
         if (n != null && CoverNotices.accepts(pkg, title, text, n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE) != 0,
-                n.flags and Notification.FLAG_GROUP_SUMMARY != 0, own = false, marti = isMarti, maps = pkg == MAPS) &&
+                n.flags and Notification.FLAG_GROUP_SUMMARY != 0, own = false, marti = isMarti, maps = pkg == MAPS,
+                media = CoverNotices.isMedia(n.category, ex?.getString(Notification.EXTRA_TEMPLATE), ex?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true)) &&
             CoverNotices.post(pkg, title, big.ifBlank { text }, System.currentTimeMillis())) {
             Recorder.log(this, "PERDE", "Bildirim perdeye alındı: $pkg")
         }

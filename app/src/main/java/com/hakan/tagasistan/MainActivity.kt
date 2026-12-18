@@ -1042,9 +1042,9 @@ class MainActivity : Activity() {
             "perde kilit ekranı arka plan resim baloncuk balon hızlı temizlik üç dokunuş temizle gizle gizlilik tema görünüm karbon metal cam asfalt widget") {
             "Perde ${onOff(prefs.cover)}" + (if (prefs.coverStyle == "gizli") " · Gizli" else "") +
                 " · baloncuk ${onOff(prefs.bubble)} · ${BubbleSkin.Theme.of(prefs.bubbleTheme).label}" },
-        SetPage(P.SOUND, "Ekran ve ses", "Ses ve gizli mod", Ico.Kind.SPEAKER,
+        SetPage(P.SOUND, "Ekran ve ses", "Ses ve sessiz mod", Ico.Kind.SPEAKER,
             "ses konuşma hız sesli oku motor teklif mesaj gizli bildirim sesi yolcu duymasın") {
-            if (prefs.discreet) "Gizli mod açık · konuşma yerine bildirim sesi"
+            if (prefs.discreet) "Sessiz mod açık · konuşma yerine bildirim sesi"
             else "Teklif okuma ${onOff(prefs.speakOffers)} · hız ${f1(prefs.speechRate)}" },
         SetPage(P.CAR, "Ekran ve ses", "Android Auto", Ico.Kind.WHEEL,
             "android auto araç ekranı panel kart bildirim") {
@@ -1609,10 +1609,10 @@ class MainActivity : Activity() {
             col.addView(section("Görünüm"))
             col.addView(styleChooser())
             if (prefs.coverStyle == "karisim") {
-                col.addView(tv("Normal perdede her şey kendi adıyla yazılır: sol üstte Acil, sağ üstte Geri, ortada saat; beklerken Bugün net, Günlük hedef, Saatlik net ve Çevrim içi kutuları; teklifte net kazanç ve ₺/km; iş sürerken iş kartı (aşama, kalan süre, yolcuya ve yolculuk km'si, tutar, net). Telefona gelen bildirimler ve yolcunun mesajı kart olarak üstte görünür; bildirime dokununca kalkar. En altta büyük ana düğme ve yuvarlak kısayollar; \"Gizle\" Gizlilik görünümüne geçer, seyrek eylemler (iptal, geri al) \"Diğer\"de. İptal sebebi, kod ve selfie ayrıntılı perdede açılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+                col.addView(tv("Normal perdede her şey kendi adıyla yazılır: sol üstte Acil, sağ üstte Geri, ortada saat; beklerken Bugün net, Günlük hedef, Saatlik net ve Çevrim içi kutuları; teklifte net kazanç ve ₺/km; iş sürerken iş kartı (aşama, kalan süre, yolcuya ve yolculuk km'si, tutar, net). Telefona gelen bildirimler ve yolcunun mesajı kart olarak üstte görünür; bildirime dokununca kalkar. En altta büyük ana düğme ve yuvarlak kısayollar; \"Gizle\" Gizli moda geçer ve seçim kalıcıdır, seyrek eylemler (iptal, geri al) \"Diğer\"de. Telefon bildirimleri uygulama başına tek satırdır; yolcu araçtayken yalnız sayısı yazar. Kod ve selfie kendi ekranında açılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
             }
             if (prefs.coverStyle == "gizli") {
-                col.addView(tv("Gizli modda perde telefonun kilit ekranı gibi durur. Yanındaki yolcu sıradan araçlar ve bildirimler görür; sen aynı bilgiyi okursun. Teklif \"fiyat alarmı\" olarak gelir: AL = Kabul et, GEÇ = Reddet. Acil sol üstte, Geri sağ üstte. İptal sebebi, kod ve selfie kendi ekranında açılır; \"Diğer\" düğmesi o anki işin öteki düğmelerini gösterir.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+                col.addView(tv("Gizli modda perde telefonun kilit ekranı gibi durur. Yanındaki yolcu sıradan araçlar ve bildirimler görür; sen aynı bilgiyi okursun. Teklif \"fiyat alarmı\" olarak gelir: AL = Kabul et, GEÇ = Reddet. Acil sol üstte, Geri sağ üstte. \"Göster\" normal görünüme döner ve seçim kalıcıdır; perde kendiliğinden mod değiştirmez. \"Diğer\" o anki işin öteki düğmelerini aynı görünümde açar. İptal sebebi, kod ve selfie kendi ekranında açılır, bitince Gizli'ye dönülür.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
                 col.addView(label("Gizlilikte ne görünsün"))
                 col.addView(sw("Portföy = günün neti", prefs.privPortfolio) { prefs.privPortfolio = it })
                 col.addView(sw("Adımlar = günlük hedefin yüzdesi", prefs.privSteps) { prefs.privSteps = it })
@@ -1761,14 +1761,14 @@ class MainActivity : Activity() {
     }
 
     private fun pageSound(col: LinearLayout) {
-        col.addView(section("Gizli mod"))
+        col.addView(section("Sessiz mod"))
         col.addView(sw("Konuşma yerine bildirim sesi çal (araçtaki yolcu duymasın)", prefs.discreet) {
             prefs.discreet = it; showTab(3)
         })
         col.addView(tv("Açıkken asistan konuşmaz. Telefonun bildirim sesi kullanılmaz; Co-Pilot'un kendi sesleri çalar (Android Auto'da araç hoparlöründen, müziği kısa süre kısar):\n• Kârlı iş: yükselen üç nota\n• Makul iş: aynı perdede iki nota\n• Zarar iş: alçalan iki kalın nota\n• Yolcu işi iptal etti: alçalan notalar\n• Ödeme (Enpara'dan para ya da Nakit ödendi): kasa sesi\nDiğer her şey perdede ve araç ekranında yazılı görünür.", 13f, false, dim))
         col.addView(section("Sesleri dene"))
         Tones.Kind.values().forEach { k -> col.addView(button("${k.label} sesi", card) { Tones.play(this, k) }) }
-        col.addView(section("Ne okunsun (gizli mod kapalıyken)"))
+        col.addView(section("Ne okunsun (sessiz mod kapalıyken)"))
         val quiet = prefs.discreet
         listOf(
             sw("Teklifleri sesli söyle", prefs.speakOffers) { prefs.speakOffers = it },
@@ -1779,7 +1779,7 @@ class MainActivity : Activity() {
             s.alpha = if (quiet) 0.4f else 1f
             col.addView(s)
         }
-        if (quiet) col.addView(tv("Gizli mod açık: sesli okuma kapalı. Teklif gelince yalnız işin sesi çalar.", 12f, false, dim)
+        if (quiet) col.addView(tv("Sessiz mod açık: sesli okuma kapalı. Teklif gelince yalnız işin sesi çalar.", 12f, false, dim)
             .apply { setPadding(0, dp(6), 0, 0) })
         col.addView(section("Konuşma"))
         col.addView(label("Konuşma hızı (1,0 normal · 1,4 hızlı)"))

@@ -27,16 +27,19 @@ import kotlin.math.roundToInt
  *  - Teklif: "Portföy · fiyat alarmı" bildirimi; AL = Kabul et, GEÇ = Reddet.
  *  - İş sürerken: "Antrenman · sürüyor" aracı ve asıl eylem (Bitir / Adresteyim …).
  * Gerçek marka adı / logosu yok. Düğmeler perdenin aynı eylemlerini aynı korumalarla çağırır ([run]); Acil sol üstte,
- * Geri sağ üstte (klasik perdeyle aynı yerler). "Klasik" düğmesi o durum için klasik perdeyi açar (iptal vb. için).
+ * Geri sağ üstte (normal perdeyle aynı yerler, aynı düğme ailesi: [CoverGlass]).
+ *
+ * v0.9.85: mod yalnız "Göster" düğmesiyle değişir ([onShow]; ayar kalıcı). "Diğer" artık normal görünümü AÇMAZ: alt
+ * sıraya sığmayan düğmeler (iptal, geri al …) alttan açılan kutuda, gizli stilde ve kısa adlarıyla dizilir. 18.12
+ * kaydı: "Diğer" o durum için normal görünümü açıyor, durum türü değişince geri dönüyordu (45 sn'de 9 gidip gelme).
  */
 class CoverPrivacy(
     private val ctx: Context,
     private val run: (View, Cover.Btn) -> Unit,
     private val onBack: (View) -> Unit,
     private val onAcil: (View) -> Unit,
-    private val onClassic: () -> Unit,
-    /** v0.9.62: "Klasik" düğmesine uzun basınca gizlilik tümüyle kapanır (önceki görünüme dönülür). */
-    private val onExit: () -> Unit = {},
+    /** "Göster": normal moda döner (ayar kalıcı değişir). */
+    private val onShow: () -> Unit = {},
 ) {
     private val d = ctx.resources.displayMetrics.density
     private fun dp(v: Int) = (v * d).toInt()
@@ -60,48 +63,21 @@ class CoverPrivacy(
 
     // ------------------------------------------------------------ üst: yuvarlak Acil / Geri, saat
 
-    private fun classicBtn() = roundBtn(Ico.Kind.MORE, "Diğer", Ui.FG, Color.argb(50, 255, 255, 255)) { onClassic() }.apply {
-        getChildAt(0).setOnLongClickListener { onExit(); true }
-    }
-
-    private fun roundBtn(icon: Ico.Kind, label: String, tint: Int, ring: Int, onTap: (View) -> Unit) = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-        val circle = FrameLayout(ctx).apply {
-            background = Ui.pressable(ctx, Color.argb(40, 255, 255, 255), Ui.R_FULL, ring, strokeDp = 1.5f)
-            addView(ImageView(ctx).apply { setImageDrawable(Ico(icon, tint, 2.2f)) },
-                FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
-            isClickable = true
-            contentDescription = label
-            setOnClickListener { v -> onTap(v) }
-        }
-        addView(circle, LinearLayout.LayoutParams(dp(Ui.TOUCH.toInt()), dp(Ui.TOUCH.toInt())))
-        addView(tv(Ui.Type.CAPTION, Color.argb(220, 255, 255, 255)).apply { text = label; gravity = Gravity.CENTER },
-            lp(LinearLayout.LayoutParams.WRAP_CONTENT, top = 4))
-    }
-
-    private val acilBtn = roundBtn(Ico.Kind.POWER, "Acil", Color.rgb(0xE8, 0xA3, 0xA3), Ui.withAlpha(Ui.DANGER, 150)) { onAcil(it) }
-    private val backBtn = roundBtn(Ico.Kind.BACK, "Geri", Ui.FG, Color.argb(60, 255, 255, 255)) { onBack(it) }
+    private val glassKit = CoverGlass(ctx)
+    private val acilBtn = glassKit.topBtn(Ico.Kind.POWER, "Acil (hızlı temizlik)", Ui.DANGER, Color.rgb(0xE8, 0xA3, 0xA3)) { onAcil(it) }
+    private val backBtn = glassKit.topBtn(Ico.Kind.BACK, "Geri") { onBack(it) }
 
     private val clockTv = tv(Ui.Type.CLOCK).apply {
         gravity = Gravity.CENTER; textSize = 76f; maxLines = 1; letterSpacing = -0.02f
     }
-    private val dateTv = tv(Ui.Type.STRONG, Color.argb(225, 255, 255, 255)).apply { gravity = Gravity.CENTER; maxLines = 1 }
+    private val dateTv = tv(Ui.Type.LABEL, Color.argb(225, 255, 255, 255)).apply {
+        gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+    }
     private val focusTv = tv(Ui.Type.CAPTION, Ui.FG).apply {
         gravity = Gravity.CENTER; setPadding(dp(12), dp(5), dp(12), dp(5))
     }
 
-    private val topBar = FrameLayout(ctx).apply {
-        addView(acilBtn, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.START))
-        addView(backBtn, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.END))
-        val mid = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            addView(dateTv, lp(top = 6)); addView(clockTv, lp())
-            addView(focusTv, lp(LinearLayout.LayoutParams.WRAP_CONTENT, top = 2))
-        }
-        addView(mid, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
-            leftMargin = dp(76); rightMargin = dp(76)
-        })
-    }
+    private val topBar = glassKit.topBar(acilBtn, dateTv, backBtn)
 
     // ------------------------------------------------------------ araçlar (widget)
 
@@ -166,7 +142,7 @@ class CoverPrivacy(
     private val stepsVal = tv(Ui.Type.FIGURE_S).apply { maxLines = 1 }
     private val stepsSub = tv(Ui.Type.CAPTION, Color.argb(190, 255, 255, 255)).apply { maxLines = 1 }
     private val stepsW = widget().apply {
-        addView(head(Ico.Kind.WHEEL, "Adımlar", Ui.ACCENT))
+        addView(head(Ico.Kind.STEPS, "Adımlar", Ui.ACCENT))
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             addView(stepsRing, LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(10) })
@@ -216,7 +192,6 @@ class CoverPrivacy(
     }
 
     /** v0.9.67: telefona gelen gerçek bildirimler (perde açıkken görünmüyordu); karta dokununca kalkar. */
-    private val glassKit = CoverGlass(ctx)
     private val noticeBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
 
     private val msg = notice(Ico.Kind.BELL, "Mesajlar", Color.rgb(0x3F, 0xA9, 0x6B))
@@ -257,7 +232,8 @@ class CoverPrivacy(
 
     private val col = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        addView(topBar, lp())
+        addView(clockTv, lp(top = 2))
+        addView(LinearLayout(ctx).apply { gravity = Gravity.CENTER_HORIZONTAL; addView(focusTv) }, lp(top = 2))
         // İş kartı (teklif / yolculuk) hep en üstte; bildirimler altında (sürücü isteği, 17.12)
         addView(alarm, lp(top = 14))
         addView(runW, lp(top = 14))
@@ -266,22 +242,71 @@ class CoverPrivacy(
         addView(msg.first, lp(top = 10)); addView(bank.first, lp(top = 10))
         addView(noticeBox, lp(top = 10))
     }
-    private val bottomBar = LinearLayout(ctx).apply {
+    private val frame = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        addView(primaryBox, lp())
+        addView(topBar, glassKit.topBarLp())
+        addView(android.widget.ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(col) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(primaryBox, lp(top = 8))
         addView(roundRow, lp(top = 12))
+    }
+
+    /**
+     * v0.9.85 "Diğer": alt sıraya sığmayan düğmeler alttan açılan kutuda, gizli stilde (cam satırlar, kısa adlar).
+     * Normal görünüme geçilmez; boşluğa ya da "Kapat"a dokununca kapanır.
+     */
+    private val sheetList = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val sheet = FrameLayout(ctx).apply {
+        setBackgroundColor(Color.argb(150, 6, 8, 12))
+        visibility = View.GONE
+        isClickable = true
+        contentDescription = "Diğer işlemleri kapat"
+        setOnClickListener { closeMore() }
+        addView(android.widget.ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(0x22, 0x27, 0x33)); cornerRadius = dpf(26f); setStroke(dp(1), Color.argb(40, 255, 255, 255))
+                }
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                isClickable = true
+                addView(tv(Ui.Type.LABEL, Color.argb(215, 255, 255, 255)).apply { text = "Diğer" })
+                addView(sheetList, lp(top = 4))
+            })
+        }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+    }
+    private var rest: List<Cover.Btn> = emptyList()
+    /** Düğmeler yeniden kurulmadan durum yenilenirse güncel eylem buradan bulunur (aynı yazı, yeni eylem nesnesi). */
+    private var actions: Map<String, Cover.Btn> = emptyMap()
+    val moreOpen: Boolean get() = sheet.visibility == View.VISIBLE
+    fun closeMore() { sheet.visibility = View.GONE }
+    private fun sheetRow(icon: Ico.Kind?, label: String, desc: String, onTap: (View) -> Unit) = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+        background = glassKit.faceLine()
+        icon?.let { addView(ImageView(ctx).apply { setImageDrawable(Ico(it, Ui.FG, 2.2f)) }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(10) }) }
+        addView(TextView(ctx).apply { Ui.style(this, Ui.Type.BUTTON, Ui.FG); text = label; textSize = 17f; maxLines = 1 })
+        isClickable = true
+        contentDescription = desc
+        setOnClickListener { v -> onTap(v) }
+    }
+    private fun openMore() {
+        sheetList.removeAllViews()
+        rest.forEach { b ->
+            sheetList.addView(sheetRow(b.icon, sheetLabel(b.label), b.label) { v -> closeMore(); run(v, actions[b.label + b.color] ?: b) },
+                lp(h = dp(56), top = 10))
+        }
+        sheetList.addView(sheetRow(null, "Kapat", "Kapat") { closeMore() }, lp(h = dp(56), top = 10))
+        sheet.alpha = 0f; sheet.visibility = View.VISIBLE
+        sheet.animate().alpha(1f).setDuration(Ui.Motion.BASE).start()
     }
 
     val view: FrameLayout = FrameLayout(ctx).apply {
         background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
             intArrayOf(Color.rgb(0x3A, 0x35, 0x50), Color.rgb(0x1F, 0x3A, 0x44), Color.rgb(0x15, 0x16, 0x1D)))
-        addView(android.widget.ScrollView(ctx).apply {
-            isVerticalScrollBarEnabled = false
-            addView(col)
-        }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT).apply {
-            bottomMargin = dp(170)
-        })
-        addView(bottomBar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        val m = FrameLayout.LayoutParams.MATCH_PARENT
+        addView(frame, FrameLayout.LayoutParams(m, m))
+        addView(sheet, FrameLayout.LayoutParams(m, m))
         isClickable = true   // altındaki klasik perdeye dokunuş geçmesin
         visibility = View.GONE
     }
@@ -290,7 +315,8 @@ class CoverPrivacy(
 
     /** Sistem çubuklarına göre iç boşluk (perdenin kendi ölçüsünden). */
     fun setInsets(topPx: Int, bottomPx: Int, sidePx: Int) {
-        view.setPadding(sidePx + dp(16), topPx + dp(12), sidePx + dp(16), bottomPx + dp(12))
+        frame.setPadding(sidePx + dp(16), topPx + dp(12), sidePx + dp(16), bottomPx + dp(12))
+        sheet.setPadding(sidePx + dp(12), topPx + dp(12), sidePx + dp(12), bottomPx + dp(12))
     }
 
     fun setClock(clock: CharSequence, date: String, weather: String) {
@@ -310,17 +336,23 @@ class CoverPrivacy(
     private var lastSig = ""
 
     fun render(s: Cover.State, t: Earnings.Totals?, target: Double, weekDays: List<Double?>, o: Opts,
-               notices: List<CoverNotices.Notice> = emptyList(), now: Long = System.currentTimeMillis()) {
+               notices: List<CoverNotices.Group> = emptyList(), now: Long = System.currentTimeMillis()) {
         val offer = s.verdict.isNotBlank()
+        actions = (s.shortcuts + s.cardButtons).associateBy { it.label + it.color }
+        val inCar = !s.idle && !offer && (s.caption.contains("araçta", true) || s.caption.contains("Yolculuk", true))
+        val plan = CoverNotices.plan(notices, when {
+            offer -> CoverNotices.Phase.OFFER; s.idle -> CoverNotices.Phase.WAIT
+            inCar -> CoverNotices.Phase.IN_CAR; else -> CoverNotices.Phase.JOB })
         val sig = listOf(s.caption, s.big, s.headNote, s.verdict, s.lines, s.chat, s.pay, s.glance, s.idle,
             s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color },
             t?.net, t?.onlineMin, target, weekDays, o,
-            notices.map { it.id + it.text + CoverNotices.ago(it.at, now) }).joinToString("|")
+            plan.sig(now)).joinToString("|")
         if (sig == lastSig) { updateCount(s); return }
         val newKind = (if (offer) "o" else if (s.idle) "i" else "r") != lastSig.take(1)
+        if (newKind) closeMore()
         lastSig = (if (offer) "o" else if (s.idle) "i" else "r") + sig
 
-        glassKit.fillNotices(noticeBox, notices, if (offer) 1 else 2, now, bodyless = true)   // 17.12 kaydı: yalnız uygulama adı
+        glassKit.fillNotices(noticeBox, plan, now, hidden = true)   // 17.12 kaydı: yalnız uygulama adı
 
         val busy = s.idle && s.big.startsWith("Meşgul")
         focusTv.text = when { s.idle && busy -> "◐  Odak: kapalı"; s.idle || offer -> "●  Odak: açık"; else -> "●  Antrenman" }
@@ -376,11 +408,11 @@ class CoverPrivacy(
                 alarmBtns.addView(TextView(ctx).apply {
                     Ui.style(this, Ui.Type.BUTTON, if (green) Ui.ON_PRIMARY else Ui.FG)
                     text = lbl; textSize = 19f; gravity = Gravity.CENTER
-                    background = Ui.pressable(ctx, if (green) Ui.withAlpha(Ui.SUCCESS, 240) else Color.argb(46, 255, 255, 255), Ui.R_PILL)
+                    background = if (green) glassKit.faceFill(Ui.SUCCESS) else glassKit.faceLine()
                     contentDescription = b.label
                     isClickable = true
                     setOnClickListener { v -> run(v, b) }
-                }, LinearLayout.LayoutParams(0, dp(Ui.TOUCH.toInt()), if (green) 1.4f else 1f).apply { if (i > 0) marginStart = dp(12) })
+                }, LinearLayout.LayoutParams(0, dp(CoverGlass.MAIN_H), if (green) 1.4f else 1f).apply { if (i > 0) marginStart = dp(12) })
             }
         }
         updateCount(s)
@@ -402,32 +434,41 @@ class CoverPrivacy(
         show(bank.first, s.pay.isNotBlank() && !offer)
         if (s.pay.isNotBlank()) { bank.second.text = "Hesap hareketi"; bank.third.text = s.pay }
 
-        // Eylemler: teklifte alarmın içinde; değilse asıl eylem + yuvarlak kısayollar
+        // Eylemler: teklifte alarmın içinde; değilse asıl eylem + yuvarlak kısayollar (en çok 3) + Göster + Diğer
         primaryBox.removeAllViews(); roundRow.removeAllViews()
+        val shown = ArrayList<Cover.Btn>()
+        val rounds = ArrayList<View>()
         if (!offer) {
-            val all = s.shortcuts + s.cardButtons.filter { !it.label.lowercase(tr).contains("iptal") }
-            val main = all.firstOrNull { it.color == Cover.GREEN } ?: if (s.idle) all.firstOrNull { it.color == Cover.YELLOW } else null
+            val all = s.shortcuts + s.cardButtons
+            val common = all.filterNot { isRare(it) }
+            val main = common.firstOrNull { it.color == Cover.GREEN } ?: if (s.idle) common.firstOrNull { it.color == Cover.YELLOW } else null
             if (main != null) primaryBox.addView(TextView(ctx).apply {
                 val c = if (main.color == Cover.YELLOW) Ui.WARNING else Ui.SUCCESS
                 Ui.style(this, Ui.Type.BUTTON, if (s.idle) Ui.FG else Ui.ON_PRIMARY)
                 text = when { s.idle && main.color == Cover.YELLOW -> "Mola"; s.idle -> "Odak aç"; else -> main.label }
-                textSize = 20f; gravity = Gravity.CENTER
-                background = if (s.idle) Ui.pressable(ctx, Ui.withAlpha(c, 40), Ui.R_ACTION, Ui.withAlpha(c, 200), strokeDp = 1.5f)
-                    else Ui.pressable(ctx, Ui.withAlpha(c, 240), Ui.R_ACTION)
+                textSize = 19f; gravity = Gravity.CENTER
+                background = if (s.idle) glassKit.faceLine(c) else glassKit.faceFill(c)
                 contentDescription = main.label
                 isClickable = true
-                setOnClickListener { v -> run(v, main) }
-            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(72)))
+                setOnClickListener { v -> run(v, actions[main.label + main.color] ?: main) }
+            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(CoverGlass.MAIN_H)))
             show(primaryBox, main != null)
-            val rest = all.filter { it !== main }.take(3)
-            (rest.map { b -> roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), Ui.FG, Color.argb(50, 255, 255, 255)) { v -> run(v, b) } } +
-                classicBtn())
-                .forEach { roundRow.addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)) }
+            if (main != null) shown += main
+            common.filter { it !== main }.take(3).forEach { b ->
+                shown += b
+                rounds += glassKit.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), desc = b.label) { v -> run(v, actions[b.label + b.color] ?: b) }
+            }
+            // v0.9.85: normal moda dönüşün TEK yolu (seçim kalıcı)
+            rounds += glassKit.roundBtn(Ico.Kind.UNLOCK, "Göster", desc = "Perdeyi göster") { onShow() }
         } else {
             show(primaryBox, false)
-            roundRow.addView(classicBtn(),
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            shown += s.cardButtons.filter { it.color == Cover.GREEN }.take(1)
+            s.cardButtons.firstOrNull { b -> shown.none { it === b } }?.let { shown += it }
         }
+        rest = (s.shortcuts + s.cardButtons).filter { b -> shown.none { it === b } }
+        if (rest.isNotEmpty()) rounds += glassKit.roundBtn(Ico.Kind.MORE, "Diğer", desc = "Diğer işlemler") { openMore() }
+        rounds.forEach { roundRow.addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)) }
+        show(roundRow, rounds.isNotEmpty())
 
         if (newKind && view.visibility == View.VISIBLE) listOf(alarm, runW, row1).filter { it.visibility == View.VISIBLE }.forEachIndexed { i, v ->
             v.alpha = 0f; v.translationY = dpf(-14f)
@@ -441,11 +482,27 @@ class CoverPrivacy(
         if (cd != null) alarmCount.animate().scaleX(cd.coerceIn(0f, 1f)).setDuration(Ui.Motion.BASE).start()
     }
 
+    /** "Diğer" kutusundaki kısa ad: "İşi iptal et" → "İptal", "Kabulü geri al" → "Geri al"; uzun ad ilk iki sözcük. */
+    private fun sheetLabel(l: String): String {
+        val low = l.lowercase(tr)
+        return when {
+            low.contains("iptal") -> "İptal"
+            low.contains("geri al") -> "Geri al"
+            l.length > 16 -> l.split(" ").take(2).joinToString(" ")
+            else -> l
+        }
+    }
+
+    private fun isRare(b: Cover.Btn): Boolean {
+        val l = b.label.lowercase(tr)
+        return l.contains("iptal") || l.contains("geri al")
+    }
+
     /** Yuvarlak düğmenin altındaki kısa ad ("Yol tarifi" → "Tarif"). */
     private fun shortLabel(l: String): String = when {
         l.startsWith("Yol tarifi") -> "Tarif"
         l.startsWith("Mola") -> "Mola"
-        l.length > 9 -> l.substringBefore(" ")
+        l.length > 9 -> l.substringBefore(" ").substringBefore("·").trim()
         else -> l
     }
 }

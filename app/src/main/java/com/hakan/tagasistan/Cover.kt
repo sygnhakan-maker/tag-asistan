@@ -1278,6 +1278,8 @@ class Cover(
     internal val dateForTest: TextView get() = dateTv
     internal val weatherForTest: TextView get() = weatherTv
     internal val clockLevelForTest: Int get() = clockLevel
+    /** Başlığın tek satırda kalması için gereken en küçük saat boyu (tarih uzunsa sıkı); yükseklikten bağımsız. */
+    internal val headClockCapForTest: Int get() = headClockCap
     internal val mainCardForTest: View get() = mainCard
     internal val extraCardForTest: View get() = extraCard
     internal val extraTextForTest: TextView get() = extraTv
@@ -1728,18 +1730,11 @@ class Cover(
      * v0.9.52 gizlilik görünümü (Ayarlar → Perde ve baloncuk → Gizlilik): klasik perdenin üstünde, kilit ekranı gibi.
      * Aynı durum, aynı düğme eylemleri ve korumaları; iptal sebebi, kod ve selfie klasik perdede açılır.
      */
-    private var classicKind: String? = null
     private val privacy = CoverPrivacy(ctx,
         run = { v, b -> press(v, b.label) { b.action() } },
         onBack = { v -> guarded { openMarti(v) } },
         onAcil = { v -> guarded { quickClean(v) } },
-        onClassic = {
-            classicKind = lastKind
-            Recorder.log(ctx, "PERDE", "Gizli: bu durum için normal görünüm açıldı (Diğer)")
-            lastButtonsSig = "-"; lastSig = ""
-            lastState?.let { render(it) }
-        },
-        onExit = { guarded { togglePrivacy() } })
+        onShow = { guarded { togglePrivacy() } })
     private var privacyOn = false
 
     /**
@@ -1751,23 +1746,19 @@ class Cover(
         run = { v, b -> press(v, b.label) { b.action() } },
         onBack = { v -> guarded { openMarti(v) } },
         onAcil = { v -> guarded { quickClean(v) } },
-        onClassic = {
-            classicKind = lastKind
-            Recorder.log(ctx, "PERDE", "Normal: bu iş için öteki düğmeler açıldı (Diğer)")
-            lastState?.let { syncPrivacy(it) }
-        },
         onPrivacy = { guarded { togglePrivacy() } })
     private var mixOn = false
     private var lastTone = Ui.SUCCESS
 
     private fun syncMix(s: State, style: String) {
-        // v0.9.73: eski (ayrıntılı) perde yalnız kod ve selfie için kalır. Normal modda her durum burada çizilir; Gizli
-        // modda "Diğer"e basılınca ya da Gizli'nin çizemediği durumda (iptal sebebi) yine bu görünüm açılır.
+        // v0.9.73: eski (ayrıntılı) perde yalnız kod ve selfie için kalır. Normal modda her durum burada çizilir.
+        // v0.9.85: Gizli modda yalnız Gizli'nin çizemediği zorunlu durumda (iptal sebebi) bu görünüm açılır; o durum
+        // bitince seçili moda dönülür, ayar değişmez. "Diğer" artık buraya geçirmez (18.12 kaydı: 45 sn'de 9 gidip gelme).
         val want = !codeOpen && !selfieOpen &&
-            (style == "karisim" || (style == "gizli" && (classicKind == lastKind || !privacy.supports(s))))
+            (style == "karisim" || (style == "gizli" && !privacy.supports(s)))
         if (want) {
             mix.setAcil(quickWanted)
-            mix.render(s, totals, target, lastTone, weekDays, CoverNotices.fresh(System.currentTimeMillis()))
+            mix.render(s, totals, target, lastTone, weekDays, CoverNotices.groups(System.currentTimeMillis()))
         }
         if (want == mixOn) return
         mixOn = want
@@ -1779,17 +1770,18 @@ class Cover(
             v.animate().alpha(1f).setDuration(Ui.Motion.BASE).setInterpolator(Ui.Motion.ease()).start()
         } else v.visibility = View.GONE
         Recorder.log(ctx, "PERDE", "Normal görünüm " + (if (want) "açık" else "kapalı") +
-            (if (!want && style == "karisim") " (bu durum kendi ekranında)" else ""))
+            (if (!want && style == "karisim") " (bu durum kendi ekranında)" else "") +
+            (if (want && style == "gizli") " (zorunlu ekran: iptal sebebi; seçili mod Gizli, ayar değişmedi)" else ""))
     }
 
     private fun syncPrivacy(s: State) {
         val p = Prefs(ctx)
         syncMix(s, p.coverStyle)
-        val want = p.coverStyle == "gizli" && !codeOpen && !selfieOpen && privacy.supports(s) && classicKind != lastKind
+        val want = p.coverStyle == "gizli" && !codeOpen && !selfieOpen && privacy.supports(s)
         if (want) {
             privacy.setAcil(quickWanted)
             privacy.render(s, totals, target, weekDays, CoverPrivacy.Opts(p.privPortfolio, p.privSteps, p.privWorkout),
-                CoverNotices.fresh(System.currentTimeMillis()))
+                CoverNotices.groups(System.currentTimeMillis()))
         }
         if (want == privacyOn) return
         privacyOn = want
@@ -1799,8 +1791,8 @@ class Cover(
             v.alpha = 0f; v.visibility = View.VISIBLE
             v.animate().alpha(1f).setDuration(Ui.Motion.BASE).setInterpolator(Ui.Motion.ease()).start()
         } else v.visibility = View.GONE
-        Recorder.log(ctx, "PERDE", "Gizlilik görünümü " + (if (want) "açık" else "kapalı") +
-            (if (!want && p.coverStyle == "gizli") " (bu durum klasik perdede)" else ""))
+        Recorder.log(ctx, "PERDE", "Gizli görünüm " + (if (want) "açık" else "kapalı") +
+            (if (!want && p.coverStyle == "gizli") " (zorunlu ekran; seçili mod Gizli, bitince geri gelir)" else ""))
     }
 
     private val root: FrameLayout = object : FrameLayout(ctx) {
@@ -2197,8 +2189,6 @@ class Cover(
         if (kind != lastKind) {
             val first = lastKind.isEmpty()
             lastKind = kind
-            classicKind = null
-            syncPrivacy(s)
             // Liste başa döner: ana kartın üstü (para / karar) hep görünür. Bugün ve yazışma canlandırılmaz, anında oturur.
             scroll.scrollTo(0, 0)
             if (!first && isShown) listOf(mainCard, dock).forEachIndexed { i, v ->
@@ -2483,40 +2473,17 @@ class Cover(
     }
 
     /**
-     * v0.9.62 kilit düğmesi (ikinci sıranın sonunda, yalnız simge): perdeyi Gizlilik görünümüne alır (kilit ekranı
-     * gibi; Ayarlar → Perde ve baloncuk → Gizlilik ile aynı). Gizlilik açıkken ("Klasik" ile buraya gelindiyse)
-     * yeşil yanar; basınca önceki görünüme dönülür.
+     * v0.9.85 mod değişimi: Gizli ↔ Normal YALNIZ perdedeki "Gizle" (normal perde) / "Göster" (gizli perde) düğmesiyle
+     * olur ve seçim kalıcıdır ([Prefs.coverStyle]; Ayarlar'daki seçici de aynı ayarı yazar). Başka hiçbir yol modu
+     * değiştirmez: "Diğer"e uzun basış, eski perdedeki kilit kutucuğu ve "Diğer"in geçici normal görünümü kaldırıldı.
      */
-    private fun lockChip(): View {
-        val on = Prefs(ctx).coverStyle == "gizli"
-        val label = if (on) "Gizliliği kapat" else "Perdeyi gizle"
-        return FrameLayout(ctx).apply {
-            tag = "dar"
-            background = Ui.pressable(ctx, if (on) Ui.withAlpha(Ui.blend(Ui.SURFACE, Ui.SUCCESS, 0.26f), 244) else Ui.withAlpha(Ui.SURFACE, 236), Ui.R_FULL,
-                if (on) Ui.withAlpha(Ui.SUCCESS, 200) else EDGE)
-            addView(ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.LOCK, if (on) soft(Ui.SUCCESS) else DIM, 2f)) },
-                FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
-            contentDescription = label
-            isClickable = true
-            setOnClickListener { guarded { togglePrivacy() } }
-        }
-    }
-
-    /** Gizlilik görünümünü perdeden açar / kapatır; ayardaki seçim de değişir (önceki görünüm saklanır). */
     private fun togglePrivacy() {
         val p = Prefs(ctx)
-        if (p.coverStyle == "gizli" && classicKind == lastKind && classicKind != null) {
-            classicKind = null   // Gizli'den "Diğer" ile normal görünüme bakılıyordu: Gizle yine Gizli'ye döner
-        } else if (p.coverStyle == "gizli") {
-            p.coverStyle = p.coverStylePrev.takeIf { it == "karisim" || it == "klasik" } ?: "karisim"
-            classicKind = if (p.coverStyle == "karisim") lastKind else null
-            Recorder.log(ctx, "PERDE", "Gizlilik perdeden kapatıldı · görünüm ${p.coverStyle}")
-        } else {
-            p.coverStylePrev = p.coverStyle
-            p.coverStyle = "gizli"
-            classicKind = null
-            Recorder.log(ctx, "PERDE", "Gizlilik perdeden açıldı (önceki görünüm ${p.coverStylePrev})")
-        }
+        val toHidden = p.coverStyle != "gizli"
+        p.coverStyle = if (toHidden) "gizli" else "karisim"
+        Recorder.log(ctx, "PERDE", if (toHidden) "Mod: Normal → Gizli (perdedeki Gizle düğmesi) · seçim kalıcı"
+            else "Mod: Gizli → Normal (perdedeki Göster düğmesi) · seçim kalıcı")
+        mix.closeMore(); privacy.closeMore()
         lastButtonsSig = "-"; lastSig = ""
         lastState?.let { render(it) }
     }
@@ -2583,7 +2550,7 @@ class Cover(
             }
             second.take(2).map(chip) + chipButton(null, "Diğer", Ico.Kind.MORE) { toggleMore() }
         }
-        secRow.addView(rowOf(chips + lockChip(), CHIP_DP), mlp())
+        secRow.addView(rowOf(chips, CHIP_DP), mlp())
         (secRow.layoutParams as? LinearLayout.LayoutParams)?.topMargin = if (hero != null || rest.isNotEmpty()) gap else 0
 
         // İptal sebepleri (ve teklif dışı kart düğmeleri artık yuvada): kartın içinde yalnız sebep listesi

@@ -20,6 +20,7 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
         SUN, MOON, CLOUD, PARTLY, RAIN, SNOW, FOG, STORM, BACKSPACE, UP, LOCK, CUP,
         SPARK, FILE, INFO, CHEVRON, BACK, ALERT, MORE, CAR, FACE, POWER,
         PENCIL, PLUS, MONEY_IN, MONEY_OUT,
+        STEPS, UNLOCK, BELL_OFF,
     }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -278,6 +279,35 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
             }
             // Diğer: yan yana üç nokta
             Kind.MORE -> { c.drawCircle(5.5f, 12f, 1.8f, fill); c.drawCircle(12f, 12f, 1.8f, fill); c.drawCircle(18.5f, 12f, 1.8f, fill) }
+            // v0.9.85 adım (ayak izi): iki taban ve topukları; gizli perdede "Adımlar" kutusunun başlığı
+            Kind.STEPS -> {
+                val p = Path()
+                p.moveTo(6.5f, 3.5f); p.rCubicTo(1.7f, 0f, 2.8f, 1.6f, 2.8f, 4f); p.rCubicTo(0f, 2f, -0.6f, 3.2f, -0.8f, 4.5f)
+                p.lineTo(5f, 12f); p.rCubicTo(-0.4f, -1.4f, -1.3f, -2.6f, -1.3f, -4.6f); p.rCubicTo(0f, -2.3f, 1.1f, -3.9f, 2.8f, -3.9f); p.close()
+                p.moveTo(5.2f, 14.2f); p.lineTo(8.3f, 14.2f); p.lineTo(8.3f, 15.4f)
+                p.arcTo(RectF(5.2f, 13.85f, 8.3f, 16.95f), 0f, 180f); p.close()
+                p.moveTo(17.5f, 8f); p.rCubicTo(-1.7f, 0f, -2.8f, 1.6f, -2.8f, 4f); p.rCubicTo(0f, 2f, 0.6f, 3.2f, 0.8f, 4.5f)
+                p.lineTo(19f, 16.5f); p.rCubicTo(0.4f, -1.4f, 1.3f, -2.6f, 1.3f, -4.6f); p.rCubicTo(0f, -2.3f, -1.1f, -3.9f, -2.8f, -3.9f); p.close()
+                p.moveTo(15.7f, 18.7f); p.lineTo(18.8f, 18.7f); p.lineTo(18.8f, 19.9f)
+                p.arcTo(RectF(15.7f, 18.35f, 18.8f, 21.45f), 0f, 180f); p.close()
+                c.drawPath(p, stroke)
+            }
+            // Açık kilit: gizli perdede "Göster" (normal görünüme dön)
+            Kind.UNLOCK -> {
+                c.drawRoundRect(RectF(5.5f, 10.5f, 18.5f, 20.5f), 2.2f, 2.2f, stroke)
+                c.drawArc(RectF(8f, 3.5f, 16f, 13.5f), 180f, 150f, false, stroke)
+                line(c, 8f, 8.5f, 8f, 10.5f)
+                c.drawCircle(12f, 15.5f, 1.3f, fill)
+            }
+            // Üstü çizili zil: bildirimler sessizde (yolcu araçtayken)
+            Kind.BELL_OFF -> {
+                val p = Path()
+                p.moveTo(6f, 16f); p.lineTo(6f, 11f); p.arcTo(RectF(6f, 5f, 18f, 17f), 180f, 128f)
+                p.moveTo(18f, 11f); p.lineTo(18f, 16f); p.lineTo(19.5f, 18f); p.lineTo(9f, 18f)
+                c.drawPath(p, stroke)
+                c.drawArc(RectF(10f, 18.5f, 14f, 22.5f), 0f, 180f, false, stroke)
+                line(c, 4f, 4f, 20f, 20f)
+            }
             Kind.BACKSPACE -> {
                 poly(c, true, 8.5f, 5.5f, 20.5f, 5.5f, 20.5f, 18.5f, 8.5f, 18.5f, 3f, 12f)
                 line(c, 11.5f, 9.5f, 16.5f, 14.5f); line(c, 16.5f, 9.5f, 11.5f, 14.5f)

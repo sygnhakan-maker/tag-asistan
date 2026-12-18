@@ -45,8 +45,7 @@ class CoverMix(
     private val run: (View, Cover.Btn) -> Unit,
     private val onBack: (View) -> Unit,
     private val onAcil: (View) -> Unit,
-    private val onClassic: () -> Unit,
-    /** "Gizle": Gizlilik görünümüne geçer. */
+    /** "Gizle": Gizli moda geçer (ayar kalıcı değişir). */
     private val onPrivacy: () -> Unit = {},
 ) {
     private val g = CoverGlass(ctx)
@@ -66,8 +65,9 @@ class CoverMix(
 
     // ------------------------------------------------------------ üst: yuvarlak Acil / Geri, tarih, saat, durum hapı
 
-    private val acilBtn = g.roundBtn(Ico.Kind.POWER, "Acil", SOFT_RED, Ui.withAlpha(Ui.DANGER, 150), desc = "Acil (hızlı temizlik)") { onAcil(it) }
-    private val backBtn = g.roundBtn(Ico.Kind.BACK, "Geri", Ui.FG, Color.argb(60, 255, 255, 255)) { onBack(it) }
+    // v0.9.85: Acil ve Geri 42 dp, etiketsiz (dokunma alanı 56 dp); durum hapı ikisinin arasında, çubuk 44 dp
+    private val acilBtn = g.topBtn(Ico.Kind.POWER, "Acil (hızlı temizlik)", Ui.DANGER, SOFT_RED) { onAcil(it) }
+    private val backBtn = g.topBtn(Ico.Kind.BACK, "Geri") { onBack(it) }
 
     private val clockTv = tv(Ui.Type.CLOCK).apply { gravity = Gravity.CENTER; textSize = 76f; maxLines = 1; letterSpacing = -0.02f }
     private val dateTv = tv(Ui.Type.STRONG, Color.argb(225, 255, 255, 255)).apply {
@@ -75,17 +75,13 @@ class CoverMix(
     }
     private val pillTv = tv(Ui.Type.CAPTION, Ui.FG).apply {
         gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-        setPadding(dp(12), dp(5), dp(12), dp(5)); background = g.glass(14f, 30)
+        setPadding(dp(12), dp(5), dp(12), dp(5))
+        background = GradientDrawable().apply { setColor(Color.argb(66, 0, 0, 0)); cornerRadius = dpf(14f); setStroke(dp(1), Color.argb(26, 255, 255, 255)) }
     }
-    private val topBar = FrameLayout(ctx).apply {
-        addView(acilBtn, FrameLayout.LayoutParams(W, W, Gravity.START))
-        addView(backBtn, FrameLayout.LayoutParams(W, W, Gravity.END))
-        val mid = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            addView(dateTv, lp(top = 6)); addView(clockTv, lp())
-            addView(pillTv, lp(W, top = 2))
-        }
-        addView(mid, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, W).apply { leftMargin = dp(76); rightMargin = dp(76) })
+    private val topBar = g.topBar(acilBtn, pillTv, backBtn)
+    private val hero = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+        addView(dateTv, lp(top = 8)); addView(clockTv, lp())
     }
 
     // ------------------------------------------------------------ çizimler: aşama çizgisi, yol çubuğu, eşik çubuğu
@@ -308,7 +304,8 @@ class CoverMix(
     private val scroll: ScrollView = FitScroll().apply { isVerticalScrollBarEnabled = false; isFillViewport = false; addView(body) }
     private val col = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        addView(topBar, lp())
+        addView(topBar, g.topBarLp())
+        addView(hero, lp())
         // Basış sonucu ("… yapılıyor") orta bölümün altına biner: çıkınca kart ve düğmeler yerinden oynamaz
         addView(FrameLayout(ctx).apply {
             addView(scroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -348,7 +345,7 @@ class CoverMix(
     private fun openMore() {
         sheetList.removeAllViews()
         rest.forEach { b ->
-            sheetList.addView(bigBtn(b, false, false, before = { closeMore() }), lp(h = dp(60), top = 10))
+            sheetList.addView(bigBtn(b, false, false, before = { closeMore() }), lp(h = dp(56), top = 10))
         }
         sheetList.addView(bigBtn(Cover.Btn("Kapat", null, Cover.GRAY) {}, false, false, local = { closeMore() }), lp(h = dp(56), top = 10))
         sheet.alpha = 0f; sheet.visibility = View.VISIBLE
@@ -417,17 +414,18 @@ class CoverMix(
     private var lastDock = "-"
 
     fun render(s: Cover.State, t: Earnings.Totals?, target: Double, tone: Int, weekDays: List<Double?> = emptyList(),
-               notices: List<CoverNotices.Notice> = emptyList(), now: Long = System.currentTimeMillis()) {
+               notices: List<CoverNotices.Group> = emptyList(), now: Long = System.currentTimeMillis()) {
         val offer = s.verdict.isNotBlank()
         val kind = when { offer -> "teklif"; s.cancelPicking -> "iptal"; s.idle -> "bekleme"; else -> s.caption }
+        val plan = CoverNotices.plan(notices, phaseOf(s))
         val sig = listOf(s.cancelPicking, s.caption, s.big, s.bigColor, s.lines, s.note, s.headNote, s.verdict, s.pay, s.payColor, s.chat, s.extra,
             s.glance?.copy(countdown = null), s.idle, s.stats, s.eta, s.etaUnit, s.progress?.let { (it * 100).toInt() }, s.legs, s.today,
             s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color },
             t?.net, t?.jobsDone, t?.onlineMin, target, tone, weekDays,
-            notices.map { it.id + it.text + CoverNotices.ago(it.at, now) }).joinToString("|")
+            plan.sig(now)).joinToString("|")
         if (sig != lastSig) {
             lastSig = sig
-            draw(s, t, target, tone, offer, weekDays, notices, now)
+            draw(s, t, target, tone, offer, weekDays, plan, now)
             if (kind != lastKind) {
                 val first = lastKind.isEmpty()
                 lastKind = kind
@@ -454,10 +452,21 @@ class CoverMix(
         }
     }
 
+    private fun inCar(s: Cover.State) = s.caption.contains("araçta", true) || s.caption.contains("Yolculuk", true)
+
+    /** Bildirimlere ayrılan yer: beklerken 2 uygulama, teklifte ve iş sürerken 1, yolcu araçtayken yalnız sayaç. */
+    private fun phaseOf(s: Cover.State) = when {
+        s.verdict.isNotBlank() -> CoverNotices.Phase.OFFER
+        s.idle && !s.cancelPicking -> CoverNotices.Phase.WAIT
+        inCar(s) -> CoverNotices.Phase.IN_CAR
+        else -> CoverNotices.Phase.JOB
+    }
+    private var lastNoticeLog = ""
+
     private fun line(s: Cover.State, k: String) = s.lines.firstOrNull { it.startsWith("$k:") }?.substringAfter(":")?.trim()
 
     private fun draw(s: Cover.State, t: Earnings.Totals?, target: Double, tone: Int, offer: Boolean, weekDays: List<Double?>,
-                     notices: List<CoverNotices.Notice>, now: Long) {
+                     notices: CoverNotices.Plan, now: Long) {
         val soft = Cover.softTone(tone)
         val pick = s.cancelPicking
         val idle = s.idle && !offer && !pick
@@ -465,13 +474,14 @@ class CoverMix(
 
         // --- üst: beklerken saat büyük; iş / teklif sürerken küçülür, yer karta kalır
         clockTv.textSize = if (idle) 76f else 46f
-        show(pillTv, !job)   // iş sürerken durum kartın başlığında yazıyor; hap yer kaplamasın
         val busy = idle && s.big.startsWith("Meşgul")
         pillTv.text = when {
             busy -> "◐  Molada · teklif gelmez"
             idle && s.big.startsWith("Müsait") -> "●  Müsait · teklif bekleniyor"
             idle -> "○  " + s.big.ifBlank { "Durum bilinmiyor" }
             offer -> "●  " + s.caption.ifBlank { "Yeni teklif" }
+            job && inCar(s) -> "●  Yolcu araçta"
+            job && s.caption.contains("Yolcuya", true) -> "●  İş sürüyor · yolcuya"
             else -> "●  " + s.caption
         }
         pillTv.setTextColor(soft)
@@ -482,7 +492,16 @@ class CoverMix(
         if (last != null && !offer) chatBox.addView(
             g.notice(Ico.Kind.BELL, Color.rgb(0x3F, 0xA9, 0x6B), "Yolcu · mesaj", "", last, bodyLines = 3).apply { contentDescription = "Yolcu: $last" })
         show(chatBox, chatBox.childCount > 0)
-        g.fillNotices(noticeBox, notices, if (offer) 1 else if (job) 2 else 3, now, compact = job)
+        g.fillNotices(noticeBox, notices, now)
+        // Kayıt (içerik yok, yalnız sayılar): Hata Denetçisi gruplamayı buradan doğrular
+        val nl = "${notices.priority.size}|${notices.rows.size}|${notices.moreCount}|${notices.moreApps}|${notices.quietCount}"
+        if (nl != lastNoticeLog) {
+            lastNoticeLog = nl
+            if (!notices.empty) Recorder.log(ctx, "PERDE", "Bildirimler: ${notices.rows.size} uygulama satırı" +
+                (if (notices.priority.isNotEmpty()) " · ${notices.priority.size} ödeme" else "") +
+                (if (notices.moreCount > 0) " · +${notices.moreCount} bildirim (${notices.moreApps} uygulama) gizli" else "") +
+                (if (notices.quietCount > 0) " · sessizde ${notices.quietCount} bekliyor" else ""))
+        }
         droppable.clear(); dropped = 0
         val tail = ArrayList<View>()   // adresler: en son kalkanlar
 
@@ -611,7 +630,7 @@ class CoverMix(
     private fun buildRide(s: Cover.State, tone: Int, soft: Int, tail: ArrayList<View>) {
         rideCard.removeAllViews()
         val pickup = s.caption.contains("Yolcuya", true)
-        val inCar = s.caption.contains("araçta", true) || s.caption.contains("Yolculuk", true)
+        val inCar = inCar(s)
         val stage = when { pickup -> 1; inCar -> 2; s.caption.contains("Ödeme", true) -> 3; else -> -1 }
         // Adresteyim gönderildiyse asıl düğme "Kod" olur: yolcu bekleniyor
         val arrived = pickup && (s.shortcuts + s.cardButtons).any { it.label == "Kod" }
@@ -740,15 +759,15 @@ class CoverMix(
             b.icon?.let { addView(ImageView(ctx).apply { setImageDrawable(Ico(it, if (filled) ink else Cover.softTone(b.color).takeIf { b.color != Cover.GRAY && b.color != 0 } ?: ink, 2.6f)) },
                 LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) }) }
             addView(TextView(ctx).apply {
-                Ui.style(this, Ui.Type.BUTTON, ink); text = b.label; textSize = 20f; maxLines = 1
-                setAutoSizeTextTypeUniformWithConfiguration(13, 20, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                Ui.style(this, Ui.Type.BUTTON, ink); text = b.label; textSize = 19f; maxLines = 1
+                setAutoSizeTextTypeUniformWithConfiguration(13, 19, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             }, LinearLayout.LayoutParams(W, dp(30)))
         }
         return FrameLayout(ctx).apply {
             background = when {
-                filled -> Ui.pressable(ctx, Ui.withAlpha(c, 240), Ui.R_ACTION)
-                b.color == Cover.GRAY || b.color == 0 -> Ui.pressable(ctx, Color.argb(46, 255, 255, 255), Ui.R_ACTION, Color.argb(40, 255, 255, 255))
-                else -> Ui.pressable(ctx, Ui.withAlpha(c, 40), Ui.R_ACTION, Ui.withAlpha(c, 200), strokeDp = 1.5f)
+                filled -> g.faceFill(c)
+                b.color == Cover.GRAY || b.color == 0 -> g.faceLine()
+                else -> g.faceLine(c)
             }
             addView(inner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT).apply {
                 leftMargin = dp(10); rightMargin = dp(10)
@@ -759,7 +778,7 @@ class CoverMix(
                 addView(bar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(7), Gravity.BOTTOM))
                 clipToOutline = true
                 outlineProvider = object : android.view.ViewOutlineProvider() {
-                    override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, dpf(Ui.R_ACTION)) }
+                    override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, dpf(CoverGlass.MAIN_R)) }
                 }
             }
             contentDescription = b.label
@@ -770,16 +789,15 @@ class CoverMix(
 
     private fun roundFor(b: Cover.Btn): View {
         val tint = when (b.color) { Cover.GREEN, Cover.YELLOW, Cover.RED -> Cover.softTone(b.color); else -> Ui.FG }
-        val ring = when (b.color) { Cover.GREEN -> Ui.withAlpha(Ui.SUCCESS, 170); Cover.YELLOW -> Ui.withAlpha(Ui.WARNING, 170)
-            Cover.RED -> Ui.withAlpha(Ui.DANGER, 150); else -> Color.argb(50, 255, 255, 255) }
-        return g.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), tint, ring, desc = b.label) { v -> tap(v, b) }
+        val tone = when (b.color) { Cover.GREEN -> Ui.SUCCESS; Cover.YELLOW -> Ui.WARNING; Cover.RED -> Ui.DANGER; else -> null }
+        return g.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), tone, desc = b.label, tint = tint) { v -> tap(v, b) }
     }
 
     private fun buildDock(s: Cover.State, offer: Boolean) {
         primaryBox.removeAllViews(); roundRow.removeAllViews(); countBar = null
         actions = (s.shortcuts + s.cardButtons).associateBy { it.label + it.color }
         val rounds = ArrayList<View>()
-        val h = dp(72)
+        val h = dp(CoverGlass.MAIN_H)
         closeMore()
         val shown = ArrayList<Cover.Btn>()
         if (s.cancelPicking) {
@@ -803,11 +821,12 @@ class CoverMix(
             if (primary != null) primaryBox.addView(bigBtn(primary, !s.idle, false), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, h))
             // Renkli (önemli) düğmeler öne; üçten fazlası "Diğer"de
             common.filter { it !== primary }.sortedByDescending { it.color == Cover.GREEN || it.color == Cover.YELLOW }.take(3).forEach { shown += it; rounds += roundFor(it) }
-            rounds += g.roundBtn(Ico.Kind.LOCK, "Gizle", Ui.FG, Color.argb(50, 255, 255, 255), desc = "Perdeyi gizle") { onPrivacy() }
+            // v0.9.85: Gizli moda geçişin TEK yolu (seçim kalıcı; geri dönüş gizli perdedeki "Göster")
+            rounds += g.roundBtn(Ico.Kind.LOCK, "Gizle", desc = "Perdeyi gizle") { onPrivacy() }
         }
         // Sıraya sığmayanlar "Diğer"de, aynı tasarımda açılır; kalan yoksa düğme de yok
         rest = (s.shortcuts + s.cardButtons).filter { b -> shown.none { it === b } }
-        if (rest.isNotEmpty()) rounds += g.roundBtn(Ico.Kind.MORE, "Diğer", Ui.FG, Color.argb(50, 255, 255, 255), desc = "Diğer işlemler") { openMore() }
+        if (rest.isNotEmpty()) rounds += g.roundBtn(Ico.Kind.MORE, "Diğer", desc = "Diğer işlemler") { openMore() }
         show(primaryBox, primaryBox.childCount > 0)
         rounds.forEach { roundRow.addView(it, LinearLayout.LayoutParams(0, W, 1f)) }
     }

@@ -147,10 +147,10 @@ class Speaker(
         if (!always && quiet()) {
             lastQuiet = text
             if (chime) {
-                Recorder.log(appCtx, "SES", "Gizli mod (${tone.label} sesi): $text")
+                Recorder.log(appCtx, "SES", "Sessiz mod (${tone.label} sesi): $text")
                 Tones.play(appCtx, tone, 1, onDone)
             } else {
-                Recorder.log(appCtx, "SES", "Gizli mod (sessiz): $text")
+                Recorder.log(appCtx, "SES", "Sessiz mod (sessiz): $text")
                 onDone?.let { main.post(it) }
             }
             return

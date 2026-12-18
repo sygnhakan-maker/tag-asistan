@@ -44,7 +44,9 @@ class CleanNotifListener : NotificationListenerService() {
                 val big = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: ""
                 if (CoverNotices.accepts(s.packageName, title, text, s.isOngoing,
                         s.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0, own = s.packageName == packageName,
-                        marti = false, maps = s.packageName == "com.google.android.apps.maps"))
+                        marti = false, maps = s.packageName == "com.google.android.apps.maps",
+                        media = CoverNotices.isMedia(s.notification.category, ex.getString(Notification.EXTRA_TEMPLATE),
+                            ex.containsKey(Notification.EXTRA_MEDIA_SESSION))))
                     // 17.12 kaydı: perdeye konan bildirim denetlenebilsin diye kayda yalnız paket adı yazılır
                     if (CoverNotices.post(s.packageName, title, big.ifBlank { text }, System.currentTimeMillis()))
                         Recorder.log(this, "PERDE", "Bildirim perdeye alındı: ${s.packageName} (bildirim erişimi)")

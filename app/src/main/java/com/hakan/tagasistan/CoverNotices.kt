@@ -12,11 +12,25 @@ package com.hakan.tagasistan
 object CoverNotices {
     data class Notice(val id: String, val pkg: String, val title: String, val text: String, val at: Long)
 
-    /** Bellekte tutulan en çok bildirim ve bir bildirimin perdede kalma süresi. */
-    const val KEEP = 8
-    const val TTL_MS = 15 * 60_000L
+    /**
+     * v0.9.85 perdede uygulama (paket) başına TEK satır: ad, son bildirimin zamanı ve sayısı ("YouTube Music · 4").
+     * 18.12 kaydı: kart kimliği paket|başlık olduğu için her şarkı değişimi yeni kart açıyor, perde bildirimle doluyordu.
+     * [priority]: banka (ödeme) bildirimi; gruplama sınırının dışında, özetiyle ([title]/[text]) gösterilir.
+     */
+    data class Group(val pkg: String, val count: Int, val at: Long, val title: String, val text: String, val priority: Boolean)
 
-    private val list = ArrayList<Notice>()
+    /** Bellekte tutulan en çok uygulama, uygulama başına en çok bildirim ve bir satırın perdede kalma süresi. */
+    const val KEEP = 8
+    const val KEEP_PER_APP = 6
+    const val TTL_MS = 15 * 60_000L
+    /** Aynı uygulamadan bu süre içinde art arda gelenler tek bildirim sayılır (iki kaynak, mesaj + özet çifti). */
+    const val PAIR_MS = 1_500L
+
+    private class Bucket(val pkg: String) {
+        var count = 0; var at = 0L; var priority = false
+        val items = ArrayList<Notice>()
+    }
+    private val list = ArrayList<Bucket>()
 
     /** Liste değişince (ana iş parçacığına perde taşır). */
     @Volatile var onChange: (() -> Unit)? = null
@@ -32,11 +46,18 @@ object CoverNotices {
      * Martı'nın, Haritalar'ın ve asistanın kendi bildirimleri de (bunlar perdede zaten iş kartı / yazışma olarak var).
      */
     fun accepts(pkg: String, title: String, text: String, ongoing: Boolean, groupSummary: Boolean,
-                own: Boolean, marti: Boolean, maps: Boolean): Boolean {
-        if (own || marti || maps || ongoing || groupSummary) return false
+                own: Boolean, marti: Boolean, maps: Boolean, media: Boolean = false): Boolean {
+        if (own || marti || maps || ongoing || groupSummary || media) return false
         if (pkg == "android" || SKIP_PARTS.any { pkg.contains(it, true) }) return false
         return title.isNotBlank() || text.isNotBlank()
     }
+
+    /**
+     * Medya oynatıcı bildirimi mi (çalan şarkı): kategori "transport", MediaStyle şablonu ya da medya oturumu taşıyan
+     * bildirim. Bunlar perdede satır açmaz ve sayılmaz (duraklatılınca "süren" olmaktan çıkıp her şarkıda yeniden düşüyordu).
+     */
+    fun isMedia(category: String?, template: String?, hasSession: Boolean): Boolean =
+        hasSession || category == "transport" || (template?.substringAfterLast('$')?.contains("Media") == true)
 
     /**
      * 17.12 kaydı (21:31:16, yolcu araçtayken): banka bildirimi perdede tam metniyle (gönderenin adı, hesap
@@ -71,16 +92,26 @@ object CoverNotices {
         return s.substring(0, m.range.first).trimEnd(' ', '.', ',', ':', ';', '-', '·')
     }
 
-    /** Bildirimi ekler ya da aynı gönderenin eskisini günceller. Görünen bir şey değiştiyse true. */
+    /**
+     * Bildirimi uygulamasının satırına ekler. Aynı gönderenin aynı içeriği (iki kaynak: erişilebilirlik + dinleyici)
+     * yenilenmez; aynı uygulamadan [PAIR_MS] içinde gelen ikinci bildirim sayıyı artırmaz. Görünen bir şey değiştiyse true.
+     */
     fun post(pkg: String, title: String, text: String, now: Long): Boolean {
         val (st, sx) = shown(pkg, title, text)
         val n = Notice(idOf(pkg, title), pkg, st.trim(), sx.trim(), now)
+        val pri = Recorder.isBankNotice(pkg, "$title · $text")
         val changed = synchronized(list) {
-            val i = list.indexOfFirst { it.id == n.id }
-            // İki kaynaktan (erişilebilirlik + dinleyici) aynı bildirim iki kez gelir: içerik aynıysa yenilenmez
-            if (i >= 0 && list[i].text == n.text) return false
-            if (i >= 0) list.removeAt(i)
-            list.add(n)
+            var b = list.firstOrNull { it.pkg == pkg }
+            val i = b?.items?.indexOfFirst { it.id == n.id } ?: -1
+            if (b != null && i >= 0 && b.items[i].text == n.text) return false
+            val pair = b != null && now - b.at in 0..PAIR_MS
+            if (b == null) b = Bucket(pkg) else list.remove(b)
+            if (i >= 0) b.items.removeAt(i)
+            b.items.add(n)
+            while (b.items.size > KEEP_PER_APP) b.items.removeAt(0)
+            if (!pair || b.count == 0) b.count++
+            b.at = now; b.priority = pri
+            list.add(b)
             while (list.size > KEEP) list.removeAt(0)
             true
         }
@@ -88,9 +119,20 @@ object CoverNotices {
         return changed
     }
 
-    /** Bildirim telefonda silindi ya da sürücü perdede dokunup kapattı. */
+    /** Bildirim telefonda silindi: uygulamanın sayısı bir düşer; son bildirimi de gittiyse satırı kalkar. */
     fun remove(id: String) {
-        val changed = synchronized(list) { list.removeAll { it.id == id } }
+        val changed = synchronized(list) {
+            val b = list.firstOrNull { g -> g.items.any { it.id == id } } ?: return
+            b.items.removeAll { it.id == id }
+            if (b.items.isEmpty()) list.remove(b) else b.count = (b.count - 1).coerceAtLeast(1)
+            true
+        }
+        if (changed) onChange?.invoke()
+    }
+
+    /** Sürücü perdede uygulamanın satırına dokundu: o uygulamanın bütün bildirimleri kalkar. */
+    fun removePkg(pkg: String) {
+        val changed = synchronized(list) { list.removeAll { it.pkg == pkg } }
         if (changed) onChange?.invoke()
     }
 
@@ -99,10 +141,45 @@ object CoverNotices {
         if (changed) onChange?.invoke()
     }
 
-    /** Süresi dolmamış bildirimler, en yenisi başta. */
+    private fun prune(now: Long) { list.removeAll { now - it.at > TTL_MS || it.at - now > 60_000L } }
+
+    /** Süresi dolmamış bildirimler (uygulama başına saklananlar), en yenisi başta. */
     fun fresh(now: Long): List<Notice> = synchronized(list) {
-        list.removeAll { now - it.at > TTL_MS || it.at - now > 60_000L }
-        list.reversed()
+        prune(now)
+        list.flatMap { it.items }.sortedByDescending { it.at }
+    }
+
+    /** Süresi dolmamış uygulama satırları, en yenisi başta. Başlık / metin son bildirimindir. */
+    fun groups(now: Long): List<Group> = synchronized(list) {
+        prune(now)
+        list.reversed().map { b -> val l = b.items.last(); Group(b.pkg, b.count, b.at, l.title, l.text, b.priority) }
+    }
+
+    /** Perdenin durumu: bildirimlere ne kadar yer var. */
+    enum class Phase { WAIT, OFFER, JOB, IN_CAR }
+
+    /**
+     * Perdede görünecek satırlar. [priority] (ödeme) satırları sınırın dışındadır ve hep görünür; kalanlardan beklerken
+     * en çok 2, teklifte ve iş sürerken 1 uygulama, gerisi [more] ("+N bildirim daha · M uygulama"). Yolcu araçtayken
+     * uygulama satırı çizilmez, yalnız [quiet] ("Bildirimler sessizde · N bekliyor").
+     */
+    data class Plan(val priority: List<Group>, val rows: List<Group>, val moreCount: Int, val moreApps: Int, val quietCount: Int) {
+        val more: String get() = if (moreCount > 0) "+$moreCount bildirim daha · $moreApps uygulama" else ""
+        val quiet: String get() = if (quietCount > 0) "Bildirimler sessizde · $quietCount bekliyor" else ""
+        val empty: Boolean get() = priority.isEmpty() && rows.isEmpty() && moreCount == 0 && quietCount == 0
+        /** Değişiklik imzası (perde yalnız görünen bir şey değişince yeniden çizer). */
+        fun sig(now: Long): String = (priority + rows).joinToString(",") { it.pkg + it.count + it.text + ago(it.at, now) } + "|$moreCount|$moreApps|$quietCount"
+    }
+
+    const val MAX_PRIORITY = 2
+
+    fun plan(groups: List<Group>, phase: Phase): Plan {
+        val pri = groups.filter { it.priority }.take(MAX_PRIORITY)
+        val rest = groups.filter { g -> pri.none { it.pkg == g.pkg } }
+        if (phase == Phase.IN_CAR) return Plan(pri, emptyList(), 0, 0, rest.sumOf { it.count })
+        val max = if (phase == Phase.WAIT) 2 else 1
+        val hidden = rest.drop(max)
+        return Plan(pri, rest.take(max), hidden.sumOf { it.count }, hidden.size, 0)
     }
 
     /** Uygulama adı bilinmiyorsa paket adından okunur bir ad ("com.whatsapp" → "Whatsapp"). */

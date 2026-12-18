@@ -183,7 +183,9 @@ class ScreenTest {
         val c = phone()
         assertInside(c, 768, 1664, "perde_telefon_bekleme", 60, idleState, weather = true)
         assertIdle(c)
-        assertTrue("beklerken saat küçüldü", c.clockLevelForTest == CoverPlan.CLOCK_FULL)
+        // Yer darlığından (yükseklik) saat küçülmemeli. Tarih uzunsa (ör. "18 Aralık Cuma" + hava) saat, başlık tek
+        // satırda kalsın diye bilerek sıkı boya iner ([Cover.chooseHeadForm]); test artık günün tarihine bağlı düşmez.
+        assertEquals("beklerken saat yer darlığından küçüldü", c.headClockCapForTest, c.clockLevelForTest)
         assertTrue("başlık tek satır değil", !c.headFormForTest.stacked)
     }
 
@@ -451,7 +453,9 @@ class ScreenTest {
         assertInside(c, 786, 1704, "perde_gercek_bekleme_hava", 60,
             Cover.State(caption = "Durum", big = "Müsait · teklif bekleniyor", idle = true, shortcuts = buttons), weather = true)
         // Uzun ekranda beklerken saat tam boyda kalır
-        assertTrue("beklerken saat küçüldü", c.clockLevelForTest == CoverPlan.CLOCK_FULL)
+        // Yer darlığından (yükseklik) saat küçülmemeli. Tarih uzunsa (ör. "18 Aralık Cuma" + hava) saat, başlık tek
+        // satırda kalsın diye bilerek sıkı boya iner ([Cover.chooseHeadForm]); test artık günün tarihine bağlı düşmez.
+        assertEquals("beklerken saat yer darlığından küçüldü", c.headClockCapForTest, c.clockLevelForTest)
     }
 
     @Test fun perdeGercekBeklemeBuyukYazi() {
@@ -528,6 +532,7 @@ class ScreenTest {
             // İptal sebebi seçimi klasik perdede açılır
             c.render(pickupState.copy(cancelPicking = true))
             assertTrue("iptal seçimi gizlilikte kaldı", c.privacyForTest.visibility != View.VISIBLE)
+            assertEquals("zorunlu ekran ayarı değiştirdi", "gizli", Prefs(ctx).coverStyle)
             assertTrue(!accepted)
         } finally { Prefs(ctx).coverStyle = "klasik" }
     }
@@ -558,6 +563,34 @@ class ScreenTest {
             assertTrue("bildirim kartı yok", nt != null && nt.height > 0)
             nt!!.performClick()
             assertEquals(1, CoverNotices.fresh(System.currentTimeMillis()).size)
+            // v0.9.85: aynı uygulamadan gelenler tek satır; düğme ailesi ölçüleri (Acil / Geri 42 dp görsel, 56 dp dokunma)
+            val t0 = System.currentTimeMillis() - 60_000
+            CoverNotices.post("com.example.kargo", "Kargo", "Yola çıktı", t0)
+            repeat(3) { CoverNotices.post("org.telegram.messenger", "Kişi $it", "m", t0 + 5_000 + it * 5_000) }
+            repeat(4) { CoverNotices.post("com.whatsapp", "Kişi $it", "m", t0 + 20_000 + it * 5_000) }
+            c.render(idleState.copy(big = "Müsait", shortcuts = listOf(Cover.Btn("Mola ver", Ico.Kind.CUP, Cover.YELLOW) {})))
+            ShadowLooper.idleMainLooper()
+            assertPainted(draw(c.rootForTest, "perde_karisim_grup", 786, 1704))
+            fun rows() = all(c.mixForTest) { it.contentDescription?.startsWith("Bildirim: ") == true && it.height > 0 }
+            assertEquals("beklerken ödeme + en çok 2 uygulama", 3, rows().size)
+            assertTrue("sayı yok", rows().any { it.contentDescription.toString().contains("Whatsapp · 4") })
+            val dd = ctx.resources.displayMetrics.density
+            listOf("Acil (hızlı temizlik)", "Geri").forEach { d ->
+                val b = find(c.mixForTest) { it.contentDescription == d }!!
+                assertEquals("$d dokunma alanı", (56 * dd).toInt(), b.width); assertEquals((56 * dd).toInt(), b.height)
+                assertEquals("$d görseli", (42 * dd).toInt(), (b as android.view.ViewGroup).getChildAt(0).width)
+            }
+            val gizle = find(c.mixForTest) { it.contentDescription == "Perdeyi gizle" }!!
+            assertEquals("kısayol görseli", (52 * dd).toInt(), (gizle as android.view.ViewGroup).getChildAt(0).width)
+            assertTrue("kısayol sütunu 56 dp'den dar", gizle.width >= (56 * dd).toInt())
+            assertEquals("ana düğme", (64 * dd).toInt(), find(c.mixForTest) { it.contentDescription == "Mola ver" }!!.height)
+            // Yolcu araçtayken uygulama satırı yok, yalnız sayaç (ödeme satırı kalır)
+            c.render(rideWithCalls)
+            ShadowLooper.idleMainLooper()
+            assertPainted(draw(c.rootForTest, "perde_karisim_sessizde", 786, 1704))
+            assertEquals(1, rows().size)
+            assertTrue("sessizde satırı yok", find(c.mixForTest) { it.contentDescription == "Bildirimler sessizde · 8 bekliyor" } != null)
+            CoverNotices.clear()
             CoverNotices.clear()
 
             val st = offerState(Verdict.Level.GOOD, 231.0, 16.3, 0.7f).let {
@@ -595,7 +628,7 @@ class ScreenTest {
             // Küçük ekranda da çizilir (orta bölüm kayar, düğmeler yerinde kalır)
             assertPainted(draw(c.rootForTest, "perde_karisim_kucuk", 720, 1280))
             val bitir2 = find(c.mixForTest) { it.contentDescription == "Bitir" }!!
-            assertTrue("küçük ekranda asıl düğme ezildi", bitir2.height >= (72 * ctx.resources.displayMetrics.density).toInt() - 1)
+            assertTrue("küçük ekranda asıl düğme ezildi", bitir2.height >= (64 * ctx.resources.displayMetrics.density).toInt() - 1)
             CoverNotices.clear()
             // Arama ekranı: aşama yok, ad büyük
             c.render(Cover.State(caption = "Yolcu aranıyor · 1. deneme", big = "T. A.", lines = listOf("Hoparlör açık"),
@@ -694,30 +727,82 @@ class ScreenTest {
         } finally { p.coverStyle = "klasik"; p.coverStylePrev = "" }
     }
 
-    /** v0.9.62: perdedeki kilit düğmesi Gizlilik görünümünü açar; "Klasik"e uzun basınca önceki görünüme dönülür. */
-    @Test fun perdedenGizlilik() {
+    /**
+     * v0.9.85: mod YALNIZ perdedeki Gizle / Göster düğmesiyle değişir ve kalıcıdır. Eski perdede kilit kutucuğu yok;
+     * gizli perdede "Diğer" (dokunma ve uzun basış) modu değiştirmez, kalan düğmeleri aynı görünümde açar; durum türü
+     * değişince ve zorunlu ekrandan (iptal sebebi) dönünce seçili mod korunur.
+     */
+    @Test fun modYalnizPerdedekiDugmeyleDegisir() {
+        val p = Prefs(ctx)
         try {
             val c = cover()
             c.render(rideWithCalls)
-            assertPainted(draw(c.rootForTest, "perde_kompakt_aracta", 822, 1782))
-            assertTrue(c.privacyForTest.visibility != View.VISIBLE)
-            val lock = find(c.dockForTest) { it.contentDescription == "Perdeyi gizle" }
-            assertTrue("kilit düğmesi yok", lock != null && lock.width > 0)
-            lock!!.performClick()
-            ShadowLooper.idleMainLooper()
-            assertEquals("gizli", Prefs(ctx).coverStyle)
-            assertEquals("klasik", Prefs(ctx).coverStylePrev)
-            assertPainted(draw(c.rootForTest, "perde_kompakt_gizli", 822, 1782))
-            assertTrue("gizlilik açılmadı", c.privacyForTest.visibility == View.VISIBLE)
-            val klasik = find(c.privacyForTest) { it.contentDescription == "Diğer" }
-            assertTrue("Klasik düğmesi yok", klasik != null)
+            assertTrue("eski perdede kilit kutucuğu duruyor", find(c.dockForTest) { it.contentDescription == "Perdeyi gizle" } == null)
+            p.coverStyle = "karisim"
+            var iptal = false
+            val ride = pickupState.copy(shortcuts = pickupState.shortcuts + Cover.Btn("İşi iptal et", Ico.Kind.CLOSE, Cover.RED) { iptal = true },
+                cardButtons = emptyList())
+            c.render(ride)
             ShadowLooper.idleMainLooper(3, java.util.concurrent.TimeUnit.SECONDS)
-            klasik!!.performLongClick()
+            Thread.sleep(2600)   // basış korumaları gerçek saate bakar
+            find(c.mixForTest) { it.contentDescription == "Perdeyi gizle" }!!.performClick()
             ShadowLooper.idleMainLooper()
-            draw(c.rootForTest, "perde_kompakt_geri", 822, 1782)
-            assertEquals("klasik", Prefs(ctx).coverStyle)
-            assertTrue("gizlilik kapanmadı", c.privacyForTest.visibility != View.VISIBLE)
-        } finally { Prefs(ctx).coverStyle = "klasik" }
+            assertEquals("gizli", p.coverStyle)
+            assertTrue("gizli görünüm açılmadı", c.privacyForTest.visibility == View.VISIBLE && c.mixForTest.visibility != View.VISIBLE)
+            assertPainted(draw(c.rootForTest, "perde_gizli_is", 786, 1704))
+            // Durum türü değişir (yolcuya → araçta → bekleme → teklif): mod aynı kalır
+            listOf(rideWithCalls, idleState, offerState(Verdict.Level.GOOD, 231.0, 16.3, 0.7f), ride).forEach {
+                c.render(it); ShadowLooper.idleMainLooper()
+                assertEquals("gizli", p.coverStyle)
+                assertTrue("durum değişince normal görünüm açıldı", c.privacyForTest.visibility == View.VISIBLE && c.mixForTest.visibility != View.VISIBLE)
+            }
+            // "Diğer": uzun basış hiçbir şey yapmaz; dokunuş kalan düğmeleri gizli görünümde açar
+            val more = find(c.privacyForTest) { it.contentDescription == "Diğer işlemler" }
+            assertTrue("gizli perdede Diğer yok", more != null)
+            more!!.performLongClick()
+            ShadowLooper.idleMainLooper()
+            assertEquals("gizli", p.coverStyle)
+            more.performClick()
+            ShadowLooper.idleMainLooper()
+            assertPainted(draw(c.rootForTest, "perde_gizli_diger", 786, 1704))
+            assertEquals("gizli", p.coverStyle)
+            assertTrue("Diğer normal görünümü açtı", c.privacyForTest.visibility == View.VISIBLE && c.mixForTest.visibility != View.VISIBLE)
+            val b = find(c.privacyForTest) { it.contentDescription == "İşi iptal et" }
+            assertTrue("İptal düğmesi gizli perdenin Diğer'inde yok", b != null && b.height > 0)
+            Thread.sleep(2600)
+            b!!.performClick()
+            ShadowLooper.idleMainLooper()
+            assertTrue("iptal çalışmadı", iptal)
+            // Zorunlu ekran (iptal sebebi) normal görünümde açılır; ayar değişmez, bitince Gizli geri gelir
+            c.render(ride.copy(cancelPicking = true))
+            ShadowLooper.idleMainLooper()
+            assertTrue(c.mixForTest.visibility == View.VISIBLE)
+            assertEquals("zorunlu ekran ayarı değiştirdi", "gizli", p.coverStyle)
+            c.render(ride)
+            ShadowLooper.idleMainLooper()
+            assertTrue("zorunlu ekrandan sonra Gizli'ye dönülmedi", c.privacyForTest.visibility == View.VISIBLE && c.mixForTest.visibility != View.VISIBLE)
+            // Adımlar kutusu ve Göster düğmesi; Göster normal moda döner ve kalıcıdır
+            val dd = ctx.resources.displayMetrics.density
+            val acil = find(c.privacyForTest) { it.contentDescription == "Acil (hızlı temizlik)" }!!
+            assertEquals((56 * dd).toInt(), acil.width); assertEquals((42 * dd).toInt(), (acil as android.view.ViewGroup).getChildAt(0).width)
+            Thread.sleep(2600)
+            find(c.privacyForTest) { it.contentDescription == "Perdeyi göster" }!!.performClick()
+            ShadowLooper.idleMainLooper()
+            assertEquals("karisim", p.coverStyle)
+            assertTrue("normal görünüm açılmadı", c.mixForTest.visibility == View.VISIBLE && c.privacyForTest.visibility != View.VISIBLE)
+            listOf(rideWithCalls, idleState, ride).forEach {
+                c.render(it); ShadowLooper.idleMainLooper()
+                assertEquals("karisim", p.coverStyle)
+                assertTrue(c.mixForTest.visibility == View.VISIBLE && c.privacyForTest.visibility != View.VISIBLE)
+            }
+        } finally { p.coverStyle = "klasik" }
+    }
+
+    private fun all(v: View, ok: (View) -> Boolean): List<View> {
+        val out = ArrayList<View>()
+        if (ok(v)) out += v
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) out += all(v.getChildAt(i), ok)
+        return out
     }
 
     private fun find(v: View, ok: (View) -> Boolean): View? {
