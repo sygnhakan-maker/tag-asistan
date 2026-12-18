@@ -47,14 +47,26 @@ object SubIo {
         }
         if (!askedPlace || SubReply.mapsLink(text) != null || SubReply.isLocationPin(text) || text.trim().length < 4) return null
         if (SubReply.intent(text) in setOf(SubReply.Intent.CANCEL, SubReply.Intent.WHERE, SubReply.Intent.YES, SubReply.Intent.NO)) return null
-        return try {
-            val g = Geocoder(ctx, Locale("tr"))
-            @Suppress("DEPRECATION")
-            val a = (if (near != null) g.getFromLocationName(text.trim(), 1, near.lat - 1.0, near.lon - 1.5, near.lat + 1.0, near.lon + 1.5)
-                else g.getFromLocationName(text.trim(), 1))?.firstOrNull() ?: return null
-            SubReply.Place(a.latitude, a.longitude, text.trim().take(60))
-        } catch (_: Exception) { null }
+        return find(ctx, text, near)
     }
+
+    /**
+     * Yazılı adresi haritada arar. 18.12 kaydı: ~220×250 km'lik kutuda ilk sonuç alınıyordu ("Cumhuriyet Cd." başka
+     * ilçeye düşüyordu). Artık sürücünün çevresinde ~30 km'lik kutuda en çok 3 sonuç alınır; sonuçlar birbirinden uzaksa
+     * ([SubReply.pickGeo]) yer seçilmez, aboneden daha açık adres istenir. Etiket bulunan yerin adıdır (abone teyit eder).
+     */
+    fun find(ctx: Context, text: String, near: SubReply.Place?): SubReply.Place? = try {
+        val g = Geocoder(ctx, Locale("tr"))
+        val q = text.trim()
+        @Suppress("DEPRECATION")
+        val list = (if (near != null) g.getFromLocationName(q, 3, near.lat - 0.14, near.lon - 0.18, near.lat + 0.14, near.lon + 0.18)
+            else g.getFromLocationName(q, 3)) ?: emptyList()
+        val places = list.map { a ->
+            val label = listOfNotNull(a.thoroughfare ?: a.featureName, a.subLocality, a.subAdminArea).distinct().joinToString(", ")
+            SubReply.Place(a.latitude, a.longitude, label.ifBlank { q.take(60) })
+        }
+        SubReply.pickGeo(places)
+    } catch (_: Exception) { null }
 
     /** Bildirimin kendi "Yanıtla" eylemiyle cevap yazar (WhatsApp açılmaz). Eylem yoksa false. */
     fun send(ctx: Context, n: Notification, text: String): Boolean {

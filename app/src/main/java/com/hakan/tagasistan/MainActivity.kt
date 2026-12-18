@@ -271,10 +271,13 @@ class MainActivity : Activity() {
         actionBox = Kit.vbox(this).also { col.addView(it, Kit.lp().apply { topMargin = dp(12) }) }
 
         // v0.9.82 abonenin onayladığı iş: rota ve kapatma buradan
-        SubReply.decodeJob(prefs.subJob)?.takeIf { System.currentTimeMillis() - it.at < SubReply.JOB_MS }?.let { j ->
+        // 18.12 kaydı: süresi dolan iş gizleniyordu ("İşi bitir"e ulaşılamıyor, Meşgul kalıyordu); artık kapat önerisiyle görünür
+        SubReply.decodeJob(prefs.subJob)?.let { j ->
+            val expired = System.currentTimeMillis() - j.at >= SubReply.JOB_MS
             col.addView(Kit.group(this).apply {
                 addView(Kit.row(this@MainActivity, Ico.Kind.PIN, "Abone işi · ${j.name}",
-                    "${j.pickup.label} → ${j.drop.label}", value = j.price?.let { "₺$it" }, tone = Ui.SUCCESS) { subJobMenu(j) })
+                    if (expired) "Süresi doldu · dokun, işi bitir" else "${j.pickup.label} → ${j.drop.label}",
+                    value = j.price?.let { "₺$it" }, tone = if (expired) Ui.WARNING else Ui.SUCCESS) { subJobMenu(j) })
             })
         }
 

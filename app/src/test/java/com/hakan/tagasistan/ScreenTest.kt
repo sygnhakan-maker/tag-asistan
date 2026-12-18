@@ -33,11 +33,14 @@ class ScreenTest {
         ctx = RuntimeEnvironment.getApplication()
         Ui.init(ctx)
         Weather.now = null
+        // Saat ve tarih sabit: yerleşim bugünün tarih yazısının uzunluğuna göre değişmesin
+        Cover.nowForTest = java.util.Calendar.getInstance().apply { set(2026, 11, 17, 20, 0, 0) }.timeInMillis
         // Yerleşim testleri ayrıntılı perdeyi ölçer; Karışım kendi testinde ([perdeKarisim]) açılır
         Prefs(ctx).coverStyle = "klasik"
     }
 
     @After fun tearDown() {
+        Cover.nowForTest = null
         Weather.now = null
         RuntimeEnvironment.setFontScale(1f)
     }

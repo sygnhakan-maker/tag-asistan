@@ -137,6 +137,8 @@ class Cover(
     )
 
     companion object {
+        /** Yalnız testler: saat ve tarih yazısı için sabit an (null: gerçek saat). Ekran testleri güne göre değişmesin. */
+        @JvmStatic internal var nowForTest: Long? = null
         val FG: Int = Ui.FG
         val DIM: Int = Color.rgb(0xC9, 0xD2, 0xDE)
         val FAINT: Int = Color.rgb(0xA9, 0xB4, 0xC4)
@@ -1999,7 +2001,7 @@ class Cover(
     private var lastWeatherKey = ""
 
     private fun updateClock() {
-        val now = Date()
+        val now = nowForTest?.let { Date(it) } ?: Date()
         clockTv.text = clockFmt.format(now)
         dateFull = dateFmt.format(now)
         dateShort = dateShortFmt.format(now)

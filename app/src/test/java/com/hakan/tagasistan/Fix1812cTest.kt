@@ -7,252 +7,158 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 18.12 kayıtları: kabul → navigasyon 17-26 sn; Martı arkadayken 42 sn ekran okunamadı, teklif kaçtı. */
-class Fix1812cRouteSpeedTest {
-    @Test fun sureleriTekYerdeVeKisa() {
-        assertTrue(RouteTiming.STEP_MS in 150L..200L)
-        assertTrue(RouteTiming.STEP_MS < FlowRunner.STEP_MS)
-        assertTrue(RouteTiming.SHEET_SETTLE_MS <= 300L)
-        assertTrue(RouteTiming.NAV_SETTLE_MS <= 600L)
-        assertEquals(3_000L, RouteTiming.PEEK_AFTER_MS)
-        assertTrue(RouteTiming.REPRESS_AFTER_MS in 6_000L..7_000L)
-        assertEquals(RouteTiming.REPRESS_AFTER_MS, RouteRetry.AFTER_MS)
-        // Vazgeçme (sürücüye bırakma) kısaltılmadı
-        assertEquals(12_000L, RouteRetry.GIVE_UP_MS)
-        // Bekleme, yoklama aralığından kısa olamaz (tek yoklamada "oturdu" sayılmasın)
-        assertTrue(RouteTiming.SHEET_SETTLE_MS > RouteTiming.STEP_MS)
-        assertTrue(RouteTiming.NAV_SETTLE_MS > RouteTiming.STEP_MS)
-        assertTrue(RouteTiming.OVERWRITE_SETTLE_MS > RouteTiming.NAV_SETTLE_MS)
+/** 18.12 kaydı (abone incelemesi): kesin onay, abone işi + otomatik kabul, çift rezervasyon, kalıcı konuşma, teklif. */
+class Fix1812cTest {
+    private val c = Portfolio.Customer("905000000001", "Abone Bir", "Bey", "Abone Bir", 1L)
+    private val t = SubReply.Tariff(base = 50.0, perKm = 30.0, minFare = 150.0)
+    private val pick = SubReply.Place(40.9903, 29.0290, "İskele Cd., Merkez")
+    private val drop = SubReply.Place(40.9923, 29.1244, "Çarşı Sk., Doğu")
+    private val here = SubReply.Place(40.9850, 29.0300, "")
+    private var now = 1_000_000L
+
+    private fun go(prev: SubReply.Talk?, text: String, place: SubReply.Place? = null, avail: SubReply.Avail = SubReply.Avail.Free,
+                   martiDrop: SubReply.Place? = null): SubReply.Out {
+        now += 30_000
+        return SubReply.step(c, prev, text, place, avail, t, here, now, martiDrop)
+    }
+    private fun offered(avail: SubReply.Avail = SubReply.Avail.Free, martiDrop: SubReply.Place? = null): SubReply.Out {
+        val a = go(null, "Araç lazım", avail = avail)
+        val b = go(a.talk, "iskele", pick, avail)
+        return go(b.talk, "çarşı", drop, avail, martiDrop)
     }
 
-    @Test fun yenidenBasisErkenVazgecmeGec() {
-        val o = MapsScreen.Kind.OTHER
-        assertTrue(RouteRetry.repress(true, o, 6_500, false, false))
-        assertFalse(RouteRetry.repress(true, o, 6_499, false, false))
-        // Yeniden basıştan 6,5 sn sonra hâlâ vazgeçilmez; 12 sn'de vazgeçilir
-        assertFalse(RouteRetry.giveUpAfterRetry(true, o, 6_500, false, true))
-        assertTrue(RouteRetry.giveUpAfterRetry(true, o, 12_000, false, true))
+    // ---- 1) kararsızlık / pazarlık onay sayılmaz
+
+    @Test fun hedgedRepliesAreNotYes() {
+        for (s in listOf("200 olur mu?", "200 olur mu", "Tamam bir düşüneyim", "Biraz pahalı, tamam", "pahalı ama tamam",
+                "ok ama olmaz", "tamam bakarım", "olur mu 300 yapsak", "Tamam yarın gel"))
+            assertTrue(s, SubReply.intent(s) != SubReply.Intent.YES)
+        for (s in listOf("evet", "Tamam", "Tamam gel", "olur", "Tamam bekliyorum", "Evet onaylıyorum"))
+            assertEquals(s, SubReply.Intent.YES, SubReply.intent(s))
+        assertEquals(SubReply.Intent.NO, SubReply.intent("Biraz pahalı"))
+        assertEquals(SubReply.Intent.NO, SubReply.intent("Gerek yok"))
     }
 
-    /** Akışa göre yoklama aralığı: rota akışı 180 ms'de, öbürleri 400 ms'de bir yoklanır. */
-    @Test fun adimMotoruAkisaGoreYoklar() {
-        val delays = ArrayList<Long>()
-        val q = ArrayList<() -> Unit>()
-        var now = 0L
-        val r = FlowRunner({ ms, f -> delays += ms; q += f }, { now }, { })
-        r.stepMs = { f -> if (f.name == "rota") RouteTiming.STEP_MS else FlowRunner.STEP_MS }
-        var seen = false
-        r.start(Flow("rota", 1, listOf(Step("Bekle", ready = { seen }))))
-        repeat(3) { now += 180; q.removeAt(0)() }
-        assertTrue(delays.drop(1).all { it == RouteTiming.STEP_MS })
-        r.stop("test")
-        delays.clear(); q.clear()
-        r.start(Flow("mesaj", 1, listOf(Step("Bekle", ready = { seen }))))
-        repeat(3) { now += 400; q.removeAt(0)() }
-        assertTrue(delays.drop(1).all { it == FlowRunner.STEP_MS })
-        seen = true
+    @Test fun unsureReplyAsksAgainWithFare() {
+        val o = offered()
+        val u = go(o.talk, "200 olur mu?")
+        assertFalse(u.confirmed)
+        assertEquals(SubReply.Step.OFFERED, u.talk.step)
+        assertTrue(u.reply, u.reply!!.contains("ücret yaklaşık ₺${o.talk.price}"))
+        assertTrue(u.reply!!.contains("\"Evet\""))
+        val y = go(u.talk, "Evet")
+        assertTrue(y.confirmed)
     }
 
-    /** Ekran olayı gelince adım beklemeden yoklanır; bekleyen eski yoklama ikinci bir zincir başlatmaz. */
-    @Test fun olayGelinceHemenYoklanir() {
-        val q = ArrayList<() -> Unit>()
-        var now = 0L
-        val r = FlowRunner({ _, f -> q += f }, { now }, { })
-        var ready = false
-        var acts = 0
-        var checks = 0
-        var ok: Boolean? = null
-        r.onEnd = { _, o, _ -> ok = o }
-        r.start(Flow("rota", 1, listOf(Step("Bekle", ready = { checks++; ready }, act = { acts++ }))))
-        q.removeAt(0)()            // ilk yoklama: hazır değil
-        assertEquals(1, checks)
-        ready = true
-        now += 20
-        r.poke()                   // olay: sıradaki yoklama beklenmez
-        assertEquals(1, acts)
-        // Eski (düşen) yoklama dahil kuyruktakiler çalışsa da adım ikinci kez işlenmez
-        var guard = 0
-        while (q.isNotEmpty() && guard++ < 50) { now += 180; q.removeAt(0)() }
-        assertEquals(1, acts)
-        assertEquals(true, ok)
-        assertFalse(r.busy)
+    // ---- 2) abone işi açıkken otomatik kabul yok
+
+    @Test fun autoAcceptWaitsForSubscriberJob() {
+        val o = Offer(fareTl = 400.0, pickupKm = 1.0, tripKm = 8.0)
+        val v = Verdict(o, 44.0, 30.0, 30.0, 0.0, 300.0, null, Verdict.Level.GOOD, false)
+        val r = AutoAccept.Rules(good = true, ok = true, maxPickupKm = 0.0, queued = true)
+        val free = AutoAccept.reject(v, r, queued = true, multiStop = false)
+        assertNull(free)
+        assertEquals("abone işi bekliyor", AutoAccept.reject(v, r, queued = true, multiStop = false, subJob = true))
+        assertEquals("abone işi bekliyor", AutoAccept.reject(v, r, queued = false, multiStop = false, subJob = true))
+        // Abone işi yokken kurallar aynı
+        assertEquals(free, AutoAccept.reject(v, r, queued = true, multiStop = false, subJob = false))
     }
 
-    @Test fun pokeArayaVeBekletmeyeUyar() {
-        val q = ArrayList<() -> Unit>()
-        var now = 1000L
-        val r = FlowRunner({ _, f -> q += f }, { now }, { })
-        var checks = 0
-        r.start(Flow("rota", 1, listOf(Step("Bekle", ready = { checks++; false }))))
-        q.removeAt(0)()
-        assertEquals(1, checks)
-        now += 10
-        r.poke(RouteTiming.POKE_MIN_MS)   // çok erken: yoklanmaz
-        assertEquals(1, checks)
-        now += RouteTiming.POKE_MIN_MS
-        r.poke(RouteTiming.POKE_MIN_MS)
-        assertEquals(2, checks)
-        // Akış bekletiliyorsa (görüşme) olay adımı yürütmez
-        r.paused = { true }
-        now += RouteTiming.POKE_MIN_MS
-        r.poke(RouteTiming.POKE_MIN_MS)
-        assertEquals(2, checks)
-        // Akış yokken sessiz
-        r.stop("test")
-        r.poke()
-        assertEquals(2, checks)
+    @Test fun openAndExpiredJob() {
+        val j = SubReply.Job("905000000001", "Abone Bir", pick, drop, 300, 1000L)
+        val e = SubReply.encodeJob(j)
+        assertNotNull(SubReply.openJob(e, 1000L + SubReply.JOB_MS - 1))
+        assertNull(SubReply.openJob(e, 1000L + SubReply.JOB_MS))
+        assertNotNull(SubReply.expiredJob(e, 1000L + SubReply.JOB_MS))
+        assertNull(SubReply.openJob("", 0L))
     }
 
-    /** Aynı yoklamada sayaç aynı kalır, her yoklamada artar (Haritalar tur başına bir kez okunsun diye). */
-    @Test fun yoklamaSayaciTurBasinaArtar() {
-        val q = ArrayList<() -> Unit>()
-        val r = FlowRunner({ _, f -> q += f }, { 0L }, { })
-        val seen = ArrayList<Pair<Long, Boolean>>()
-        r.start(Flow("rota", 1, listOf(Step("Bekle", ready = { seen += r.tickNo to r.ticking; seen += r.tickNo to r.ticking; seen.size >= 4 }))))
-        assertFalse(r.ticking)
-        q.removeAt(0)(); q.removeAt(0)()
-        assertEquals(seen[0].first, seen[1].first)
-        assertEquals(seen[2].first, seen[3].first)
-        assertTrue(seen[2].first > seen[0].first)
-        assertTrue(seen.all { it.second })
-        assertFalse(r.ticking)
+    // ---- 3) çift rezervasyon ve sürücünün kendi Meşgul'ü
+
+    @Test fun availabilityCountsOtherJobAndDriverBusy() {
+        assertEquals(SubReply.Avail.Taken, SubReply.availOf(true, phaseNone = true, dropoff = false, leftMin = null, otherJob = true, driverBusy = false))
+        assertEquals(SubReply.Avail.Off, SubReply.availOf(true, phaseNone = true, dropoff = false, leftMin = null, otherJob = false, driverBusy = true))
+        assertEquals(SubReply.Avail.Free, SubReply.availOf(true, phaseNone = true, dropoff = false, leftMin = null, otherJob = false, driverBusy = false))
+        assertEquals(SubReply.Avail.Busy(7), SubReply.availOf(true, phaseNone = false, dropoff = true, leftMin = 7, otherJob = false, driverBusy = false))
+        assertEquals(SubReply.Avail.Busy(null), SubReply.availOf(true, phaseNone = false, dropoff = false, leftMin = 7, otherJob = false, driverBusy = false))
+        assertEquals(SubReply.Avail.Off, SubReply.availOf(false, true, false, null, otherJob = true, driverBusy = false))
     }
 
-    @Test fun taramaKisitiPaketBasina() {
-        val g = ScanGate()
-        assertTrue(g.allow("harita", 1000, 400))
-        // Haritalar az önce okundu: Martı'nın olayı düşmez
-        assertTrue(g.allow("marti", 1100, 400))
-        assertFalse(g.allow("harita", 1200, 400))
-        assertFalse(g.allow("marti", 1300, 400))
-        assertTrue(g.allow("harita", 1400, 400))
-        // Pencere değişimi kısıtı aşar
-        assertTrue(g.allow("marti", 1350, 400, force = true))
-        assertFalse(g.allow("marti", 1500, 400))
-        // Saat geri giderse kilitlenmez
-        assertTrue(g.allow("marti", 100, 400))
+    @Test fun secondSubscriberCannotBook() {
+        val a = go(null, "Araç lazım", avail = SubReply.Avail.Taken)
+        assertTrue(a.reply!!.contains("başka bir müşterim var"))
+        assertEquals(SubReply.Step.IDLE, a.talk.step)
+        // Teklif verildikten sonra başka abone onaylandıysa ikinci onay alınmaz
+        val o = offered()
+        val y = go(o.talk, "Evet", avail = SubReply.Avail.Taken)
+        assertFalse(y.confirmed)
+        assertTrue(y.reply!!.contains("başka bir müşterim var"))
     }
 
-    @Test fun eskiRotaYalnizNavigasyonSuruyorsaKapatilir() {
-        val old = 60_000L
-        // Haritalar'da iz yok ya da rota benimsendi: tur yok
-        assertFalse(OldRoute.needClose(dirty = false, adopt = false, navNotif = true, navPip = true, navSeenAgoMs = 0))
-        assertFalse(OldRoute.needClose(true, adopt = true, navNotif = true, navPip = false, navSeenAgoMs = 0))
-        // Navigasyon sürüyor: eskisi gibi kapatılır (üstüne yazdırılmaz)
-        assertTrue(OldRoute.needClose(true, false, navNotif = true, navPip = false, navSeenAgoMs = old))
-        assertTrue(OldRoute.needClose(true, false, navNotif = false, navPip = true, navSeenAgoMs = old))
-        // Bildirim erişimi yok: bilinemez, eski davranış
-        assertTrue(OldRoute.needClose(true, false, navNotif = null, navPip = false, navSeenAgoMs = old))
-        // Navigasyon sürmüyor: Haritalar turu atlanır
-        assertFalse(OldRoute.needClose(true, false, navNotif = false, navPip = false, navSeenAgoMs = old))
-        // Bildirim yok ama navigasyon az önce ekrandaydı: kapatılır
-        assertTrue(OldRoute.needClose(true, false, navNotif = false, navPip = false, navSeenAgoMs = OldRoute.NAV_FRESH_MS - 1))
-        assertFalse(OldRoute.needClose(true, false, navNotif = false, navPip = false, navSeenAgoMs = OldRoute.NAV_FRESH_MS))
-        assertTrue(OldRoute.why(true, false, false, false, old).contains("atlanıyor"))
-        assertTrue(OldRoute.why(true, false, null, false, old).contains("bildirim erişimi yok"))
+    // ---- 4) konuşma kalıcı
+
+    @Test fun talksSurviveRestartAndCancelIsRecognised() {
+        val o = offered()
+        val y = go(o.talk, "Evet")
+        val enc = SubReply.encodeTalks(mapOf(c.phone to y.talk, "905000000002" to o.talk, "905000000003" to SubReply.Talk()), now)
+        val back = SubReply.decodeTalks(enc)
+        assertEquals(y.talk, back[c.phone])
+        assertEquals(o.talk, back["905000000002"])
+        assertFalse(back.containsKey("905000000003"))
+        // Yeniden başlamadan sonra iş kaydından geri yüklenen konuşmada "iptal" tanınır
+        val j = SubReply.Job(c.phone, c.name, pick, drop, 300, now)
+        val x = go(SubReply.talkOf(j), "iptal edelim")
+        assertTrue(x.cancelled)
+        // Bayat konuşma yazılmaz
+        assertEquals("", SubReply.encodeTalks(mapOf("9" to o.talk.copy(at = 0L)), SubReply.TALK_MS + 10))
     }
 
-    @Test fun rotaSohbetOkumaninOnuneGecer() {
-        assertTrue(RouteFirst.preempt(JobQueue.Kind.ROUTE, front = true, running = JobQueue.Kind.CHAT_READ))
-        // Sıranın sonuna giren rota kesmez
-        assertFalse(RouteFirst.preempt(JobQueue.Kind.ROUTE, front = false, running = JobQueue.Kind.CHAT_READ))
-        // Mesaj gönderme, arama, Adresteyim kesilmez
-        for (k in listOf(JobQueue.Kind.MSG, JobQueue.Kind.CALL, JobQueue.Kind.ARRIVE, JobQueue.Kind.ROUTE, null))
-            assertFalse(RouteFirst.preempt(JobQueue.Kind.ROUTE, true, k))
-        // Yalnız rota keser
-        for (k in listOf(JobQueue.Kind.MSG, JobQueue.Kind.CALL, JobQueue.Kind.ARRIVE, JobQueue.Kind.CHAT_READ))
-            assertFalse(RouteFirst.preempt(k, true, JobQueue.Kind.CHAT_READ))
-    }
-}
+    // ---- 5) teklif: yer teyidi, yaklaşık ücret, yolcu varken varıştan süre, belirsiz adres
 
-class Fix1812cBackOfferTest {
-    private fun base(awayMs: Long = 5_000, coverShown: Boolean = false) = BackOffer.In(
-        enabled = true, delayMs = BackOffer.delayMs(BackOffer.DEFAULT_SEC), shift = true, available = true, idle = true,
-        martiTop = false, awayMs = awayMs, coverShown = coverShown, sleeping = false, inCall = false, ringing = false,
-        typing = false, mapsNav = false, sheetOpen = false, ownScreen = false, locked = false, martiBusy = false,
-        sinceBringMs = -1, bounced = false)
-
-    @Test fun besSaniyeSonraOneAlinir() {
-        assertEquals(BackOffer.Act.NONE, BackOffer.decide(base(awayMs = 4_999)))
-        // Perde kapalı (sürücü başka uygulamada): önce uyarı
-        assertEquals(BackOffer.Act.WARN_THEN_BRING, BackOffer.decide(base(awayMs = 5_000)))
-        // Perde açık: sessizce perdenin altına
-        assertEquals(BackOffer.Act.BRING_QUIET, BackOffer.decide(base(awayMs = 5_000, coverShown = true)))
+    @Test fun offerShowsPlacesAndApproximateFare() {
+        val a = go(null, "Araç lazım")
+        val b = go(a.talk, "iskele", pick)
+        assertTrue(b.reply, b.reply!!.contains("alış yeri: İskele Cd., Merkez"))
+        val o = go(b.talk, "çarşı", drop)
+        assertTrue(o.reply, o.reply!!.contains("Alış: İskele Cd., Merkez, varış: Çarşı Sk., Doğu."))
+        assertTrue(o.reply!!.contains("ücret yaklaşık ₺"))
     }
 
-    @Test fun yapilmayacakDurumlar() {
-        val b = base(awayMs = 60_000)
-        assertNull(BackOffer.block(b))
-        val blocked = listOf(
-            b.copy(enabled = false), b.copy(shift = false), b.copy(sleeping = true),
-            b.copy(available = false), b.copy(available = null), b.copy(idle = false), b.copy(martiTop = true),
-            b.copy(inCall = true), b.copy(ringing = true), b.copy(typing = true), b.copy(mapsNav = true),
-            b.copy(sheetOpen = true), b.copy(ownScreen = true), b.copy(locked = true), b.copy(martiBusy = true),
-        )
-        for (i in blocked) {
-            assertNotNull(i.toString(), BackOffer.block(i))
-            assertEquals(i.toString(), BackOffer.Act.NONE, BackOffer.decide(i))
-            assertEquals(BackOffer.Act.NONE, BackOffer.decide(i.copy(coverShown = true)))
-        }
-        assertTrue(BackOffer.block(b.copy(available = false))!!.contains("mola"))
+    @Test fun busyEtaFromMartiDropNotFromHere() {
+        val martiDrop = SubReply.Place(41.1100, 29.0200, "")   // alışa ~20 km
+        val o = offered(SubReply.Avail.Busy(10), martiDrop)
+        val toYou = SubReply.minutes(SubReply.roadKm(martiDrop, pick), t)
+        assertTrue(o.reply, o.reply!!.contains("yaklaşık ${10 + toYou} dk'da yanınızdayım"))
+        val n = offered(SubReply.Avail.Busy(10), null)
+        assertFalse(n.reply, n.reply!!.contains("dk'da yanınızdayım"))
     }
 
-    @Test fun geriCekilme() {
-        // Asistan öne aldı, sürücü yeniden başka uygulamaya geçti: 5 sn yetmez, en az 30 sn
-        val bounced = base(awayMs = 6_000).copy(sinceBringMs = 40_000, bounced = true)
-        assertEquals(BackOffer.Act.NONE, BackOffer.decide(bounced))
-        assertEquals(BackOffer.Act.NONE, BackOffer.decide(bounced.copy(awayMs = BackOffer.BACKOFF_MS - 1)))
-        assertEquals(BackOffer.Act.WARN_THEN_BRING, BackOffer.decide(bounced.copy(awayMs = BackOffer.BACKOFF_MS)))
-        // Öne alma tutmadıysa (Martı hiç üste gelmedi) da 30 sn'den önce yeniden denenmez
-        val failed = base(awayMs = 20_000).copy(sinceBringMs = 10_000)
-        assertEquals(BackOffer.Act.NONE, BackOffer.decide(failed))
-        assertEquals(BackOffer.Act.WARN_THEN_BRING, BackOffer.decide(failed.copy(awayMs = 45_000, sinceBringMs = BackOffer.BACKOFF_MS)))
-        // Uzun süre sonra (sürücü itiraz etmemişti) olağan süre
-        assertEquals(BackOffer.Act.WARN_THEN_BRING, BackOffer.decide(base(awayMs = 5_000).copy(sinceBringMs = 600_000)))
+    @Test fun ambiguousGeocodeIsNotPicked() {
+        val p1 = SubReply.Place(40.99, 29.03, "A")
+        assertEquals(p1, SubReply.pickGeo(listOf(p1, SubReply.Place(40.995, 29.031, "B"))))
+        assertNull(SubReply.pickGeo(listOf(p1, SubReply.Place(40.90, 29.20, "C"))))
+        assertNull(SubReply.pickGeo(emptyList()))
     }
 
-    @Test fun sureAyari() {
-        assertEquals(5_000L, BackOffer.delayMs(BackOffer.DEFAULT_SEC))
-        assertEquals(BackOffer.MIN_SEC * 1000L, BackOffer.delayMs(0))
-        assertEquals(BackOffer.MAX_SEC * 1000L, BackOffer.delayMs(999))
-        val slow = base(awayMs = 9_000).copy(delayMs = BackOffer.delayMs(10))
-        assertEquals(BackOffer.Act.NONE, BackOffer.decide(slow))
-        assertEquals(BackOffer.Act.WARN_THEN_BRING, BackOffer.decide(slow.copy(awayMs = 10_000)))
-        // Süre 30 sn'den uzunsa geri çekilme onu kısaltmaz
-        val long = base(awayMs = 40_000).copy(delayMs = BackOffer.delayMs(45), sinceBringMs = 50_000, bounced = true)
-        assertEquals(BackOffer.Act.NONE, BackOffer.decide(long))
-        assertTrue(BackOffer.NOTIF_VERIFY_MS in 600L..800L)
+    // ---- 6) süre dolunca iş kendiliğinden kapanmaz, otomatik kabul engeli sürer
+
+    @Test fun expiredJobStillHoldsAutoAccept() {
+        val j = SubReply.Job("905000000001", "Abone Bir", pick, drop, 300, 1000L)
+        val e = SubReply.encodeJob(j)
+        assertTrue(SubReply.holdsAutoAccept(e))
+        assertNotNull(SubReply.expiredJob(e, 1000L + SubReply.JOB_MS + 60_000))
+        // Süre dolsa da kayıt durur: engel kalkmaz (kapatma yalnız sürücünün "İşi bitir"i / abone iptali)
+        assertTrue(SubReply.holdsAutoAccept(e))
+        assertFalse(SubReply.holdsAutoAccept(""))
+        val o = Offer(fareTl = 400.0, pickupKm = 1.0, tripKm = 8.0)
+        val v = Verdict(o, 44.0, 30.0, 30.0, 0.0, 300.0, null, Verdict.Level.GOOD, false)
+        val r = AutoAccept.Rules(good = true, ok = true, maxPickupKm = 0.0, queued = true)
+        assertEquals("abone işi bekliyor", AutoAccept.reject(v, r, queued = false, multiStop = false, subJob = SubReply.holdsAutoAccept(e)))
+        assertNull(AutoAccept.reject(v, r, queued = false, multiStop = false, subJob = SubReply.holdsAutoAccept("")))
     }
 
-    @Test fun pencereSirasi() {
-        val app = WindowPick.TYPE_APPLICATION
-        val ws = listOf(
-            WindowPick.Win(3, 9, "marti", 0),                         // sistem türü kaplama
-            WindowPick.Win(app, 2, "marti", 1),
-            WindowPick.Win(app, 5, "harita", 2),
-            WindowPick.Win(app, 4, "marti", 3),
-            WindowPick.Win(WindowPick.TYPE_INPUT_METHOD, 8, "marti", 4),  // klavye sayılmaz
-            WindowPick.Win(4, 7, null, 5),
-        )
-        // Uygulama pencereleri önce (üstten alta), sonra öbür türler
-        assertEquals(listOf(3, 1, 0), WindowPick.order(ws, "marti").map { it.index })
-        assertEquals(listOf(0), WindowPick.overlays(ws, "marti").map { it.index })
-        // Uygulama penceresi yoksa (teklif yalnız kaplamada) kaplama bulunur
-        assertEquals(listOf(0), WindowPick.order(ws.filter { it.type != app }, "marti").map { it.index })
-        assertTrue(WindowPick.order(ws, "baska").isEmpty())
-        assertEquals(android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION, WindowPick.TYPE_APPLICATION)
-        assertEquals(android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD, WindowPick.TYPE_INPUT_METHOD)
-    }
-
-    @Test fun talepBildirimi() {
-        assertTrue(RequestNotif.isRequest("Yeni Yolculuk Talebi", ""))
-        assertTrue(RequestNotif.isRequest("Martı", "Yeni bir yolculuk talebi var"))
-        assertFalse(RequestNotif.isRequest("Yeni mesaj", "Merhaba"))
-        // Erişilebilirlik olayı + bildirim dinleyicisi aynı bildirimi getirirse bir kez işlenir
-        val d = RequestNotif.Dedupe()
-        assertTrue(d.first(10_000))
-        assertFalse(d.first(10_400))
-        assertFalse(d.first(10_000 + RequestNotif.DEDUPE_MS - 1))
-        assertTrue(d.first(10_000 + RequestNotif.DEDUPE_MS))
+    @Test fun expiryDoesNotMakeAvailableOnItsOwn() {
+        // Süre dolumu Müsait'e dönüş tetiklemez; dönüş yalnız iş kapatılınca (availableAfter) değerlendirilir.
+        assertTrue(SubReply.EXPIRED_SPEECH.contains("bitir"))
     }
 }

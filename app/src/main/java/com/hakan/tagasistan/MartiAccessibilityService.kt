@@ -401,6 +401,7 @@ class MartiAccessibilityService : AccessibilityService() {
         runner.onEnd = { name, ok, why -> onFlowEnd(name, ok, why) }
         runner.unblock = { f, s, why -> unblockStep(f, s, why) }
         Tracker.restore(this)
+        subRestore()
         // 17.12 kaydı (22:50:52): kamera kullanımdayken (görüntülü görüşme) ekran görüntüsü alınmasın
         try { (getSystemService(CAMERA_SERVICE) as CameraManager).registerAvailabilityCallback(cameraWatch, h) } catch (_: Exception) {}
         // 16.12 kaydı: güncellemeden sonra vardiya kaydı açık ama vardiya servisi kapalı kaldı (otomatik kabul "vardiya
@@ -1216,11 +1217,53 @@ class MartiAccessibilityService : AccessibilityService() {
         }
     }
 
-    private val subTalks = HashMap<String, SubReply.Talk>()
+    /**
+     * 18.12 kaydı: konuşma yalnız bellekteydi; servis yeniden başlayınca abonenin "iptal"i tanınmıyor, Martı Meşgul'de
+     * kalıyordu. Abone başına adım prefs'e yazılır; onaylı iş varsa konuşması CONFIRMED olarak geri yüklenir.
+     */
+    private val subTalks: HashMap<String, SubReply.Talk> by lazy {
+        HashMap(SubReply.decodeTalks(prefs.subTalks)).also { m ->
+            SubReply.decodeJob(prefs.subJob)?.let { j -> if (m[j.phone]?.step != SubReply.Step.CONFIRMED) m[j.phone] = SubReply.talkOf(j) }
+        }
+    }
+    private fun saveSubTalks() { prefs.subTalks = SubReply.encodeTalks(subTalks, System.currentTimeMillis()) }
     private val subDedup = SubReply.Dedup()
     private val subIo = java.util.concurrent.Executors.newSingleThreadExecutor()
 
-    private var subBusyUntil = 0L
+    /** Meşgul'e alma bu ana kadar denenir (onaylı işin süresi); bellekte değil, işin kendisinden hesaplanır. */
+    private val subBusyUntil get() = SubReply.decodeJob(prefs.subJob)?.let { it.at + SubReply.JOB_MS } ?: 0L
+
+    /**
+     * 18.12 kaydı: onaylı abone işinin süresi dolunca sürücü uyarılır. İş kendiliğinden kapatılmaz, Martı Müsait'e
+     * alınmaz (araçta abone olabilir; asistan Müsait'e kendisi geçmez). Kapatma: ana sayfadaki iş kartı ([subJobEnded]).
+     */
+    private val subExpireTick = Runnable {
+        val now = System.currentTimeMillis()
+        if (SubReply.expiredJob(prefs.subJob, now) != null) {
+            Recorder.log(this, "PORTFÖY", "Abone işinin süresi doldu: sürücü uyarıldı, Martı durumuna dokunulmadı")
+            speaker?.say(SubReply.EXPIRED_SPEECH, chime = true)
+        } else SubReply.openJob(prefs.subJob, now)?.let { scheduleSubExpire(it) }
+    }
+    private fun scheduleSubExpire(j: SubReply.Job) {
+        h.removeCallbacks(subExpireTick)
+        h.postDelayed(subExpireTick, (j.at + SubReply.JOB_MS - System.currentTimeMillis()).coerceAtLeast(1000L))
+    }
+
+    /** Servis açılışında: kayıtlı abone işi varsa süre sayacı ve (henüz alınmadıysa) Meşgul'e alma yeniden kurulur. */
+    private fun subRestore() {
+        val now = System.currentTimeMillis()
+        if (SubReply.expiredJob(prefs.subJob, now) != null) { h.postDelayed(subExpireTick, 5000); return }
+        val j = SubReply.openJob(prefs.subJob, now) ?: return
+        Recorder.log(this, "PORTFÖY", "Onaylı abone işi geri yüklendi (${CallGuard.initials(j.name)})")
+        scheduleSubExpire(j)
+        if (!prefs.subBusySet) { h.removeCallbacks(subBusyTick); h.postDelayed(subBusyTick, 5000) }
+    }
+
+    /** 18.12 kaydı: Martı işi bitince Meşgul'e alma 4 sn'lik yoklamaya bırakılmaz, hemen denenir. */
+    private fun subBusyKick() {
+        if (SubReply.openJob(prefs.subJob, System.currentTimeMillis()) == null || prefs.subBusySet) return
+        h.removeCallbacks(subBusyTick); h.post(subBusyTick)
+    }
     /**
      * v0.9.83: abone işi onaylandı → Martı Meşgul'e alınır ki araya Martı teklifi girmesin. Martı yolcusu varken
      * dokunulmaz; iş bitince (yeni teklif gelmeden) alınır. Abone işi kapatılır ya da iptal edilirse vazgeçilir.
@@ -1244,6 +1287,7 @@ class MartiAccessibilityService : AccessibilityService() {
      */
     fun subJobEnded(why: String) {
         h.removeCallbacks(subBusyTick)
+        h.removeCallbacks(subExpireTick)
         val go = SubReply.availableAfter(Features.MARTI_AUTOMATION && prefs.subBusyOnConfirm, prefs.subBusySet, Tracker.shiftActive,
             prefs.sleeping || cleaning, phase != Tracker.Phase.NONE)
         prefs.subBusySet = false
@@ -1262,20 +1306,24 @@ class MartiAccessibilityService : AccessibilityService() {
         if (!subDedup.fresh(c.phone, body, now)) return
         val who = CallGuard.initials(c.name)
         val here = Tracker.lastLocation?.takeIf { now - Tracker.lastFixAt < 5 * 60_000 }?.let { SubReply.Place(it.latitude, it.longitude, "") }
-        val avail = when {
-            !Tracker.shiftActive -> SubReply.Avail.Off
-            phase == Tracker.Phase.NONE -> SubReply.Avail.Free
-            phase == Tracker.Phase.DROPOFF -> SubReply.Avail.Busy(replyFacts(now).etaMin?.plus(3))
-            else -> SubReply.Avail.Busy(null)
-        }
+        // 18.12 kaydı: başka abonenin onaylı işi ve sürücünün kendi Meşgul'ü (mola) de müsaitliğe katılır
+        val job = SubReply.openJob(prefs.subJob, now)
+        val avail = SubReply.availOf(Tracker.shiftActive, phase == Tracker.Phase.NONE, phase == Tracker.Phase.DROPOFF,
+            if (phase == Tracker.Phase.DROPOFF) replyFacts(now).etaMin?.plus(3) else null,
+            otherJob = job != null && job.phone != c.phone, driverBusy = busyByDriverAt != 0L && !prefs.subBusySet)
         // İş ana sayfadan kapatıldıysa konuşma da biter: abone yeniden araç isteyebilir
-        if (subTalks[c.phone]?.step == SubReply.Step.CONFIRMED && prefs.subJob.isBlank()) subTalks.remove(c.phone)
+        if (subTalks[c.phone]?.step == SubReply.Step.CONFIRMED && job?.phone != c.phone) subTalks.remove(c.phone)
         val asked = subTalks[c.phone]?.step.let { it == SubReply.Step.ASK_PICKUP || it == SubReply.Step.ASK_DROP }
+        // 18.12 kaydı: yolcu varken süre Martı işinin varışından hesaplanır; varış adresi haritada aranır
+        val dropAddr = Nav.dropAddr.takeIf { avail is SubReply.Avail.Busy && it.isNotBlank() }
+        val wantsOffer = asked && subTalks[c.phone]?.step == SubReply.Step.ASK_DROP
         subIo.execute {
             val place = try { SubIo.resolve(this, body, asked, here) } catch (_: Exception) { null }
+            val martiDrop = if (wantsOffer && place != null && dropAddr != null) try { SubIo.find(this, dropAddr, here) } catch (_: Exception) { null } else null
             h.post {
-                val out = SubReply.step(c, subTalks[c.phone], body, place, avail, prefs.subTariff, here, System.currentTimeMillis())
+                val out = SubReply.step(c, subTalks[c.phone], body, place, avail, prefs.subTariff, here, System.currentTimeMillis(), martiDrop)
                 subTalks[c.phone] = out.talk
+                saveSubTalks()
                 var note = out.notify
                 if (out.reply != null) {
                     if (SubIo.send(this, n, out.reply)) Recorder.log(this, "PORTFÖY", "Aboneye cevap gitti ($who) · adım ${out.talk.step}")
@@ -1285,10 +1333,13 @@ class MartiAccessibilityService : AccessibilityService() {
                     }
                 }
                 val t = out.talk
-                if (out.confirmed && t.pickup != null && t.drop != null)
-                    prefs.subJob = SubReply.encodeJob(SubReply.Job(c.phone, c.name, t.pickup, t.drop, t.price, System.currentTimeMillis()))
+                if (out.confirmed && t.pickup != null && t.drop != null) {
+                    val j = SubReply.Job(c.phone, c.name, t.pickup, t.drop, t.price, System.currentTimeMillis())
+                    prefs.subJob = SubReply.encodeJob(j)
+                    scheduleSubExpire(j)
+                }
                 if (out.cancelled) { prefs.subJob = ""; subJobEnded("abone iptal etti") }
-                if (out.confirmed) { subBusyUntil = System.currentTimeMillis() + SubReply.JOB_MS; h.removeCallbacks(subBusyTick); h.post(subBusyTick) }
+                if (out.confirmed) { h.removeCallbacks(subBusyTick); h.post(subBusyTick) }
                 note?.let {
                     Recorder.log(this, "PORTFÖY", "Sürücüye: " + it.replace(c.name, who).substringBefore(". Alış"))
                     CarNotify.post(this, CarNotify.ID_CHAT, it, important = true)
@@ -1498,7 +1549,9 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun autoWhy(v: Verdict, queuedNow: Boolean, multiStop: Boolean): String? = when {
         !Features.MARTI_AUTOMATION || !prefs.autoAccept -> "kapalı"
         !KeepAwakeService.running -> "vardiya kapalı"
-        else -> AutoAccept.reject(v, prefs.autoRules, queuedNow, multiStop)
+        else -> AutoAccept.reject(v, prefs.autoRules, queuedNow, multiStop,
+            // 18.12 kaydı: süresi dolmuş ama sürücünün kapatmadığı abone işi de otomatik kabulü durdurur
+            subJob = SubReply.holdsAutoAccept(prefs.subJob))
     }
 
     /**
@@ -2514,6 +2567,7 @@ class MartiAccessibilityService : AccessibilityService() {
             lastEndedJob = acc; lastEndedFare = fare ?: f; lastEndedAt = System.currentTimeMillis()
         }
         val amortized = Tracker.onJobEnded(this, false, fare)
+        subBusyKick()
         try { Supervisor.onJobFinished(this) } catch (_: Throwable) {}
         Recorder.log(this, "YOLCULUK", "$why · tutar ${fare?.roundToInt() ?: "?"} TL")
         speaker?.say(if (fare != null) "İş bitti. ${fare.roundToInt()} lira." else "İş bitti.")
@@ -2557,6 +2611,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun cancelJob(why: String) {
         lastFinishAt = System.currentTimeMillis()
         Tracker.onJobEnded(this, true)
+        subBusyKick()
         try { Supervisor.onJobFinished(this) } catch (_: Throwable) {}
         // Sürücü iptal etti mi (son 90 sn'de Martı'nın iptal sebebi / onay ekranı görüldü)? Değilse yolcu iptal etmiştir:
         // iptal sesi çalar, araç ekranına kart düşer.
