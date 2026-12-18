@@ -58,6 +58,21 @@ class FlowRunner(
     private var readySince = 0L    // ready() ne zamandan beri kesintisiz doğru (0 = değil)
     private var gen = 0
     private var pausedLogged = false
+    private var tickSeq = 0
+    private var lastDelay = STEP_MS
+    private var lastTickAt = 0L
+
+    /**
+     * 18.12 kaydı (kabul → navigasyon 17-26 sn): adımlar 400 ms'de bir yoklanıyordu. Akışa göre yoklama aralığı
+     * (rota akışı için [RouteTiming.STEP_MS]); verilmezse [STEP_MS].
+     */
+    var stepMs: (Flow) -> Long = { STEP_MS }
+
+    /** Şu an bir adım yoklanıyor mu ve kaçıncı yoklama (aynı turda ekran bir kez okunsun diye, bkz. mapsTexts). */
+    var ticking = false
+        private set
+    var tickNo = 0L
+        private set
 
     /** Başlayan ve başlatılamayan akış sayıları (perde düğmesi "algılandı mı" bilgisini buradan çıkarır). */
     var starts = 0
@@ -141,19 +156,43 @@ class FlowRunner(
 
     private fun schedule(ms: Long) {
         val g = gen
-        post(ms) { if (g == gen) tick() }
+        val q = ++tickSeq
+        lastDelay = ms
+        // Araya [poke] girdiyse eski yoklama düşer (çift zincir oluşmasın)
+        post(ms) { if (g == gen && q == tickSeq) tick() }
+    }
+
+    /**
+     * İlgili ekran olayı geldi: sıradaki yoklama beklenmeden şimdi yapılır (18.12 kaydı). Akış yoksa, bekletiliyorsa,
+     * yoklama zaten sürüyorsa ya da son yoklamadan [minGapMs] geçmediyse bir şey yapmaz.
+     */
+    fun poke(minGapMs: Long = 0L) {
+        val f = flow ?: return
+        if (ticking || clock() - lastTickAt < minGapMs) return
+        if (try { paused(f) } catch (_: Exception) { true }) return
+        tickSeq++   // bekleyen yoklama düşer; tick() yenisini kurar
+        tick()
     }
 
     private fun tick() {
+        if (ticking) return
+        ticking = true
+        tickNo++
+        try { tickBody() } finally { ticking = false }
+    }
+
+    private fun tickBody() {
         val f = flow ?: return
         val s = f.steps.getOrNull(idx) ?: return enter()
         val now = clock()
+        lastTickAt = now
+        val every = try { stepMs(f) } catch (_: Exception) { STEP_MS }
         try {
             if (paused(f)) {
                 if (!pausedLogged) { pausedLogged = true; log("Akış '${f.name}' bekletiliyor: ${s.name}") }
-                stageStart += STEP_MS   // bekleme süresi adımın süresinden yenmesin
+                stageStart += lastDelay   // bekleme süresi adımın süresinden yenmesin
                 readySince = 0L
-                schedule(STEP_MS)
+                schedule(every)
                 return
             }
             if (pausedLogged) { pausedLogged = false; log("Akış '${f.name}' sürüyor: ${s.name}") }
@@ -167,12 +206,12 @@ class FlowRunner(
                     stageStart = now
                     triesLeft--
                     if (s.quick && flow === f && s.done()) { idx++; enter() }
-                    else schedule(STEP_MS)
+                    else schedule(every)
                 } else if (now - stageStart > s.readyMs + s.settleMs) {
                     fail(f, s, "hazır olmadı")
                 } else if (s.failEarly()) {
                     fail(f, s, "hazır olmayacak (erken)")
-                } else schedule(STEP_MS)
+                } else schedule(every)
             } else {
                 if (s.done()) {
                     idx++
@@ -183,9 +222,9 @@ class FlowRunner(
                         s.act()
                         stageStart = now
                         triesLeft--
-                        schedule(STEP_MS)
+                        schedule(every)
                     } else fail(f, s, "sonuç alınamadı")
-                } else schedule(STEP_MS)
+                } else schedule(every)
             }
         } catch (e: Exception) {
             fail(f, s, "hata: ${e.message}")

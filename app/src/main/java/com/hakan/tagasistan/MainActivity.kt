@@ -1270,6 +1270,17 @@ class MainActivity : Activity() {
     private fun pageAccept(col: LinearLayout) {
         col.addView(section("Teklif gelince"))
         col.addView(sw("Talep bildirimi gelince teklifi öne getir (ekran kapalıysa uyandırır)", prefs.openOfferNotification) { prefs.openOfferNotification = it })
+        // 18.12 kaydı: Martı arkadayken teklif kaçtı; Müsait ve boştayken Martı arkada kalırsa öne alınır ([BackOffer])
+        col.addView(sw("Martı arkada kalırsa öne al (Müsait ve boştayken; Martı arkadayken teklif okunamaz)", prefs.bgBring) { prefs.bgBring = it })
+        col.addView(tv("Kaç saniye sonra (${BackOffer.MIN_SEC}-${BackOffer.MAX_SEC})", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
+        col.addView(num(prefs.bgBringSec.toFloat()).also { e ->
+            e.inputType = InputType.TYPE_CLASS_NUMBER
+            e.setText(prefs.bgBringSec.toString())
+            onText(e) { t -> t.trim().toIntOrNull()?.let { prefs.bgBringSec = it } }
+        })
+        col.addView(tv("Perde açıksa Martı sessizce perdenin altına alınır; başka uygulamadaysan önce kısa bir uyarı duyarsın. " +
+            "Molada (Meşgul), görüşmede, yazı yazarken, navigasyon sürerken ve acil modunda yapılmaz. Öne alındıktan sonra " +
+            "yeniden çıkarsan en az 30 sn beklenir.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
         col.addView(sw("Teklifi kenardaki iş kartında göster (KABUL ET / REDDET; perde iş kabul edilince açılır)", prefs.bubble) { prefs.bubble = it })
         col.addView(tv("Kart ekranın sağına ya da soluna yapışır; sekmeyi sürükleyip bıraktığın kenarda kalır. Teklif ekrana " +
             "geldiği ilk 1,5 sn ekran dokunmaya kapalıdır: başka uygulamada kaydırırken değen parmağın kararı bozmaz.",

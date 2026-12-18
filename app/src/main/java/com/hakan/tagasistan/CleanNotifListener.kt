@@ -53,6 +53,14 @@ class CleanNotifListener : NotificationListenerService() {
                 return
             }
             if (s.isOngoing) return
+            // 18.12 kaydı: Martı arkadayken teklif kaçtı; talep bildiriminin erişilebilirlik olayı gelmezse buradan da
+            // servise verilir (yalnız yeni gönderim; "açık tut" hatırlatması talep değildir). Kayda burada yazılmaz.
+            if (RequestNotif.isRequest(title, text) && !MartiScreen.isKeepOpenNotice(title, text)) {
+                val nn = s.notification
+                if (gate.fresh(s.key, title, text, nn.`when`, nn.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0))
+                    onMartiRequest?.invoke(title, text, nn.contentIntent)
+                return
+            }
             // 16.12 kaydı (inceleme): sessiz yeniden yayın (güncelleme, otomatik gruplama, erteleme) eski mesajı yeniden
             // getiriyordu; yalnız yeni gönderim servise verilir ([MsgNotif.ListenerGate])
             val n = s.notification
@@ -96,6 +104,18 @@ class CleanNotifListener : NotificationListenerService() {
 
         /** Erişilebilirlik servisi bağlıyken: dinleyicinin yakaladığı banka hareketinin sözü (servis söyler, araca yazar). */
         @Volatile var onBankMessage: ((String) -> Unit)? = null
+
+        /** Erişilebilirlik servisi bağlıyken: Martı'nın talep bildirimi (başlık, metin, açma bağlantısı). */
+        @Volatile var onMartiRequest: ((String, String, android.app.PendingIntent?) -> Unit)? = null
+
+        /**
+         * [pkg] paketinin süren (ongoing) bildirimi var mı; dinleyici bağlı değilse null (bilinmiyor). Haritalar
+         * navigasyon sürerken kalıcı bildirim gösterir ([OldRoute], [BackOffer]). İçerik okunmaz.
+         */
+        fun ongoing(pkg: String): Boolean? {
+            val l = live ?: return null
+            return try { l.activeNotifications?.any { it.packageName == pkg && it.isOngoing } ?: false } catch (_: Exception) { null }
+        }
 
         /** Sürücü bildirim erişimini açmış mı (ayardan okunur). */
         fun enabled(ctx: Context): Boolean = try {

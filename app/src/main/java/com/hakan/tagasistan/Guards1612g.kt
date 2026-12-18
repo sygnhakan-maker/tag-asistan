@@ -281,7 +281,9 @@ object MsgNotif {
  * en az [AFTER_MS] geçmiş ve navigasyon başlatma bildirimi gelmemişse Yol Tarifi'ne BİR kez yeniden basılır.
  */
 object RouteRetry {
-    const val AFTER_MS = 12_000L
+    // 18.12 kaydı (kabul → navigasyon 17-26 sn): yeniden basış 12 sn → 6,5 sn; vazgeçme 12 sn'de kaldı ([RouteTiming])
+    const val AFTER_MS = RouteTiming.REPRESS_AFTER_MS
+    const val GIVE_UP_MS = RouteTiming.GIVE_UP_AFTER_MS
 
     fun repress(mapsTop: Boolean, kind: MapsScreen.Kind, sincePressMs: Long, navNotifAfterPress: Boolean, alreadyRetried: Boolean): Boolean =
         !alreadyRetried && mapsTop && kind == MapsScreen.Kind.OTHER && sincePressMs >= AFTER_MS && !navNotifAfterPress
@@ -291,5 +293,5 @@ object RouteRetry {
      * Yeniden basış yapıldıysa ve Haritalar yine [AFTER_MS] boyunca ana ekrandaysa adım erken başarısız sayılır.
      */
     fun giveUpAfterRetry(mapsTop: Boolean, kind: MapsScreen.Kind, sincePressMs: Long, navNotifAfterPress: Boolean, alreadyRetried: Boolean): Boolean =
-        alreadyRetried && mapsTop && kind == MapsScreen.Kind.OTHER && sincePressMs >= AFTER_MS && !navNotifAfterPress
+        alreadyRetried && mapsTop && kind == MapsScreen.Kind.OTHER && sincePressMs >= GIVE_UP_MS && !navNotifAfterPress
 }

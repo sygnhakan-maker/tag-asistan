@@ -78,14 +78,15 @@ class Fix1712cTest {
     }
 
     // ------------------------------------------------------------ Yol tarifi: ikinci basıştan sonra beklenmez
+    // 18.12 kaydı: yeniden basış 6,5 sn'ye indi, vazgeçme 12 sn'de kaldı ([RouteRetry.GIVE_UP_MS])
     @Test fun yenidenBasistanSonraAnaEkrandaKalirsaErkenVazgecilir() {
         val o = MapsScreen.Kind.OTHER
-        assertTrue(RouteRetry.giveUpAfterRetry(true, o, RouteRetry.AFTER_MS, false, alreadyRetried = true))
-        assertFalse(RouteRetry.giveUpAfterRetry(true, o, RouteRetry.AFTER_MS, false, alreadyRetried = false))
-        assertFalse(RouteRetry.giveUpAfterRetry(true, o, RouteRetry.AFTER_MS - 1, false, true))
-        assertFalse(RouteRetry.giveUpAfterRetry(true, MapsScreen.Kind.PREVIEW, RouteRetry.AFTER_MS, false, true))
-        assertFalse(RouteRetry.giveUpAfterRetry(true, o, RouteRetry.AFTER_MS, navNotifAfterPress = true, alreadyRetried = true))
-        assertFalse(RouteRetry.giveUpAfterRetry(false, MapsScreen.Kind.NONE, RouteRetry.AFTER_MS, false, true))
+        assertTrue(RouteRetry.giveUpAfterRetry(true, o, RouteRetry.GIVE_UP_MS, false, alreadyRetried = true))
+        assertFalse(RouteRetry.giveUpAfterRetry(true, o, RouteRetry.GIVE_UP_MS, false, alreadyRetried = false))
+        assertFalse(RouteRetry.giveUpAfterRetry(true, o, RouteRetry.GIVE_UP_MS - 1, false, true))
+        assertFalse(RouteRetry.giveUpAfterRetry(true, MapsScreen.Kind.PREVIEW, RouteRetry.GIVE_UP_MS, false, true))
+        assertFalse(RouteRetry.giveUpAfterRetry(true, o, RouteRetry.GIVE_UP_MS, navNotifAfterPress = true, alreadyRetried = true))
+        assertFalse(RouteRetry.giveUpAfterRetry(false, MapsScreen.Kind.NONE, RouteRetry.GIVE_UP_MS, false, true))
         // İlk erken yeniden basış eskisi gibi
         assertTrue(RouteRetry.repress(true, o, RouteRetry.AFTER_MS, false, false))
     }

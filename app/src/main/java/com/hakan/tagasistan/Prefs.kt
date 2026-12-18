@@ -331,6 +331,11 @@ class Prefs(private val context: Context) {
 
     // --- Otomasyon ---
     var openOfferNotification: Boolean get() = b("openOfferNotif", true); set(v) = putB("openOfferNotif", v)
+    // 18.12 kaydı: Müsait ve boştayken Martı arkada kalırsa öne alınır ([BackOffer]); süre saniye
+    var bgBring: Boolean get() = b("bgBring", true); set(v) = putB("bgBring", v)
+    var bgBringSec: Int
+        get() = sp.getInt("bgBringSec", BackOffer.DEFAULT_SEC).coerceIn(BackOffer.MIN_SEC, BackOffer.MAX_SEC)
+        set(v) { sp.edit().putInt("bgBringSec", v.coerceIn(BackOffer.MIN_SEC, BackOffer.MAX_SEC)).apply() }
     var autoAccept: Boolean get() = !safeMode && b("autoAccept", false); set(v) = putB("autoAccept", v)
     var autoRoute: Boolean get() = !safeMode && b("autoRoute", false); set(v) = putB("autoRoute", v)
     /** Yolculuk sürerken gelen "sıradaki" işleri de otomatik kabul et. Varsayılan kapalı. */

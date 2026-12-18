@@ -122,8 +122,9 @@ class Fix1612gTest {
 
     // ------------------------------------------------------------ 5. Haritalar ana ekranda kaldı
     @Test fun haritalarAnaEkrandaKalincaBirKezYenidenBasilir() {
-        assertTrue(RouteRetry.repress(true, MapsScreen.Kind.OTHER, 12_000, false, false))
-        assertFalse(RouteRetry.repress(true, MapsScreen.Kind.OTHER, 11_999, false, false))
+        // 18.12 kaydı: bekleme 12 sn → [RouteTiming.REPRESS_AFTER_MS]
+        assertTrue(RouteRetry.repress(true, MapsScreen.Kind.OTHER, RouteRetry.AFTER_MS, false, false))
+        assertFalse(RouteRetry.repress(true, MapsScreen.Kind.OTHER, RouteRetry.AFTER_MS - 1, false, false))
         assertFalse(RouteRetry.repress(true, MapsScreen.Kind.OTHER, 20_000, false, alreadyRetried = true))
         assertFalse(RouteRetry.repress(true, MapsScreen.Kind.OTHER, 20_000, navNotifAfterPress = true, alreadyRetried = false))
         assertFalse(RouteRetry.repress(true, MapsScreen.Kind.PREVIEW, 20_000, false, false))
