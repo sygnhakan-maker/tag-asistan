@@ -33,10 +33,16 @@ object AutoAccept {
         val queued: Boolean = false,
     )
 
-    /** Kabul edilmemesinin sebebi (sürücüye ve kayda yazılır); kabul edilecekse null. */
-    fun reject(v: Verdict, r: Rules, queued: Boolean, multiStop: Boolean): String? {
+    /**
+     * Kabul edilmemesinin sebebi (sürücüye ve kayda yazılır); kabul edilecekse null.
+     * [subJob]: onaylı (ya da sıraya alınmış) abone işi açık.
+     */
+    fun reject(v: Verdict, r: Rules, queued: Boolean, multiStop: Boolean, subJob: Boolean = false): String? {
         val o = v.offer
         return when {
+            // 18.12 kaydı: abone işi onaylıyken (sıraya alınmış olsa da) Martı'nın sıradaki işi otomatik kabul ediliyordu;
+            // abone ekilir ya da Martı işi iptal edilir. Abone işi açıkken hiçbir teklif otomatik kabul edilmez (karar sürücüde).
+            subJob -> "abone işi bekliyor"
             multiStop -> "çoklu durak (mesafe belirsiz)"
             queued && !r.queued -> "sıradaki iş (ayar kapalı)"
             v.level == Verdict.Level.BAD -> "zarar iş"

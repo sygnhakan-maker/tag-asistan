@@ -79,6 +79,10 @@ class Prefs(private val context: Context) {
     var subJob: String
         get() = sp.getString("subJob", "") ?: ""
         set(v) = sp.edit().putString("subJob", v).apply()
+    /** 18.12 kaydı: abone konuşmalarının adımı ([SubReply.encodeTalks]); servis yeniden başlayınca geri yüklenir. */
+    var subTalks: String
+        get() = sp.getString("subTalks", "") ?: ""
+        set(v) = sp.edit().putString("subTalks", v).apply()
 
     /** Martı'nın sürücüye verdiği hat. Yolcu uygulamadan arayınca çağrı bu numaradan gelir. */
     var martiLine: String
