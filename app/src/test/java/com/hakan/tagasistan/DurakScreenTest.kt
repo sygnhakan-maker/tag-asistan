@@ -20,8 +20,9 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * v0.9.87 durak modu: Durak sekmesi, Ayarlar > Durak modu ve Portföy'deki "Durak yolcuları" çiziliyor mu
+ * v0.9.87 durak modu: Durak ekranı, Ayarlar > Durak modu ve Portföy'deki "Durak yolcuları" çiziliyor mu
  * (resimler: app/build/ekranlar/durak*.png). Numaralar ve adlar uydurmadır.
+ * v0.9.88: Durak ayrı sekme değil; alt çubukta 4 sekme, en solda "Çalışma" (Vardiya | Durak iki ekran).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -36,6 +37,7 @@ class DurakScreenTest {
     }
 
     @Before fun setUp() {
+        KeepAwakeService.running = false
         Store.allFiles(ctx).forEach { it.delete() }
         Store.bumpAll(); Finance.clear()
         val p = Prefs(ctx)
@@ -77,7 +79,8 @@ class DurakScreenTest {
         val a = open()
         showTab(a, MainActivity.TAB_DURAK)
         val all = render(a, "durak")
-        listOf("Durak", "Çalışma modu", "Martı", "Vardiyayı başlat", "Km yalnız vardiya açıkken sayılır.",
+        listOf("Çalışma", "Vardiya", "Durak", "Bugün net", "Günü başlat", "Km yalnız gün başlatılınca",
+            "Gün başlayınca kâtibe yerin ve boşum yazılır.",
             "Açık işler (2)", "Bulgurlu → Bağcılar", "₺1.100", "Ahmet Bey · +90 532 123 45 67", "2. kez · son ",
             "Kâtibe yazıldı ✓", "Yolcu 1 mesaj yazdı · konum attı", "Yolcuya yaz", "Ara", "Yolcu alındı", "Nakit alındı",
             "IBAN gönder", "IBAN'a attı", "Adı gir", "İptal",
@@ -85,9 +88,71 @@ class DurakScreenTest {
             "Bugün", "Bu hafta", "Durak payı çıktıktan sonra", "Durak ücreti ekle",
             "Son işler", "Çekmeköy → Merdivenköy", "Kâtipten son mesajlar", "KAÇ DK",
         ).forEach { assertTrue("eksik: $it · $all", all.any { t -> t.contains(it) }) }
-        // Kâtip kayıtlı: "Kâtip ekle" çağrısı çıkmaz; durak modunda Martı notu çıkmaz
+        // Kâtip kayıtlı: "Kâtip ekle" çağrısı çıkmaz; durak modunda Martı notu ve Martı'ya özgü düğmeler çıkmaz
         assertFalse(all.any { it == "Kâtip ekle" })
         assertFalse(all.any { it.startsWith("Martı modundasın") })
+        listOf("Martı'yı aç", "Perdeyi aç", "Mola ver", "Bu vardiya", "Abone QR kodu", "Vardiyayı başlat")
+            .forEach { assertFalse("fazla: $it · $all", all.any { t -> t == it }) }
+        // Açık işler ekranda bir kez (eski ana sayfa satırı "Durak işi · Bulgurlu → Bağcılar" tekrar etmez)
+        assertFalse(all.any { it.startsWith("Durak işi · Bulgurlu") })
+        // Boş bildirimi henüz yok: durum satırı çıkmaz
+        assertFalse(all.any { it.startsWith("Son boş bildirimi") })
+    }
+
+    @Test fun bottomBarHasFourTabsWorkFirst() {
+        val a = open()
+        @Suppress("UNCHECKED_CAST")
+        val tabs = MainActivity::class.java.getDeclaredField("tabButtons").apply { isAccessible = true }.get(a) as List<TextView>
+        assertEquals(listOf("Çalışma", "Raporlar", "Giderler", "Ayarlar"), tabs.map { it.text.toString() })
+        assertEquals(0, MainActivity.TAB_DURAK)
+    }
+
+    @Test fun workTabSwitchesBetweenShiftAndDurakScreens() {
+        Prefs(ctx).durakMode = false
+        val a = open()
+        val marti = render(a, "calisma_vardiya")
+        // Vardiya ekranı: bugünkü ana sayfa aynen (Martı düğmesi, Bu vardiya, abone QR); durak içeriği yok
+        listOf("Vardiya", "Durak", "Bugün net", "Vardiyayı başlat", "Martı'yı aç", "Bu hafta", "Son işler", "Bu vardiya", "Abone QR kodu")
+            .forEach { assertTrue("eksik: $it · $marti", marti.any { t -> t.contains(it) }) }
+        assertFalse(marti.toString(), marti.any { it.startsWith("Açık işler") })
+        assertFalse(marti.toString(), marti.any { it.startsWith("Durak işi · ") })
+        // Seçici Durak'a geçince (Martı işi yok) çalışma modu değişir ve Durak ekranı çizilir
+        MainActivity::class.java.getDeclaredMethod("setDurakMode", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true)
+        assertTrue(Prefs(ctx).durakMode)
+        val durak = render(a, "calisma_durak")
+        listOf("Bugün net", "Günü başlat", "Açık işler (2)", "Kâtipten son mesajlar")
+            .forEach { assertTrue("eksik: $it · $durak", durak.any { t -> t.contains(it) }) }
+        assertFalse(durak.toString(), durak.any { it == "Martı'yı aç" })
+        // Mod başka yerden (Ayarlar) değişince Çalışma sekmesi tazelemede doğru ekrana döner
+        Prefs(ctx).durakMode = false
+        MainActivity::class.java.getDeclaredMethod("refreshLive").apply { isAccessible = true }.invoke(a)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val back = render(a, "calisma_geri")
+        assertTrue(back.toString(), back.any { it == "Martı'yı aç" })
+        assertFalse(back.toString(), back.any { it.startsWith("Açık işler") })
+    }
+
+    @Test fun durakShiftOpenShowsAnnounceFreeAndLastStatus() {
+        val p = Prefs(ctx)
+        p.durakFreeAt = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, 14); set(java.util.Calendar.MINUTE, 5) }.timeInMillis
+        p.durakFreeOk = true
+        KeepAwakeService.running = true
+        try {
+            val a = open()
+            val all = render(a, "durak_acik")
+            listOf("Boşum bildir", "Günü bitir", "Son boş bildirimi: 14:05 ✓", "Açık işler (2)")
+                .forEach { assertTrue("eksik: $it · $all", all.any { t -> t.contains(it) }) }
+            listOf("Günü başlat", "Mola ver", "Perdeyi aç", "Martı'yı aç").forEach { assertFalse("fazla: $it · $all", all.any { t -> t == it }) }
+            assertFalse(all.any { it.startsWith("Km yalnız") })
+        } finally { KeepAwakeService.running = false }
+    }
+
+    @Test fun lastFreeFailureShownAsWarning() {
+        val p = Prefs(ctx)
+        p.durakFreeAt = System.currentTimeMillis()
+        p.durakFreeOk = false
+        val all = render(open(), "durak_bos_hata")
+        assertTrue(all.toString(), all.any { it.startsWith("Son boş bildirimi: ") && it.endsWith("✗ yazılamadı") })
     }
 
     @Test fun jobArrivingWhileOpenAppearsOnRefresh() {
@@ -104,8 +169,15 @@ class DurakScreenTest {
     }
 
     @Test fun tabExtraOpensDurakTab() {
+        val tabF = MainActivity::class.java.getDeclaredField("tab").apply { isAccessible = true }
         val a = open(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_DURAK))
-        assertEquals(MainActivity.TAB_DURAK, MainActivity::class.java.getDeclaredField("tab").apply { isAccessible = true }.getInt(a))
+        assertEquals(0, tabF.getInt(a))
+        // Durak modunda Çalışma sekmesi Durak ekranını gösterir
+        assertTrue(render(a, "durak_bildirim").any { it.startsWith("Açık işler") })
+        // Eski sürümün 4 numaralı Durak sekmesi artık yok: geçersiz ekstra Çalışma'yı açar
+        assertEquals(0, tabF.getInt(open(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, 4))))
+        // Ayarlar (3) hâlâ ekstrayla açılır
+        assertEquals(3, tabF.getInt(open(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, 3))))
     }
 
     @Test fun durakSettingsPage() {
@@ -115,7 +187,8 @@ class DurakScreenTest {
         showTab(a, 3)
         val all = render(a, "durak_ayar")
         listOf("Durak modu", "Çalışma modu", "Kâtipler", "Ali Kâtip", "+90 555 000 11 22", "Kâtip ekle", "Durağın adı",
-            "Kâtibe onay", "Yolcuya ilk mesaj", "Turkuaz Taksi'den Mehmet ben", "Varışa kaç dk kala", "3. aşamada kullanılacak.",
+            "Kâtibe onay", "Gün başında kâtibe boşum", "Gün başlayınca kâtibe boşum yaz", "{yer} GPS'ten bulunan yer",
+            "Örnek: Ümraniye Çakmak civarı boşum", "Yolcuya ilk mesaj", "Turkuaz Taksi'den Mehmet ben", "Varışa kaç dk kala", "3. aşamada kullanılacak.",
             "IBAN doğru.", "Hesap sahibi", "Araç bilgisi",
         ).forEach { assertTrue("eksik: $it · $all", all.any { t -> t.contains(it) }) }
     }
@@ -126,6 +199,13 @@ class DurakScreenTest {
         showTab(a, 3)
         val all = render(a, "durak_ara", 2000)
         assertTrue(all.toString(), all.any { it == "Durak modu" })
+        // v0.9.88: "boşum" ve "gün başı" da Durak modu sayfasını bulur
+        for (q in listOf("boşum", "gün başı")) {
+            MainActivity::class.java.getDeclaredField("settingsQuery").apply { isAccessible = true }.set(a, q)
+            showTab(a, 3)
+            val r = render(a, "durak_ara", 2000)
+            assertTrue("$q · $r", r.any { it == "Durak modu" })
+        }
     }
 
     @Test fun portfolioShowsDurakPassengers() {

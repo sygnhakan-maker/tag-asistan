@@ -55,8 +55,8 @@ class DurakTest {
         assertNull(Durak.parseJob("ABİ NERDESİN", stand))
         assertNull(Durak.parseJob("VARMADAN DK YAZ", stand))
         // durak hesabının IBAN'ı numara sanılmaz
-        assertNull(Durak.parseJob("DURAK HESABI\nAHMET YILMAZ\nTR40 0015 7000 0000 0121 4467 93", stand))
-        assertNull(Durak.phoneIn("TR40 0015 7000 0000 0121 4467 93"))
+        assertNull(Durak.parseJob("DURAK HESABI\nAHMET YILMAZ\nTR12 0001 0002 0003 0004 0005 06", stand))
+        assertNull(Durak.phoneIn("TR12 0001 0002 0003 0004 0005 06"))
         // 50 TL altı ve 20.000 üstü ücret değildir
         assertNull(Durak.priceIn("12 TL"))
         assertNull(Durak.priceIn("50000 TL"))
@@ -279,7 +279,7 @@ class DurakTest {
     }
 
     @Test fun slashAfterNumberIsNotRoute() {
-        val p = Durak.parseJob("05522868270 / BULGURLU BAĞCILAR 1100 TL TURKUAZ TAKSİ", stand)!!
+        val p = Durak.parseJob("05321234567 / BULGURLU BAĞCILAR 1100 TL TURKUAZ TAKSİ", stand)!!
         assertEquals("Bulgurlu Bağcılar", p.route)
         assertEquals("Bulgurlu" to "Bağcılar", p.pickup to p.drop)
         assertEquals("Kadıköy" to "Ataşehir", Durak.parseJob("05321234567 - Kadıköy - Ataşehir 500 TL", stand)!!.let { it.pickup to it.drop })
@@ -354,5 +354,35 @@ class DurakTest {
         val openNids = setOf(DurakNotify.notifId(a.id))
         assertEquals(listOf(DurakNotify.notifId(2_000_456L)),
             DurakNotify.stale(listOf(DurakNotify.notifId(a.id), DurakNotify.notifId(2_000_456L)), openNids))
+    }
+
+    // v0.9.88: gün başında kâtibe "boşum" — yer adı ve yazı
+    @Test fun placeLabelDistrictAndNeighbourhood() {
+        assertEquals("Ümraniye Çakmak", Durak.placeLabel("Çakmak Mahallesi", "Ümraniye", "İstanbul", "Alemdağ Caddesi"))
+        assertEquals("Ümraniye Çakmak", Durak.placeLabel("Çakmak Mah.", "Ümraniye", null, null))
+        assertEquals("Ümraniye Çakmak", Durak.placeLabel("Çakmak Mh.", null, "Ümraniye", null))
+        assertEquals("Ümraniye Çakmak", Durak.placeLabel("ÇAKMAK MAHALLESİ", "ÜMRANİYE", null, null))
+        assertEquals("Kadıköy Fikirtepe", Durak.placeLabel("  Fikirtepe   Mahallesi ", "Kadıköy", null, null))
+    }
+
+    @Test fun placeLabelFallbacks() {
+        // Mahalle yok: ilçe + cadde
+        assertEquals("Ümraniye Alemdağ Caddesi", Durak.placeLabel(null, "Ümraniye", null, "Alemdağ Caddesi"))
+        // İlçe yok: mahalle + cadde
+        assertEquals("Çakmak Alemdağ Caddesi", Durak.placeLabel("Çakmak Mahallesi", null, null, "Alemdağ Caddesi"))
+        // Aynı ad bir kez (Türkçe küçük harfle karşılaştırılır)
+        assertEquals("Ümraniye", Durak.placeLabel("ÜMRANİYE", "Ümraniye", null, null))
+        assertEquals("Işıklar", Durak.placeLabel("Işıklar Mahallesi", null, "IŞIKLAR", null))
+        // Hiçbiri yok
+        assertNull(Durak.placeLabel(null, null, null, null))
+        assertNull(Durak.placeLabel(" ", "", "Mahallesi", null))
+    }
+
+    @Test fun freeMessageFillsPlace() {
+        assertEquals("Ümraniye Çakmak civarı boşum", Durak.freeMessage(Durak.DEFAULT_FREE, "Ümraniye Çakmak"))
+        assertEquals("Abi Ümraniye Çakmak'tayım, boşum", Durak.freeMessage("Abi  {yer}'tayım ,  boşum", " Ümraniye Çakmak "))
+        assertEquals("Boşum", Durak.freeMessage(Durak.DEFAULT_FREE, ""))
+        assertEquals("Ümraniye civarı boşum", Durak.freeMessage("", "Ümraniye"))
+        assertEquals("Müsaitim", Durak.freeMessage("Müsaitim", "Ümraniye"))
     }
 }

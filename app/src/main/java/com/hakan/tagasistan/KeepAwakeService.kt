@@ -64,6 +64,8 @@ class KeepAwakeService : Service(), LocationListener {
         if (intent?.action == ACTION_STOP || intent?.action == ACTION_END_DAY) {
             // STOP = mola: vardiya kapanır, gün açık kalır. END_DAY: gün de kapanır.
             lastSummary = Tracker.endShift(this)
+            // 18.12 kaydı: süren kâtibe "boşum" gönderimi gün bitince bırakılır
+            MartiAccessibilityService.instance?.onShiftEnded()
             if (intent.action == ACTION_END_DAY) {
                 val day = WorkDay.close(this, System.currentTimeMillis())
                 if (day.isNotBlank()) lastSummary = day

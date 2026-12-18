@@ -576,6 +576,8 @@ class MartiAccessibilityService : AccessibilityService() {
             // v0.9.87 durak modu: vardiya açılınca Martı açılmaz, Müsait'e geçilmez (km sayacı yine çalışır)
             if (prefs.durakMode) {
                 Recorder.log(this, "VARDİYA", "Durak modu: Martı açılmadı, Müsait'e geçilmedi")
+                // v0.9.88: sürücü günü başlattı: kâtibe yeri yazılıp "boşum" denir (durak işinin açtığı vardiyada değil)
+                if (System.currentTimeMillis() - durakShiftByJobAt > 30_000) durakAnnounceFree(manual = false)
                 return@postDelayed
             }
             if (!martiTop()) bringMarti()
@@ -1268,11 +1270,17 @@ class MartiAccessibilityService : AccessibilityService() {
      * (portföyün "Yeni yazanlar"ına ve abone cevabına gitmez). Grup konuşmaları işlenmez. Kayda mesaj metni, numara ve
      * ad yazılmaz (yalnız baş harfler).
      */
-    private fun durakMessage(n: Notification, title: String, body: String): Boolean {
+    private fun durakMessage(n: Notification, title: String, body: String, pkg: String): Boolean {
         if (n.extras?.getBoolean("android.isGroupConversation", false) == true) return false
         val now = System.currentTimeMillis()
         val m = Durak.matchDispatcher(DurakStore.dispatchers(prefs), title)
         if (m != null) {
+            // v0.9.88: kâtibe "boşum" bu bildirimin yanıtla eylemiyle yazılabilsin (yalnız numara / rehber adıyla tanınan)
+            if (m.sure) durakLastNotif[m.dispatcher.phone] = n
+            // 18.12 kaydı: kâtibin hangi WhatsApp'tan (kişisel / İşletme) yazdığı saklanır; "boşum" o hesaptan gider
+            if (m.sure && pkg in CallGuard.WHATSAPP_PACKAGES &&
+                Durak.dispatcherPkg(prefs.durakDispatcherPkgs, m.dispatcher.phone) != pkg)
+                prefs.durakDispatcherPkgs = Durak.putDispatcherPkg(prefs.durakDispatcherPkgs, m.dispatcher.phone, pkg)
             if (durakDedup.fresh(m.dispatcher.phone, body, now)) durakFromDispatcher(n, m, body, now)
             return true
         }
@@ -1291,7 +1299,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val big = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: ""
         val sub = ex.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString() ?: ""
         if (CallGuard.isWhatsAppIncomingCall(pkg, n.category, listOf(title, text, big, sub))) return
-        durakMessage(n, title, big.ifBlank { text })
+        durakMessage(n, title, big.ifBlank { text }, pkg)
     }
 
     /**
@@ -1413,6 +1421,7 @@ class MartiAccessibilityService : AccessibilityService() {
             Recorder.log(this, "DURAK", "Vardiya açılamadı: ${e.message}")
             return false
         }
+        durakShiftByJobAt = System.currentTimeMillis()
         Recorder.log(this, "DURAK", "Durak işi geldi, vardiya kapalıydı: vardiya açıldı (km sayılsın)")
         val fix = object : Runnable {
             var tries = 0
@@ -1442,6 +1451,8 @@ class MartiAccessibilityService : AccessibilityService() {
         if (text.isEmpty()) return
         // Bizim "Tamamdır"ımız WhatsApp bildiriminde görünürse kâtibin mesajı sayılmaz
         if (text.equals(prefs.durakAckText.trim(), true) && now - durakAckAt < 5 * 60_000) return
+        // v0.9.88: bizim "boşum" yazımız da kâtibin mesajı sayılmaz
+        if (durakFreeSentText.isNotBlank() && text.equals(durakFreeSentText.trim(), true) && now - durakFreeSentAt < 5 * 60_000) return
         prefs.durakNotes = Durak.encodeNotes(Durak.addNote(DurakStore.notes(prefs), text, now))
         val quiet = prefs.sleeping || cleaning
         val spoken = "Kâtip: ${text.lowercase(durakTr).take(120)}"
@@ -1481,6 +1492,256 @@ class MartiAccessibilityService : AccessibilityService() {
             logText = if (loc) "Yolcu konum attı" else "Yolcu yazdı (metin kayda yazılmaz)")
         CarNotify.post(this, CarNotify.ID_DURAK, if (loc) "Yolcu konum attı" else "Yolcu yazdı", important = true)
         scheduleCover()
+    }
+
+    // ------------------------------------------------------------ v0.9.88: kâtibe "boşum"
+
+    /** v0.9.88: kâtibin son WhatsApp bildirimi (numarasına göre); "boşum" yanıtla eylemiyle buradan yazılır. */
+    private val durakLastNotif = HashMap<String, Notification>()
+    /** v0.9.88: boş bildirimi gönderimi sürüyor (aynı anda ikincisi yürütülmez). */
+    private var durakFreeBusy = false
+    private var durakFreeGen = 0
+    /** v0.9.88: kendiliğinden (gün başı) son gönderimin anı ve vardiyası: aynı vardiyada bir kez, 10 dk kilit. */
+    private var durakFreeAutoAt = 0L
+    private var durakFreeAutoShift = -1L
+    /** v0.9.88: kâtibe giden son boş yazısı ve anı (WhatsApp bildirimde gösterirse kâtip mesajı sayılmaz). */
+    private var durakFreeSentText = ""
+    private var durakFreeSentAt = 0L
+    /** v0.9.88: vardiyayı durak işi açtı ([durakEnsureShift]); o vardiyanın başında "boşum" yazılmaz. */
+    private var durakShiftByJobAt = 0L
+
+    /** v0.9.88: konumun yaşı (ms); cihaz saatinden bağımsız. */
+    private fun durakLocAge(l: Location): Long =
+        (android.os.SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000L
+
+    private fun durakFreshLoc(): Location? = Tracker.lastLocation?.takeIf { durakLocAge(it) in 0..DURAK_LOC_FRESH_MS }
+
+    /** v0.9.88: gönderim sürerken acil temizlik / uyku başladı ya da mod değişti: gönderim bırakılır. */
+    // 18.12 kaydı: "Günü bitir"den sonra da gönderim sürüyordu (kâtibe "boşum" ya da "Konum alınamadı"); vardiya
+    // kapandıysa da bırakılır ([Durak.freeAbort]). Vardiya kapanınca [onShiftEnded] kuşağı da artırır.
+    private fun durakFreeAborted(gen: Int): Boolean =
+        Durak.freeAbort(gen == durakFreeGen, cleaning, prefs.sleeping, prefs.durakMode, prefs.safeMode, Tracker.shiftActive)
+
+    /** 18.12 kaydı: vardiya kapandı: süren boş bildirimi sessizce bırakılır. */
+    fun onShiftEnded() {
+        if (Looper.myLooper() != Looper.getMainLooper()) { h.post { onShiftEnded() }; return }
+        if (durakFreeBusy) Recorder.log(this, "DURAK", "Kâtibe boş bildirimi bırakıldı: vardiya kapandı")
+        durakFreeGen++
+        durakFreeBusy = false
+    }
+
+    /**
+     * v0.9.88: kâtibe GPS'ten bulunan yeri yazıp "boşum" der ([Durak.freeMessage], kalıp [Prefs.durakFreeText]).
+     * [manual]: sürücü Durak ekranında "Boşum bildir"e bastı. false: gün başı ([onShiftStarted]); o zaman
+     * [Prefs.durakStartFree] açık olmalı, açık durak işi olmamalı ve aynı vardiyada bir kez (10 dk kilit) yapılır.
+     * Yalnız durak modunda, uykuda / temizlikte / güvenli modda değilken, kâtip kayıtlıyken. Önce kâtibin WhatsApp
+     * bildiriminin yanıtla eylemi, olmazsa WhatsApp ekranında Gönder; o da olmazsa sesli uyarı + "Kâtibe yaz" bildirimi.
+     * Kayda yer adı, numara, mesaj yazılmaz. Ana iş parçacığından çağrılır (değilse oraya taşınır).
+     * 18.12 kaydı: başladıysa null, başlamadıysa nedeni döner ("Boşum bildir" yalnız başladıysa "yazılacak" der).
+     */
+    fun durakAnnounceFree(manual: Boolean): String? {
+        if (Looper.myLooper() != Looper.getMainLooper()) { h.post { durakAnnounceFree(manual) }; return null }
+        val now = System.currentTimeMillis()
+        val dispatchers = DurakStore.dispatchers(prefs)
+        val block = when {
+            !prefs.durakMode -> "durak modu kapalı"
+            prefs.safeMode -> "güvenli mod"
+            prefs.sleeping || cleaning -> "uykuda"
+            dispatchers.isEmpty() -> "kâtip kayıtlı değil"
+            durakFreeBusy -> "gönderim zaten sürüyor"
+            !Tracker.shiftActive -> "vardiya kapalı"
+            !manual && !prefs.durakStartFree -> "ayar kapalı"
+            !manual && DurakStore.open(this).isNotEmpty() -> "açık durak işi var"
+            !manual && (Tracker.shiftStart == durakFreeAutoShift || now - durakFreeAutoAt < DURAK_FREE_LOCK_MS) -> "bu vardiyada yazıldı"
+            else -> null
+        }
+        if (block != null) {
+            Recorder.log(this, "DURAK", "Kâtibe boş bildirimi yapılmadı: $block" + if (manual) " (elle)" else " (gün başı)")
+            if (manual && block != "uykuda") speaker?.say(when (block) {
+                "kâtip kayıtlı değil" -> "Kâtip kayıtlı değil, önce kâtip ekle"
+                "gönderim zaten sürüyor" -> "Kâtibe yazılıyor, bekle"
+                "durak modu kapalı" -> "Durak modu kapalı"
+                else -> "Kâtibe yazılmadı"
+            })
+            return block
+        }
+        if (!manual) { durakFreeAutoAt = now; durakFreeAutoShift = Tracker.shiftStart }
+        durakFreeBusy = true
+        val gen = ++durakFreeGen
+        Recorder.log(this, "DURAK", "Kâtibe boş bildirimi başladı" + if (manual) " (elle)" else " (gün başı)")
+        durakFreeWaitLoc(gen, manual, now)
+        return null
+    }
+
+    /** v0.9.88: taze konum yoksa 3 sn'de bir bakılır, en çok 60 sn (vardiya yeni açıldı, GPS ısınıyor). */
+    private fun durakFreeWaitLoc(gen: Int, manual: Boolean, t0: Long) {
+        if (durakFreeAborted(gen)) { durakFreeStop(gen, "temizlik / uyku ya da mod değişti"); return }
+        val loc = durakFreshLoc()
+        if (loc == null) {
+            if (System.currentTimeMillis() - t0 < DURAK_LOC_WAIT_MS) {
+                h.postDelayed({ durakFreeWaitLoc(gen, manual, t0) }, 3000)
+            } else durakFreeFail(gen, "Konum alınamadı, kâtibe yazılmadı", "Konum alınamadı", "konum yok")
+            return
+        }
+        val lat = loc.latitude; val lon = loc.longitude
+        subIo.execute {
+            val place = try {
+                if (!android.location.Geocoder.isPresent()) null else {
+                    @Suppress("DEPRECATION")
+                    val a = android.location.Geocoder(this, Locale("tr", "TR")).getFromLocation(lat, lon, 1)?.firstOrNull()
+                    a?.let { Durak.placeLabel(it.subLocality, it.subAdminArea, it.locality, it.thoroughfare) }
+                }
+            } catch (_: Exception) { null }
+            h.post {
+                if (durakFreeAborted(gen)) { durakFreeStop(gen, "temizlik / uyku ya da mod değişti"); return@post }
+                // Beklerken kâtipten iş geldiyse gün başı "boşum"u gitmez
+                if (!manual && DurakStore.open(this).isNotEmpty()) { durakFreeStop(gen, "beklerken durak işi geldi"); return@post }
+                if (place == null) durakFreeFail(gen, "Yer bulunamadı, kâtibe yazılmadı", "Yer adı bulunamadı", "yer adı yok")
+                else durakFreeSend(gen, manual, place, Durak.freeMessage(prefs.durakFreeText, place), DurakStore.dispatchers(prefs), 0, 0)
+            }
+        }
+    }
+
+    private fun durakFreeStop(gen: Int, why: String) {
+        if (gen == durakFreeGen) durakFreeBusy = false
+        Recorder.log(this, "DURAK", "Kâtibe boş bildirimi bırakıldı: $why")
+    }
+
+    /** v0.9.88: konum / yer adı yok: yazılmaz; sesli uyarı + "Kâtibe yaz" bildirimi (yer olmadan "Boşum"). */
+    private fun durakFreeFail(gen: Int, speech: String, why: String, logWhy: String) {
+        if (gen == durakFreeGen) durakFreeBusy = false
+        prefs.durakFreeAt = System.currentTimeMillis(); prefs.durakFreeOk = false
+        Recorder.log(this, "DURAK", "Kâtibe boş bildirimi gitmedi: $logWhy")
+        speaker?.say(speech)
+        DurakStore.dispatchers(prefs).firstOrNull()?.let {
+            DurakNotify.postFree(this, it.phone, Durak.freeMessage(prefs.durakFreeText, ""), why)
+        }
+    }
+
+    /** v0.9.88: kâtibin "yanıtla" eylemli WhatsApp bildirimleri: önce bellekteki son bildirim, sonra çekmecedekiler. */
+    private fun durakReplyCandidates(d: Durak.Dispatcher): List<Notification> {
+        val out = ArrayList<Notification>()
+        durakLastNotif[d.phone]?.let { out += it }
+        CleanNotifListener.whatsAppActive()?.forEach { (title, n) ->
+            if (n.extras?.getBoolean("android.isGroupConversation", false) == true) return@forEach
+            val m = Durak.matchDispatcher(listOf(d), title)
+            if (m != null && m.sure && out.none { it === n }) out += n
+        }
+        return out
+    }
+
+    /**
+     * v0.9.88: kâtiplere sırayla yazılır ([i]: sıradaki kâtip, [okCount]: gidenler). (a) yanıtla eylemi, (b) WhatsApp
+     * ekranında Gönder (ekran açık ve kilitsizken, aramada değilken), (c) olmazsa uyarı + bildirim.
+     */
+    private fun durakFreeSend(gen: Int, manual: Boolean, place: String, text: String, list: List<Durak.Dispatcher>, i: Int, okCount: Int) {
+        if (durakFreeAborted(gen)) { durakFreeStop(gen, "temizlik / uyku ya da mod değişti"); return }
+        if (i >= list.size) { durakFreeDone(gen, place, text, okCount, list.size); return }
+        val d = list[i]
+        // (a) bildirimin yanıtla eylemi (WhatsApp açılmaz)
+        for (n in durakReplyCandidates(d)) {
+            if (SubIo.send(this, n, text)) {
+                durakFreeSentText = text; durakFreeSentAt = System.currentTimeMillis()
+                Recorder.log(this, "DURAK", "Kâtibe boş bildirimi yanıtla eylemiyle gitti (${i + 1}/${list.size})")
+                durakFreeSend(gen, manual, place, text, list, i + 1, okCount + 1)
+                return
+            }
+        }
+        // (b) WhatsApp ekranından
+        val pm = getSystemService(POWER_SERVICE) as? PowerManager
+        val screenOk = pm?.isInteractive == true && !isLocked() && !inCall()
+        // 18.12 kaydı: kâtibin bildirimlerinin geldiği WhatsApp (İşletme olabilir); bilinmiyorsa kurulu olan
+        val installed = CallGuard.WHATSAPP_PACKAGES.filter { p ->
+            try { packageManager.getPackageInfo(p, 0); true } catch (_: Exception) { false }
+        }
+        val pkg = Durak.waPackage(Durak.dispatcherPkg(prefs.durakDispatcherPkgs, d.phone), installed)
+        if (!screenOk || pkg == null) {
+            Recorder.log(this, "DURAK", "Kâtibe boş bildirimi: yanıtla eylemi yok, WhatsApp ekranı denenmedi (" +
+                (if (pkg == null) "WhatsApp yüklü değil" else "ekran kapalı / kilitli ya da aramada") + ")")
+            durakFreeMiss(d, text)
+            durakFreeSend(gen, manual, place, text, list, i + 1, okCount)
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Portfolio.waLink(d.phone, text))).setPackage(pkg)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            Recorder.log(this, "DURAK", "Kâtibe boş bildirimi: WhatsApp açılamadı: ${e.javaClass.simpleName}")
+            durakFreeMiss(d, text)
+            durakFreeSend(gen, manual, place, text, list, i + 1, okCount)
+            return
+        }
+        Recorder.log(this, "DURAK", "Kâtibe boş bildirimi: WhatsApp ekranından yazılıyor (${i + 1}/${list.size})")
+        // 18.12 kaydı: ilk bakış startActivity'nin hemen ardından değil (o an öndeki başka sohbet bulunuyordu)
+        val t0 = System.currentTimeMillis()
+        val onDone: (Boolean) -> Unit = { ok ->
+            if (ok) {
+                durakFreeSentText = text; durakFreeSentAt = System.currentTimeMillis()
+                Recorder.log(this, "DURAK", "Kâtibe boş bildirimi WhatsApp ekranından gitti")
+            } else {
+                Recorder.log(this, "DURAK", "Kâtibe boş bildirimi: WhatsApp'ta Gönder'e basılamadı")
+                durakFreeMiss(d, text)
+            }
+            // Sürücü WhatsApp'ta kalmasın: Co-Pilot öne gelir (elle istenip gitmediyse yazı hazır WhatsApp'ta kalır)
+            if (ok || !manual) durakBringApp()
+            durakFreeSend(gen, manual, place, text, list, i + 1, okCount + if (ok) 1 else 0)
+        }
+        h.postDelayed({ durakFreePressSend(gen, pkg, d, list, text, t0, clicked = false, done = onDone) }, DURAK_SEND_FIRST_MS)
+    }
+
+    /**
+     * v0.9.88: WhatsApp sohbetinde Gönder aranır (300 ms'de bir, en çok 8 sn). Bastıktan sonra yazı alanı
+     * ("<paket>:id/entry") boşaldıysa ya da Gönder kaybolduysa gitti sayılır. Temizlik / uyku başlarsa hemen bırakılır.
+     * 18.12 kaydı: önceki kâtibin zaman aşımına uğramış sohbetinde (aynı hazır yazıyla) ya da yolcunun taslağında Gönder'e
+     * basılabiliyordu. Artık yalnız sohbet başlığı ("<paket>:id/conversation_contact_name") bu kâtibe eşlenirse ve yazı
+     * alanında tam bu yazı varsa ([Durak.freeChatOk]), yalnız o sohbetteki viewId "<paket>:id/send" düğümüne basılır.
+     */
+    private fun durakFreePressSend(gen: Int, pkg: String, d: Durak.Dispatcher, list: List<Durak.Dispatcher>, text: String,
+                                   t0: Long, clicked: Boolean, done: (Boolean) -> Unit) {
+        if (durakFreeAborted(gen)) { durakFreeStop(gen, "temizlik / uyku ya da mod değişti"); return }
+        val root = rootOf(pkg)
+        val sendId = "$pkg:id/send"
+        val title = root?.let { r -> findNodeBy(r) { it.viewIdResourceName == "$pkg:id/conversation_contact_name" } }
+            ?.let { (it.text ?: it.contentDescription)?.toString() }
+        val entry = root?.let { r -> findNodeBy(r) { it.viewIdResourceName == "$pkg:id/entry" } }
+        val send = root?.let { r -> findNodeBy(r) { it.viewIdResourceName == sendId } }
+        if (clicked && root != null) {
+            val sameChat = title != null && Durak.matchDispatcher(list, title)?.dispatcher?.phone == d.phone
+            if (sameChat && (send == null || (entry != null && entry.text.isNullOrBlank()))) { done(true); return }
+        }
+        if (System.currentTimeMillis() - t0 > DURAK_SEND_WAIT_MS) { done(false); return }
+        if (send != null && send.isVisibleToUser &&
+            Durak.freeChatOk(list, d, title, entry?.text?.toString(), text) && clickNode(send)) {
+            h.postDelayed({ durakFreePressSend(gen, pkg, d, list, text, t0, clicked = true, done = done) }, 600)
+            return
+        }
+        h.postDelayed({ durakFreePressSend(gen, pkg, d, list, text, t0, clicked, done) }, 300)
+    }
+
+    /** v0.9.88: Co-Pilot öne getirilir (WhatsApp'tan dönüş). */
+    private fun durakBringApp() {
+        try {
+            startActivity(Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        } catch (e: Exception) {
+            Recorder.log(this, "DURAK", "Co-Pilot öne getirilemedi: ${e.message}")
+        }
+    }
+
+    /** v0.9.88: bu kâtibe yazılamadı: "Kâtibe yaz" bildirimi (hazır yazıyla). */
+    private fun durakFreeMiss(d: Durak.Dispatcher, text: String) {
+        DurakNotify.postFree(this, d.phone, text, "Bildirime dokunup Gönder'e bas")
+    }
+
+    private fun durakFreeDone(gen: Int, place: String, text: String, okCount: Int, total: Int) {
+        if (gen == durakFreeGen) durakFreeBusy = false
+        val ok = okCount > 0
+        prefs.durakFreeAt = System.currentTimeMillis(); prefs.durakFreeOk = ok
+        if (ok) {
+            if (okCount == total) DurakNotify.cancelFree(this)
+            speaker?.say("Kâtibe yazıldı: $place civarı boşum", logText = "Kâtibe boş bildirimi gitti (yer kayda yazılmaz)")
+        } else speaker?.say("Kâtibe yazılamadı")
+        Recorder.log(this, "DURAK", "Kâtibe boş bildirimi bitti: $okCount/$total kâtibe gitti")
     }
 
     private val durakLearnWin = HashMap<Int, Long>()
@@ -1540,7 +1801,7 @@ class MartiAccessibilityService : AccessibilityService() {
         if (n == null || n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         if (CallGuard.isWhatsAppIncomingCall(pkg, n.category, texts)) return
         // v0.9.87 durak modu: kâtibin ve açık durak işinin yolcusunun mesajı portföye / abone cevabına gitmez
-        if (prefs.durakMode && durakMessage(n, title, body)) return
+        if (prefs.durakMode && durakMessage(n, title, body, pkg)) return
         when (val seen = PortfolioStore.onWhatsAppMessage(prefs, title, body, System.currentTimeMillis())) {
             is Portfolio.Seen.FromCustomer -> {
                 Recorder.log(this, "PORTFÖY", "WhatsApp: aboneden mesaj (${CallGuard.initials(seen.customer.name)})")
@@ -6644,7 +6905,7 @@ class MartiAccessibilityService : AccessibilityService() {
         return n.isChecked
     }
 
-    /** Arama ekranındaki Bluetooth düğmesi (Samsung: adı bağlı cihazın adıdır, ör. "Açık, 34PBR378, Düğme"). */
+    /** Arama ekranındaki Bluetooth düğmesi (Samsung: adı bağlı cihazın adıdır, ör. "Açık, 34ABC123, Düğme"). */
     private fun bluetoothNode(): AccessibilityNodeInfo? =
         rootWhere("incallui")?.let { r ->
             findNodeBy(r) { n ->
@@ -8293,6 +8554,7 @@ class MartiAccessibilityService : AccessibilityService() {
             // Arka planda servis başlatılamadıysa: vardiya kaydı yine kapatılır, servis durdurulur
             cleanLog("Vardiya 'Mola' isteği gönderilemedi (${e.message}): doğrudan kapatılıyor")
             try { KeepAwakeService.lastSummary = Tracker.endShift(this) } catch (_: Exception) {}
+            onShiftEnded()
             try { stopService(Intent(this, KeepAwakeService::class.java)) } catch (_: Exception) {}
         }
     }
@@ -8392,6 +8654,14 @@ class MartiAccessibilityService : AccessibilityService() {
 
     companion object {
         const val MAPS = "com.google.android.apps.maps"
+        /** v0.9.88 kâtibe "boşum": konum bu kadar tazeyse kullanılır; yoksa en çok bu kadar beklenir. */
+        private const val DURAK_LOC_FRESH_MS = 2 * 60_000L
+        private const val DURAK_LOC_WAIT_MS = 60_000L
+        /** v0.9.88: WhatsApp'ta Gönder'in arandığı en uzun süre; gün başı gönderiminin kilidi. */
+        private const val DURAK_SEND_WAIT_MS = 8_000L
+        /** 18.12 kaydı: wa.me açıldıktan sonra ilk bakışa kadar beklenen süre (sohbet öne gelsin). */
+        private const val DURAK_SEND_FIRST_MS = 600L
+        private const val DURAK_FREE_LOCK_MS = 10 * 60_000L
         /** Martı'nın kod kutusundaki dört hane. */
         private val CODE_RE = Regex("""\d{4}""")
         /** Perdeyi kaldırdıysan sen geri çağırana (baloncuk) ya da yeni teklif gelene kadar gelmez. */

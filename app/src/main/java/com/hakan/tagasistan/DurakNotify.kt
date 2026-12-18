@@ -14,7 +14,7 @@ import android.os.Build
 /**
  * v0.9.87 durak modu: kâtipten gelen işin telefondaki bildirimi. Başlık güzergâh + ücret; eylemler "Yolcuya yaz"
  * (WhatsApp yolcunun numarası ve hazır ilk mesajla açılır, Gönder'e sürücü basar) ve "Ara" (arama ekranı numarayla
- * açılır). Dokununca uygulamanın Durak sekmesi açılır (intent ekstrası "tab" = 4).
+ * açılır). Dokununca Çalışma sekmesinin Durak ekranı açılır (intent ekstrası "tab").
  *
  * İş başına bir bildirim ([TAG] + işin kimliğinden sayı). İş kapanınca [sync] ya da [cancel] ile kalkar; acil temizlikte
  * [cancelAll]. Bildirim izni yoksa (Android 13+) sessizce gösterilmez. Kayda numara / ad yazılmaz.
@@ -93,6 +93,54 @@ object DurakNotify {
         }
     }
 
+    /** v0.9.88: kâtibe "boşum" yazılamadı bildiriminin etiketi (iş bildirimlerinden ayrı; [sync] bunu silmez). */
+    private const val FREE_TAG = "durak_bos"
+    private const val FREE_ID = 1
+
+    /**
+     * v0.9.88: kâtibe boş bildirimi gitmedi (konum yok, yer adı bulunamadı ya da WhatsApp'a yazılamadı). "Kâtibe yaz"
+     * eylemi WhatsApp'ı kâtibin numarası ve hazır yazıyla açar, Gönder'e sürücü basar. [why]: sürücünün göreceği kısa
+     * neden. Kayda numara / yazı / yer adı yazılmaz.
+     */
+    fun postFree(ctx: Context, phone: String, text: String, why: String) {
+        val app = ctx.applicationContext
+        if (!allowed(app)) {
+            Recorder.log(app, "DURAK", "Bildirim izni yok: kâtibe yaz bildirimi gösterilmedi")
+            return
+        }
+        try {
+            val nm = app.getSystemService(NotificationManager::class.java) ?: return
+            channel(nm)
+            val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            val wa = PendingIntent.getActivity(app, 900_001,
+                Intent(Intent.ACTION_VIEW, Uri.parse(Portfolio.waLink(phone, text))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), flags)
+            val open = PendingIntent.getActivity(app, 900_002,
+                Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_DURAK)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
+            val n = Notification.Builder(app, CHANNEL)
+                .setSmallIcon(R.drawable.ic_launcher_mono)
+                .setContentTitle("Kâtibe boş olduğun yazılamadı")
+                .setContentText(why)
+                .setContentIntent(open)
+                .addAction(Notification.Action.Builder(null, "Kâtibe yaz", wa).build())
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setShowWhen(true)
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(FREE_TAG, FREE_ID, n)
+        } catch (e: SecurityException) {
+            Recorder.log(app, "DURAK", "Bildirim izni yok: ${e.message}")
+        } catch (e: Exception) {
+            Recorder.log(app, "DURAK", "Kâtibe yaz bildirimi gösterilemedi: ${e.message}")
+        }
+    }
+
+    /** v0.9.88: kâtibe boş bildirimi gitti: eski "Kâtibe yaz" bildirimi kalkar. */
+    fun cancelFree(ctx: Context) {
+        try { ctx.applicationContext.getSystemService(NotificationManager::class.java)?.cancel(FREE_TAG, FREE_ID) } catch (_: Exception) {}
+    }
+
     fun cancel(ctx: Context, jobId: Long) {
         try { ctx.applicationContext.getSystemService(NotificationManager::class.java)?.cancel(TAG, nid(jobId)) } catch (_: Exception) {}
         synchronized(shown) { shown -= jobId }
@@ -103,6 +151,8 @@ object DurakNotify {
         try {
             val nm = ctx.applicationContext.getSystemService(NotificationManager::class.java) ?: return
             nm.activeNotifications.filter { it.tag == TAG }.forEach { nm.cancel(TAG, it.id) }
+            // v0.9.88: kâtibe yaz bildirimi de kalkar
+            nm.cancel(FREE_TAG, FREE_ID)
         } catch (_: Exception) {}
         synchronized(shown) { shown.clear() }
     }

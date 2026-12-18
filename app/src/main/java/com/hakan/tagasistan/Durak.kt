@@ -9,7 +9,7 @@ import java.util.Locale
 
 /**
  * Durak modu (v0.9.87, 1. aşama): taksi durağının kâtibi işi WhatsApp'tan atar
- * ("05522868270 / BULGURLU BAĞCILAR 1100 TL TURKUAZ TAKSİ"). Asistan kayıtlı kâtibin mesajını tanır, kâtibe "Tamamdır"
+ * ("05321234567 / BULGURLU BAĞCILAR 1100 TL TURKUAZ TAKSİ"). Asistan kayıtlı kâtibin mesajını tanır, kâtibe "Tamamdır"
  * yazar, işi kaydeder (ücret, km, litre, yakıt TL, ödeme şekli), yolcunun numarasını durak yolcuları arasında tutar.
  *
  * Buradaki her şey saf mantıktır (Android'e bağlı değil) ve birim testlidir. Saklama ve kazanca işleme [DurakStore]'da;
@@ -19,6 +19,10 @@ object Durak {
     const val DEFAULT_ACK = "Tamamdır"
     /** Yer tutucular: {hitap} (" Ahmet Bey" ya da boş), {durakdan} ("Turkuaz Taksi'den"), {ad} (sürücünün adı). */
     const val DEFAULT_FIRST = "Merhaba{hitap}, {durakdan} {ad} ben, konum atabilir misiniz?"
+    /** v0.9.88: gün başında kâtibe giden boş bildirimi; {yer}: [placeLabel] ("Ümraniye Çakmak"). */
+    const val DEFAULT_FREE = "{yer} civarı boşum"
+    /** v0.9.88: yer adı bilinmeden kâtibe yazılacak en kısa boş bildirimi. */
+    const val FREE_NO_PLACE = "Boşum"
     /** Aynı yolcu + aynı ücret bu süre içinde yeniden gelirse aynı iştir (WhatsApp bildirimi tekrar yayınlar). */
     const val SAME_JOB_MS = 30L * 60 * 1000
     /** Kâtibin "yanlış attım / iptal" mesajı bu süre içindeki açık işe bağlanır. */
@@ -114,7 +118,7 @@ object Durak {
      * kalanı); durağın imzası ("TURKUAZ TAKSİ") ve "taksi" sözü atılır. Numara yoksa null.
      */
     fun parseJob(input: String, stand: String): Parsed? {
-        // Kâtip durak hesabının IBAN'ını da yazar ("TR40 0015 7000 …"): IBAN'daki rakamlar numara sanılmasın
+        // Kâtip durak hesabının IBAN'ını da yazar ("TR12 0001 0002 …"): IBAN'daki rakamlar numara sanılmasın
         val text = input.replace(IBAN_ANY, " ")
         val pm = PHONE.find(text) ?: return null
         val phone = phoneIn(text) ?: return null
@@ -489,7 +493,115 @@ object Durak {
             .replace("{durakdan}", ablative(stand)).replace("{durak}", stand.trim()).replace("{ad}", driver.trim())
             .replace(Regex("""\s+,"""), ",").replace(Regex(""" {2,}"""), " ").replace(Regex(""",\s*,"""), ",").trim()
 
-    /** "tr34 0015 7000…" → "TR34 0015 7000 0000 0129 5784 11". */
+    // ---------------------------------------------------------------- v0.9.88: kâtibe "boşum"
+
+    private val PLACE_SUFFIX = Regex("""\s*\b(?:mahallesi|mah\.?|mh\.?)\s*$""")
+
+    /** Yer adı parçası: boşluk toplanır, "Mahallesi / Mah. / Mh." eki atılır, BÜYÜK HARFLE yazılmışsa düzeltilir. */
+    private fun placePart(raw: String?): String? {
+        var s = raw?.replace(Regex("""\s+"""), " ")?.trim().orEmpty()
+        if (s.isEmpty()) return null
+        val l = low(s)
+        PLACE_SUFFIX.find(l)?.let { m -> if (l.length == s.length) s = s.substring(0, m.range.first).trim() }
+        if (s.isEmpty()) return null
+        if (s.any { it.isLetter() } && s == s.uppercase(tr)) s = titleCase(s)
+        return s
+    }
+
+    /**
+     * v0.9.88: Geocoder adresinden kâtibe yazılacak kısa yer adı: "Ümraniye Çakmak" (ilçe + mahalle). İlçe
+     * [subAdminArea], yoksa [locality]; mahalle yoksa ilçenin yanına cadde. İlçe hiç yoksa mahalle + cadde.
+     * Aynı ad iki kez yazılmaz (Türkçe küçük harfle karşılaştırılır). Hiçbiri yoksa null.
+     */
+    fun placeLabel(subLocality: String?, subAdminArea: String?, locality: String?, thoroughfare: String?): String? {
+        val ilce = placePart(subAdminArea) ?: placePart(locality)
+        val mah = placePart(subLocality)
+        val cad = placePart(thoroughfare)
+        val parts = if (ilce != null) listOf(ilce, mah ?: cad) else listOf(mah, cad)
+        val out = ArrayList<String>()
+        parts.filterNotNull().forEach { p -> if (out.none { low(it) == low(p) }) out += p }
+        return out.joinToString(" ").ifBlank { null }
+    }
+
+    /**
+     * v0.9.88: boş bildiriminin yazısı. {yer} [place] ile doldurulur, fazla boşluk toplanır. Yer boşsa ve kalıpta {yer}
+     * varsa yalnız [FREE_NO_PLACE] ("Boşum") döner (" civarı boşum" gibi yarım cümle gitmesin).
+     */
+    fun freeMessage(template: String, place: String): String {
+        val t = template.ifBlank { DEFAULT_FREE }
+        if (place.isBlank() && t.contains("{yer}")) return FREE_NO_PLACE
+        return t.replace("{yer}", place.trim()).replace(Regex("""\s+"""), " ").replace(Regex("""\s+([,.!?])"""), "$1").trim()
+            .ifBlank { FREE_NO_PLACE }
+    }
+
+    private fun squash(s: String?): String = (s ?: "").replace(Regex("""\s+"""), " ").trim()
+
+    /**
+     * 18.12 kaydı: WhatsApp ekranından "boşum" yazılırken Gönder, yalnız açık sohbet bu kâtibinse ([chatTitle] —
+     * "<paket>:id/conversation_contact_name" — tüm kâtip listesinde [d]'ye eşleniyorsa) ve yazı alanında tam olarak
+     * gidecek yazı duruyorsa basılır. Önceki kâtibin zaman aşımına uğramış sohbeti ya da yolcunun taslağı açıkken
+     * Gönder'e basılmasın.
+     */
+    fun freeChatOk(list: List<Dispatcher>, d: Dispatcher, chatTitle: String?, entry: String?, text: String): Boolean {
+        if (chatTitle.isNullOrBlank() || text.isBlank()) return false
+        val m = matchDispatcher(list, chatTitle) ?: return false
+        if (m.dispatcher.phone != d.phone) return false
+        return squash(entry) == squash(text)
+    }
+
+    /**
+     * 18.12 kaydı: kâtibin bildirimlerinin geldiği WhatsApp paketi (kâtip numarası → paket) "telefon\tpaket" satırları
+     * olarak saklanır. "Boşum" WhatsApp ekranından bu paketle yazılır (İşletme hesabındaki kâtibe kişisel hesaptan
+     * gitmesin).
+     */
+    fun putDispatcherPkg(encoded: String, phone: String, pkg: String): String {
+        if (phone.isBlank() || pkg.isBlank()) return encoded
+        val keep = encoded.split('\n').filter { it.isNotBlank() && it.substringBefore('\t') != phone }
+        return (keep + "$phone\t$pkg").joinToString("\n")
+    }
+
+    fun dispatcherPkg(encoded: String, phone: String): String? = encoded.split('\n')
+        .firstOrNull { it.substringBefore('\t') == phone }?.substringAfter('\t', "")?.trim()?.ifBlank { null }
+
+    /**
+     * 18.12 kaydı: kâtibe hangi WhatsApp'la yazılacak? Bildirimlerinin geldiği paket ([known]) kuruluysa o; bilinmiyorsa
+     * kurulu olanlardan com.whatsapp önce. Hiçbiri kurulu değilse null.
+     */
+    fun waPackage(known: String?, installed: List<String>): String? {
+        if (known != null && known in installed) return known
+        return installed.sortedBy { if (it == "com.whatsapp") 0 else 1 }.firstOrNull()
+    }
+
+    /**
+     * 18.12 kaydı: boş bildirimi sürerken bırakılmalı mı? Vardiya kapandıysa ("Günü bitir") da bırakılır: gün bittikten
+     * sonra kâtibe "boşum" gitmesin, "Konum alınamadı" denmesin.
+     */
+    fun freeAbort(sameGen: Boolean, cleaning: Boolean, sleeping: Boolean, durakMode: Boolean, safeMode: Boolean,
+                  shiftActive: Boolean): Boolean =
+        !sameGen || cleaning || sleeping || !durakMode || safeMode || !shiftActive
+
+    /** 18.12 kaydı: "Boşum bildir"e basıldı ama servis başlatmadı: sürücüye gösterilecek kısa neden. */
+    fun freeBlockToast(reason: String): String = when (reason) {
+        "durak modu kapalı" -> "Durak modu kapalı, kâtibe yazılmadı"
+        "güvenli mod" -> "Güvenli modda kâtibe yazılmaz"
+        "uykuda" -> "Asistan uykuda (temizlik sonrası), kâtibe yazılmadı"
+        "kâtip kayıtlı değil" -> "Önce kâtibi ekle"
+        "gönderim zaten sürüyor" -> "Kâtibe yazılıyor, bekle"
+        "vardiya kapalı" -> "Önce günü başlat"
+        else -> "Kâtibe yazılmadı: $reason"
+    }
+
+    /**
+     * 18.12 kaydı: Durak ekranındaki "Son boş bildirimi" satırı. Bugünkü ([at] ≥ [dayStart]) yalnız saatle; daha eskisi
+     * tarihle ("17 Ara 14:05") yazılır ki dünkü ✓ bugün kâtibe yazılmış sanılmasın. [at] 0 ise null.
+     */
+    fun freeStatusLine(at: Long, ok: Boolean, dayStart: Long): String? {
+        if (at <= 0L) return null
+        val f = java.text.SimpleDateFormat(if (at >= dayStart) "HH:mm" else "d MMM HH:mm", tr)
+        return "Son boş bildirimi: " + f.format(java.util.Date(at)) + if (ok) " ✓" else " ✗ yazılamadı"
+    }
+
+    /** "tr33 0006 1005…" → "TR33 0006 1005 1978 6457 8413 26". */
     fun formatIban(raw: String): String {
         val c = raw.filter { it.isLetterOrDigit() }.uppercase(Locale.ROOT)
         return c.chunked(4).joinToString(" ")

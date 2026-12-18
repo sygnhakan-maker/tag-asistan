@@ -141,6 +141,22 @@ class CleanNotifListener : NotificationListenerService() {
             return try { l.activeNotifications?.any { it.packageName == pkg && it.isOngoing } ?: false } catch (_: Exception) { null }
         }
 
+        /**
+         * v0.9.88: çekmecede duran WhatsApp bildirimleri (başlık, bildirim); kâtibe "boşum" bildiriminin yanıtla eylemi
+         * için. Dinleyici bağlı değilse null. Özet (grup) bildirimleri ve süren aramalar atlanır. Kayda yazılmaz.
+         */
+        fun whatsAppActive(): List<Pair<String, Notification>>? {
+            val l = live ?: return null
+            return try {
+                l.activeNotifications?.filter { s ->
+                    s.packageName in CallGuard.WHATSAPP_PACKAGES && !s.isOngoing &&
+                        s.notification != null && s.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
+                }?.map { s ->
+                    (s.notification.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "") to s.notification
+                } ?: emptyList()
+            } catch (_: Exception) { null }
+        }
+
         /** Sürücü bildirim erişimini açmış mı (ayardan okunur). */
         fun enabled(ctx: Context): Boolean = try {
             val me = ComponentName(ctx, CleanNotifListener::class.java)

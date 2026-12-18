@@ -81,6 +81,26 @@ class Prefs(private val context: Context) {
         get() = (sp.getString("durakFirstMsg", Durak.DEFAULT_FIRST) ?: "").ifBlank { Durak.DEFAULT_FIRST }
         set(v) = sp.edit().putString("durakFirstMsg", v.trim()).apply()
     /** Varışa bu kadar dakika kala kâtibe "boş" yazılır (3. aşamada kullanılır; ayarı şimdiden saklanır). */
+    /** v0.9.88: durak modunda sürücü günü başlatınca kâtibe yerini yazıp "boşum" der. safeMode'da kapalı. */
+    var durakStartFree: Boolean
+        get() = !safeMode && sp.getBoolean("durakStartFree", true)
+        set(v) = sp.edit().putBoolean("durakStartFree", v).apply()
+    /** v0.9.88: kâtibe giden boş bildiriminin kalıbı ({yer} yer tutucusu; [Durak.freeMessage]). */
+    var durakFreeText: String
+        get() = (sp.getString("durakFreeText", Durak.DEFAULT_FREE) ?: "").ifBlank { Durak.DEFAULT_FREE }
+        set(v) = sp.edit().putString("durakFreeText", v.trim()).apply()
+    /** v0.9.88: son boş bildiriminin anı (0: hiç) ve gidip gitmediği; Durak ekranı gösterir. */
+    var durakFreeAt: Long
+        get() = sp.getLong("durakFreeAt", 0L)
+        set(v) = sp.edit().putLong("durakFreeAt", v).apply()
+    var durakFreeOk: Boolean
+        get() = sp.getBoolean("durakFreeOk", false)
+        set(v) = sp.edit().putBoolean("durakFreeOk", v).apply()
+    /** 18.12 kaydı: kâtip numarası → bildirimlerinin geldiği WhatsApp paketi ([Durak.putDispatcherPkg]). */
+    var durakDispatcherPkgs: String
+        get() = sp.getString("durakDispatcherPkgs", "") ?: ""
+        set(v) = sp.edit().putString("durakDispatcherPkgs", v).apply()
+
     var durakFreeMin: Int
         get() = sp.getInt("durakFreeMin", 5).coerceIn(1, 30)
         set(v) = sp.edit().putInt("durakFreeMin", v.coerceIn(1, 30)).apply()

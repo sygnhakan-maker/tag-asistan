@@ -93,6 +93,8 @@ class MainActivity : Activity() {
     // v0.9.87 durak modu: Durak sekmesinin içeriği; kayıt değişince (iş geldi, kâtip yazdı) yeniden kurulur
     private var durakBox: LinearLayout? = null
     private var durakSig = ""
+    /** v0.9.88: Çalışma sekmesinde çizili ekran (true = Durak, false = Vardiya, null = Çalışma açık değil). */
+    private var workDurak: Boolean? = null
 
     private val ticker = object : Runnable {
         override fun run() { refreshLive(); h.postDelayed(this, 3000) }
@@ -132,10 +134,9 @@ class MainActivity : Activity() {
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         listOf(
-            "Vardiya" to Ico.Kind.WHEEL, "Raporlar" to Ico.Kind.CHART,
+            // v0.9.88: Vardiya ve Durak sekmeleri "Çalışma"da birleşti (en solda, sıra 0); içinde Vardiya | Durak seçici
+            "Çalışma" to Ico.Kind.WHEEL, "Raporlar" to Ico.Kind.CHART,
             "Giderler" to Ico.Kind.FUEL, "Ayarlar" to Ico.Kind.SLIDERS,
-            // v0.9.87 durak modu: Ayarlar'dan sonra (sıra 4), eski showTab(3) çağrıları bozulmasın
-            "Durak" to Ico.Kind.CAR,
         ).forEachIndexed { i, (name, kind) ->
             val ico = Ui.icon(this, kind, Ui.MUTED, 22f)
             val t = Kit.text(this, name, Ui.Type.NAV, Ui.MUTED).apply {
@@ -151,7 +152,7 @@ class MainActivity : Activity() {
         }
         root.addView(bar, Kit.lp().apply { setMargins(dp(12), dp(6), dp(12), dp(10)) })
         setContentView(root)
-        // v0.9.87 durak modu: bildirimden gelen "tab" ekstrası o sekmeyi açar (yoksa eskisi gibi Vardiya)
+        // v0.9.87 durak modu: bildirimden gelen "tab" ekstrası o sekmeyi açar (yoksa Çalışma)
         showTab(tabExtra(intent) ?: 0)
         if (intent?.action == Updater.ACTION_INSTALL) installPendingUpdate()
         if (intent?.action == UpdateWatch.ACTION_SHOW) openUpdateSection() else checkUpdate(false)
@@ -192,13 +193,12 @@ class MainActivity : Activity() {
         weekTotal = null; actionBox = null; actionSig = ""; jobsBox = null; slowAt = 0L
         liveNet = null; liveLine = null; lastOfferTv = null; pkgShort = null
         rateLineUpd = null
-        durakBox = null; durakSig = ""
+        durakBox = null; durakSig = ""; workDurak = null
         val col = column()
         when (i) {
-            0 -> buildShiftTab(col)
+            0 -> buildWorkTab(col)
             1 -> buildReportsTab(col)
             2 -> buildExpensesTab(col)
-            TAB_DURAK -> buildDurakTab(col)
             else -> buildSettingsTab(col)
         }
         content.removeAllViews()
@@ -233,7 +233,24 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun buildShiftTab(col: LinearLayout) {
+    /**
+     * v0.9.88 Çalışma sekmesi: üstte Vardiya | Durak seçici (= çalışma modu, prefs.durakMode); altında seçili modun
+     * ekranı. Seçim [setDurakMode] ile değişir (Martı işi sürerken ücret soran pencere korunur), sonra sekme yeniden çizilir.
+     */
+    private fun buildWorkTab(col: LinearLayout) {
+        val durak = prefs.durakMode
+        workDurak = durak
+        col.addView(Kit.Segmented(this, listOf("Vardiya", "Durak"), if (durak) 1 else 0) { setDurakMode(it == 1) }.apply {
+            contentDescription = "Çalışma modu: Vardiya ya da Durak"
+        }, Kit.lp().apply { bottomMargin = dp(12) })
+        if (durak) buildDurakScreen(col) else buildShiftTab(col)
+    }
+
+    /**
+     * Vardiya ve Durak ekranlarının ortak üstü: temizlik notu, sağlık uyarısı, "Bugün net" kartı (hedef halkası) ve
+     * eylem kutusu ([rebuildActions] doldurur). Üst kartı döndürür (açılış hareketi için).
+     */
+    private fun buildTop(col: LinearLayout): View {
         sleepNote = Kit.notice(this, "Temizlik modu · Vardiyayı başlatınca döner").apply {
             visibility = if (prefs.sleeping) View.VISIBLE else View.GONE
         }
@@ -277,8 +294,11 @@ class MainActivity : Activity() {
 
         // 2) Eylemler: vardiya açıkken Mola ver + Perdeyi aç; kapalıyken Vardiyayı başlat (+ Martı'yı aç, Günü bitir)
         actionBox = Kit.vbox(this).also { col.addView(it, Kit.lp().apply { topMargin = dp(12) }) }
+        return hero
+    }
 
-        // v0.9.82 abonenin onayladığı iş: rota ve kapatma buradan
+    /** v0.9.82 abonenin onayladığı iş: rota ve kapatma buradan (Vardiya ve Durak ekranında). */
+    private fun addSubJobRow(col: LinearLayout) {
         // 18.12 kaydı: süresi dolan iş gizleniyordu ("İşi bitir"e ulaşılamıyor, Meşgul kalıyordu); artık kapat önerisiyle görünür
         SubReply.decodeJob(prefs.subJob)?.let { j ->
             val expired = System.currentTimeMillis() - j.at >= SubReply.JOB_MS
@@ -288,20 +308,22 @@ class MainActivity : Activity() {
                     value = j.price?.let { "₺$it" }, tone = if (expired) Ui.WARNING else Ui.SUCCESS) { subJobMenu(j) })
             })
         }
+    }
 
-        // v0.9.87 durak modu: açık durak işleri ana sayfada da görünür; dokununca Durak sekmesi
-        if (prefs.durakMode) {
-            val open = try { DurakStore.open(this) } catch (_: Exception) { emptyList() }
-            if (open.isNotEmpty()) col.addView(Kit.group(this).apply {
-                open.forEachIndexed { k, j ->
-                    if (k > 0) addView(Kit.divider(this@MainActivity, 70f))
-                    addView(Kit.row(this@MainActivity, Ico.Kind.CAR, "Durak işi · ${j.routeLabel}",
-                        durakPassengerLabel(j.phone) + if (j.status == Durak.Status.PICKED) " · yolcu araçta" else "",
-                        value = j.price?.let { money(it.toDouble()) } ?: "ücret yok",
-                        tone = if (j.cancelHint) Ui.WARNING else Ui.SUCCESS) { showTab(TAB_DURAK) })
-                }
-            })
+    /** Açılışta kartlar sırayla, hafifçe yukarı kayarak gelir (bir kez; sürekli hareket yok). */
+    private fun animateIn(views: List<View>) {
+        views.forEachIndexed { i, v ->
+            v.alpha = 0f; v.translationY = dp(14).toFloat()
+            v.animate().alpha(1f).translationY(0f).setStartDelay(i * 50L).setDuration(Ui.Motion.SLIDE + 100L)
+                .setInterpolator(Ui.Motion.ease()).start()
         }
+    }
+
+    /** Vardiya ekranı (Martı modu): v0.9.87'deki ana sayfa içeriği aynen. */
+    private fun buildShiftTab(col: LinearLayout) {
+        val hero = buildTop(col)
+        addSubJobRow(col)
+        // v0.9.88: "Durak işi · …" satırları kalktı; Vardiya ekranı yalnız Martı modunda çizilir (durak işleri Durak ekranında)
 
         // v0.9.81 abone QR kodu: yolcu okutur, WhatsApp'tan yazar. Numara girilmemişse portföy sayfası açılır.
         col.addView(Kit.group(this).apply {
@@ -343,12 +365,37 @@ class MainActivity : Activity() {
 
         col.addView(packageCard())
 
-        // Açılışta kartlar sırayla, hafifçe yukarı kayarak gelir (bir kez; sürekli hareket yok)
-        listOf(hero, actionBox!!, wk, jobsBox!!).forEachIndexed { i, v ->
-            v.alpha = 0f; v.translationY = dp(14).toFloat()
-            v.animate().alpha(1f).translationY(0f).setStartDelay(i * 50L).setDuration(Ui.Motion.SLIDE + 100L)
-                .setInterpolator(Ui.Motion.ease()).start()
+        animateIn(listOf(hero, actionBox!!, wk, jobsBox!!))
+    }
+
+    /**
+     * v0.9.88 Durak ekranı: Vardiya ekranının üst kartı ve eylem kutusu (Günü başlat / Boşum bildir / Günü bitir; Martı'ya
+     * özgü düğme yok), altında eski Durak sekmesinin içeriği ([refreshDurak] kurar; 3 sn'lik tazelemede yalnız kayıt
+     * değişince yeniden kurulur, üst kart ve düğmeler yeniden kurulmaz).
+     */
+    private fun buildDurakScreen(col: LinearLayout) {
+        val hero = buildTop(col)
+        addSubJobRow(col)
+        buildDurakTab(col)
+        animateIn(listOf(hero, actionBox!!))
+    }
+
+    /**
+     * v0.9.88 "Boşum bildir": kâtibe GPS'ten bulunan yer + boşum yazılır (servis yapar). Servis yoksa WhatsApp ilk kâtibin
+     * numarasıyla ve hazır yazıyla açılır (yer bilinmediği için "Boşum"); Gönder'e sürücü basar.
+     */
+    private fun announceFree() {
+        val ds = DurakStore.dispatchers(prefs)
+        if (ds.isEmpty()) { toast("Önce kâtibi ekle"); askDispatcher { showTab(tab) }; return }
+        val svc = MartiAccessibilityService.instance
+        if (svc != null) {
+            // 18.12 kaydı: "yazılacak" yalnız gönderim başladıysa denir; başlamadıysa nedeni gösterilir
+            val block = svc.durakAnnounceFree(manual = true)
+            toast(if (block == null) "Konum bulunuyor, kâtibe yazılacak" else Durak.freeBlockToast(block))
+            refreshDurakNow()
+            return
         }
+        if (openWa(ds.first().phone, Durak.freeMessage(prefs.durakFreeText, ""))) toast("Asistan kapalı: Gönder'e sen bas")
     }
 
     /** 64 dp eylem düğmesi (ana sayfa): [tone] verilirse soluk zemin + renkli kenar, [filled] ise dolu. */
@@ -419,15 +466,32 @@ class MainActivity : Activity() {
 
     private fun rebuildActions(active: Boolean, dayOpen: Boolean) {
         val box = actionBox ?: return
-        // v0.9.87 durak modu: Martı düğmeleri (Martı'yı aç, Perdeyi aç) yerine Durak sekmesi
-        val durak = prefs.durakMode
+        // v0.9.88: hangi ekranın düğmeleri çizileceği çizili ekrandan (Durak ekranında Martı'ya özgü düğme yok)
+        val durak = workDurak == true
         val cover = !durak && canOpenCover()
         val sig = "$active|$dayOpen|$cover|${WorkDay.lastEnd(this) > 0L}|$durak"
         if (sig == actionSig) return
         actionSig = sig
         box.removeAllViews()
-        fun martiOrDurak(): View = if (durak) homeBtn("Durak işleri", Ico.Kind.CAR, null) { showTab(TAB_DURAK) }
-            else homeBtn("Martı'yı aç", Ico.Kind.CAR, null) { openMarti() }
+        fun martiOrDurak(): View = homeBtn("Martı'yı aç", Ico.Kind.CAR, null) { openMarti() }
+        if (durak) {
+            // Durak ekranı: kapalıyken büyük "Günü başlat" (= vardiyayı başlat); açıkken "Boşum bildir" + "Günü bitir"
+            if (active) {
+                box.addView(actionRow(
+                    homeBtn("Boşum bildir", Ico.Kind.PIN, Ui.SUCCESS) { announceFree() },
+                    // Mola / Günü bitir sorusu (Vardiya ekranındaki "Mola ver" ile aynı pencere)
+                    homeBtn("Günü bitir", Ico.Kind.STOP, Ui.DANGER) { onShiftButton() },
+                ))
+            } else {
+                box.addView(homeBtn("Günü başlat", Ico.Kind.PLAY, Ui.SUCCESS, filled = true) { onShiftButton() },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(Ui.TOUCH.toInt())))
+                if (dayOpen) box.addView(homeBtn("Günü bitir", Ico.Kind.STOP, Ui.DANGER) { onDayEnd() },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(Ui.TOUCH.toInt())).apply { topMargin = dp(12) })
+                if (dayOpen || WorkDay.lastEnd(this) > 0L) box.addView(homeBtn("Gün sonu özeti", Ico.Kind.CHART, null) { openDayEnd() },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(Ui.TOUCH.toInt())).apply { topMargin = dp(12) })
+            }
+            return
+        }
         if (active) {
             box.addView(actionRow(
                 homeBtn("Mola ver", Ico.Kind.CUP, Ui.WARNING) { onShiftButton() },
@@ -555,8 +619,10 @@ class MainActivity : Activity() {
             }
         }
         lastOfferTv?.text = "Son teklif: " + prefs.lastOffer.ifBlank { "henüz yok" }
-        // v0.9.87 durak modu: Durak sekmesi açıkken gelen iş / kâtip mesajı 3 sn içinde görünür
+        // v0.9.87 durak modu: Durak ekranı açıkken gelen iş / kâtip mesajı 3 sn içinde görünür
         durakBox?.let { refreshDurak(it) }
+        // v0.9.88: çalışma modu başka yerden değiştiyse (Ayarlar > Durak) Çalışma sekmesi doğru ekranı çizsin
+        workDurak?.let { if (it != prefs.durakMode && tab == 0) h.post { if (tab == 0 && workDurak != null && workDurak != prefs.durakMode) showTab(0) } }
     }
 
     /**
@@ -1168,7 +1234,7 @@ class MainActivity : Activity() {
             "$n abone" + (if (w > 0) " · $w yeni yazan" else "") + (if (prefs.waNumber.isBlank()) " · numara girilmedi" else "") },
         // v0.9.87 durak modu
         SetPage(P.DURAK, "Yolcu ve iletişim", "Durak modu", Ico.Kind.CAR,
-            "durak taksi kâtip katip çalışma modu martı iş whatsapp tamamdır onay ilk mesaj yolcu iban ödeme nakit havale hesap sahibi durak ücreti boş bildirim araç") {
+            "durak taksi kâtip katip çalışma modu martı iş whatsapp tamamdır onay ilk mesaj yolcu iban ödeme nakit havale hesap sahibi durak ücreti boş bildirim araç boşum bosum gün başı gün başlat konum yer") {
             val n = DurakStore.dispatchers(prefs).size
             (if (prefs.durakMode) "Açık" else "Kapalı") + " · " + (if (n > 0) "$n kâtip" else "kâtip eklenmedi") +
                 (if (prefs.durakStand.isNotBlank()) " · ${prefs.durakStand}" else "") },
@@ -2045,12 +2111,14 @@ class MainActivity : Activity() {
     companion object {
         /** Bildirimden açılışta gösterilecek sekme (Intent ekstrası, Int). */
         const val EXTRA_TAB = "tab"
-        /** Durak sekmesi: Ayarlar'dan sonra, sıra 4. */
-        const val TAB_DURAK = 4
+        /** v0.9.88: Durak ayrı sekme değil; Çalışma sekmesi (sıra 0), durak modundaysa Durak ekranı görünür. */
+        const val TAB_DURAK = 0
+        /** Alt çubuktaki son sekme (Ayarlar). */
+        private const val TAB_LAST = 3
     }
 
     /** Intent'teki "tab" ekstrası geçerli bir sekmeyse onu döndürür. */
-    private fun tabExtra(i: Intent?): Int? = i?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it in 0..TAB_DURAK }
+    private fun tabExtra(i: Intent?): Int? = i?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it in 0..TAB_LAST }
 
     private fun buildDurakTab(col: LinearLayout) {
         // İçerik [refreshDurak]'ta kurulur (showTab sonundaki refreshLive çağırır); kayıt değişince yeniden kurulur
@@ -2062,12 +2130,14 @@ class MainActivity : Activity() {
     private fun refreshDurak(box: LinearLayout, force: Boolean = false) {
         val sig = listOf(Store.version(listOf(DurakStore.FILE, Expenses.FILE)), prefs.durakMode, KeepAwakeService.running,
             prefs.durakNotes.hashCode(), prefs.durakDispatchers.hashCode(), prefs.durakNames.hashCode(),
-            prefs.durakIban.isNotBlank(), Reports.dayStart()).joinToString("|")
+            prefs.durakIban.isNotBlank(), Reports.dayStart(),
+            // v0.9.88: son boş bildirimi satırı
+            prefs.durakFreeAt, prefs.durakFreeOk).joinToString("|")
         if (!force && sig == durakSig) return
         durakSig = sig
         box.removeAllViews()
         try { fillDurak(box) } catch (e: Exception) {
-            box.addView(Kit.notice(this, "Durak sekmesi kurulamadı: ${e.javaClass.simpleName}", Ui.DANGER))
+            box.addView(Kit.notice(this, "Durak ekranı kurulamadı: ${e.javaClass.simpleName}", Ui.DANGER))
         }
     }
 
@@ -2075,8 +2145,14 @@ class MainActivity : Activity() {
 
     private fun fillDurak(box: LinearLayout) {
         val jobs = DurakStore.jobs(this)
-        box.addView(durakModeCard())
-        if (!prefs.durakMode) box.addView(Kit.notice(this, "Martı modundasın: kâtibin işleri tanınmaz. Durak'a geçince Martı otomasyonu durur.", Ui.ACCENT))
+        // v0.9.88: mod seçimi Çalışma sekmesinin üstünde (Vardiya | Durak); bu ekran yalnız durak modunda çizilir
+
+        // Son boş bildirimi (gün başında ya da "Boşum bildir" ile kâtibe giden yer + boşum)
+        // 18.12 kaydı: dünkü sonuç bugünkü sanılmasın: bugün değilse tarihle yazılır ([Durak.freeStatusLine])
+        Durak.freeStatusLine(prefs.durakFreeAt, prefs.durakFreeOk, Reports.dayStart())?.let { line ->
+            val ok = prefs.durakFreeOk
+            box.addView(Kit.text(this, line, Ui.Type.CAPTION, if (ok) Ui.MUTED else Ui.WARNING).apply { setPadding(dp(4), dp(10), dp(4), 0) })
+        }
 
         // Kâtip yoksa iş tanınmaz: önce ekle
         if (DurakStore.dispatchers(prefs).isEmpty()) box.addView(Kit.group(this).apply {
@@ -2084,11 +2160,11 @@ class MainActivity : Activity() {
                 tone = Ui.WARNING) { askDispatcher { showTab(tab) } })
         })
 
-        // Vardiya kapalıyken km sayılmaz: buradan da başlatılır (ana sayfadaki düğmeyle aynı)
+        // Vardiya kapalıyken km sayılmaz (başlatma düğmesi üstteki "Günü başlat")
         if (!KeepAwakeService.running) {
-            box.addView(homeBtn("Vardiyayı başlat", Ico.Kind.PLAY, Ui.SUCCESS, filled = true) { onShiftButton() },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(Ui.TOUCH.toInt())).apply { topMargin = dp(12) })
-            box.addView(Kit.text(this, "Km yalnız vardiya açıkken sayılır.", Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(dp(4), dp(6), dp(4), 0) })
+            box.addView(Kit.text(this, "Km yalnız gün başlatılınca (vardiya açıkken) sayılır." +
+                if (prefs.durakStartFree) " Gün başlayınca kâtibe yerin ve boşum yazılır." else "",
+                Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(dp(4), dp(10), dp(4), 0) })
         }
 
         // Açık işler
@@ -2156,7 +2232,7 @@ class MainActivity : Activity() {
         })
     }
 
-    /** Çalışma modu seçimi (Durak sekmesinin üstünde ve Ayarlar > Durak modu'nda aynı). */
+    /** Çalışma modu seçimi (Ayarlar > Durak modu; Çalışma sekmesindeki Vardiya | Durak seçiciyle aynı ayar). */
     private fun durakModeCard(): View {
         val c = Kit.card(this, "Çalışma modu")
         c.addView(Kit.Segmented(this, listOf("Martı", "Durak"), if (prefs.durakMode) 1 else 0) { setDurakMode(it == 1) })
@@ -2480,6 +2556,19 @@ class MainActivity : Activity() {
         col.addView(textField(prefs.durakAckText).also { e -> onText(e) { t -> t.trim().takeIf { it.isNotEmpty() }?.let { prefs.durakAckText = it } } })
         col.addView(tv("Ücret yazılmamış işte kâtibe yazılmaz; kartta \"İşi al\" çıkar. Güvenli modda yazılmaz.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
 
+        // v0.9.88: gün başlayınca kâtibe GPS'ten bulunan yer + boşum (WhatsApp'tan, kendiliğinden)
+        col.addView(section("Gün başında kâtibe boşum"))
+        col.addView(sw("Gün başlayınca kâtibe boşum yaz", prefs.durakStartFree) { prefs.durakStartFree = it })
+        val freePreview = Kit.text(this, "", Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(dp(2), dp(8), dp(2), 0) }
+        fun updFree(t: String) { freePreview.text = "Örnek: " + Durak.freeMessage(t.ifBlank { Durak.DEFAULT_FREE }, "Ümraniye Çakmak") }
+        col.addView(label("Kâtibe yazılan söz · {yer} GPS'ten bulunan yer"))
+        col.addView(textField(prefs.durakFreeText).also { e -> onText(e) { t -> if (t.isNotBlank()) prefs.durakFreeText = t; updFree(t) } })
+        col.addView(freePreview)
+        updFree(prefs.durakFreeText)
+        col.addView(tv("Gün başlayınca (ve Çalışma > Durak'taki \"Boşum bildir\" ile) konum bulunur, kâtibe WhatsApp'tan yazılır. " +
+            "Konum bulunamazsa yazılmaz, bildirimle haber verilir. Açık durak işin varken ve güvenli modda gün başında yazılmaz.",
+            13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+
         col.addView(section("Yolcuya ilk mesaj"))
         col.addView(tv("{hitap} yolcunun adı, {durakdan} durağın adı (\"Turkuaz Taksi'den\"), {ad} senin adın. Mesajı WhatsApp'ta Gönder'e sen basarsın.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
         col.addView(textField(prefs.durakFirstMsg).also { e -> onText(e) { t -> firstText = t; if (t.isNotBlank()) prefs.durakFirstMsg = t; updPreview() } })
@@ -2514,7 +2603,7 @@ class MainActivity : Activity() {
                 settingsPage = P.AI; showTab(3)
             })
         })
-        col.addView(tv("Haftalık durak ücreti Giderler'de \"Durak\" olarak ya da Durak sekmesinden yazılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(tv("Haftalık durak ücreti Giderler'de \"Durak\" olarak ya da Çalışma > Durak ekranından yazılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
     }
 
     // ------------------------------------------------------------ güncelleme
