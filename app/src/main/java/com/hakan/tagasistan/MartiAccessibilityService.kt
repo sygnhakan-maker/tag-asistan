@@ -435,6 +435,7 @@ class MartiAccessibilityService : AccessibilityService() {
         // verildiyse aynı işleyiciye bildirim dinleyicisinden de gelir (tekrar [MsgNotif.Dedupe] / addNotified ile süzülür)
         CleanNotifListener.onMartiMessage = { title, text -> h.post { onMartiMsgNotif(title, text, " (bildirim erişimi)") } }
         // v0.9.67: perdedeki bildirim kartları değişince perde yenilenir
+        CleanNotifListener.onBankMessage = { msg -> h.post { announceBank(msg); scheduleCover() } }
         CoverNotices.onChange = { h.post { refreshCover() } }
         Car.watch(this)
         ringRadar = RingRadar(this,
@@ -611,8 +612,9 @@ class MartiAccessibilityService : AccessibilityService() {
         val isMarti = prefs.matchesPackage(pkg)
         val isMaps = pkg == MAPS
         val isDialer = isDialer(pkg)
-        val isBank = Recorder.isBank(pkg)
-        val watched = isMarti || isMaps || isDialer || isBank
+        // Ekran yazıları için geniş kural (banka olabilir: kayda alınmaz); bildirim kaydı için yalnız bilinen banka
+        val isBank = Recorder.isBankLike(pkg)
+        val watched = isMarti || isMaps || isDialer || Recorder.isBank(pkg)
 
         if (Updater.waitingForBlocker() && pkg.contains("settings", true)) {
             checkAutoBlocker(pkg)
@@ -973,20 +975,10 @@ class MartiAccessibilityService : AccessibilityService() {
         // "Navigasyonu devam ettir" yarıda kalmış rotanın hatırlatmasıdır, navigasyon sürmüyor demektir
         if (pkg == MAPS && title.isNotBlank() && !title.contains("devam ettir", true)) mapsNavNotifAt = System.currentTimeMillis()
         if (pkg == MAPS && title.contains("Navigasyon başlatılıyor", true)) mapsNavStartNotifAt = System.currentTimeMillis()
-        if (Recorder.isBank(pkg)) {
-            val raw = listOf(title, text, big, sub).filter { it.isNotBlank() }.distinct().joinToString(" · ")
-            Expenses.fromBankNotification(this, pkg, raw)?.let { msg ->
-                CarNotify.post(this, CarNotify.ID_PAY, msg, important = true)
-                if (prefs.discreet) {
-                    // Gizli mod: tutar söylenmez; para geldiyse yalnız kasa sesi
-                    if (msg.contains("geldi")) Sounds.cashRegister(this)
-                    speaker?.say(msg)
-                } else if (msg.contains("geldi")) {
-                    // Para geldi: önce yazar kasa sesi, ardından tutar
-                    Sounds.cashRegister(this)
-                    h.postDelayed({ speaker?.say(msg) }, 1400)
-                } else speaker?.say(msg)
-            }
+        // 18.12 kaydı: banka bildirimi tek kapıdan ([BankInbox]) işlenir; bildirim erişimi de aynı kapıya verir, aynı
+        // bildirim iki kez yazılmaz. Paket adında "bank" geçen her uygulama değil: bilinen banka ya da ayrışan hareket.
+        if (Recorder.isBankNotice(pkg, BankInbox.raw(title, text, big, sub))) {
+            BankInbox.handle(this, pkg, title, text, big, sub, n?.`when` ?: 0L)?.let { announceBank(it) }
             scheduleCover()
             return
         }
@@ -1054,6 +1046,20 @@ class MartiAccessibilityService : AccessibilityService() {
                 Recorder.log(this, "ASISTAN", "Talep bildirimi açılamadı: ${e.message}")
             }
         }
+    }
+
+    /** Banka hareketinin sözü (para geldi …): araç ekranına yazılır, söylenir. Bildirim hangi yoldan gelirse gelsin. */
+    private fun announceBank(msg: String) {
+        CarNotify.post(this, CarNotify.ID_PAY, msg, important = true)
+        if (prefs.discreet) {
+            // Gizli mod: tutar söylenmez; para geldiyse yalnız kasa sesi
+            if (msg.contains("geldi")) Sounds.cashRegister(this)
+            speaker?.say(msg)
+        } else if (msg.contains("geldi")) {
+            // Para geldi: önce yazar kasa sesi, ardından tutar
+            Sounds.cashRegister(this)
+            h.postDelayed({ speaker?.say(msg) }, 1400)
+        } else speaker?.say(msg)
     }
 
     /** Erişilebilirlik olayı ve bildirim dinleyicisi aynı bildirimi getirebilir: kısa sürede ikincisi işlenmez. */
@@ -7427,6 +7433,7 @@ class MartiAccessibilityService : AccessibilityService() {
         Car.onChange = null
         CarPanel.onOpen = null
         CleanNotifListener.onMartiMessage = null
+        CleanNotifListener.onBankMessage = null
         CoverNotices.onChange = null
         callGuard?.stop()
         bubble?.hide()

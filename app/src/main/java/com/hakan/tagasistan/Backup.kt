@@ -84,7 +84,7 @@ object Backup {
         Store.delete(ctx, Store.LIVE)
         // 18.12 kaydı: dosyalar dışarıdan değişti; bellekteki kazanç kayıtları ve görüntü geçersiz
         Store.bumpAll(); Finance.clear()
-        Expenses.resetMigration()
+        Expenses.resetMigration(); Ledger.resetMigration()
         Recorder.log(ctx, "YEDEK", "Yedek geri yüklendi: ${files.size} dosya")
         null
     } catch (e: Throwable) {

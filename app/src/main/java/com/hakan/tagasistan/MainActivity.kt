@@ -167,7 +167,7 @@ class MainActivity : Activity() {
     override fun onPause() { h.removeCallbacks(ticker); Finance.removeListener(financeChanged); super.onPause() }
 
     /** Kazanç görüntüsü arka planda yenilendi (iş bitti, para geldi, gider yazıldı): beklemeden çiz. */
-    private val financeChanged: () -> Unit = { slowAt = 0L; try { refreshLive() } catch (_: Throwable) {} }
+    private val financeChanged: () -> Unit = { slowAt = 0L; try { refreshLive(); ledger?.refresh() } catch (_: Throwable) {} }
     override fun onDestroy() { speaker?.shutdown(); super.onDestroy() }
 
     private fun showTab(i: Int) {
@@ -789,7 +789,39 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ 3) Giderler
 
+    // ------------------------------------------------------------ Enpara hesap defteri (v0.9.85)
+
+    private var ledger: LedgerScreen? = null
+
+    /** Hesap defteri ekranını bütün sayfanın üstüne açar (geri: kapanır, alttaki sekme yenilenir). */
+    private fun openLedger() {
+        if (ledger != null) return
+        val s = LedgerScreen(this) { closeLedger() }
+        ledger = s
+        addContentView(s.view, android.view.ViewGroup.LayoutParams(Kit.MATCH, Kit.MATCH))
+    }
+
+    private fun closeLedger() {
+        val s = ledger ?: return
+        ledger = null
+        (s.view.parent as? android.view.ViewGroup)?.removeView(s.view)
+        showTab(tab)
+    }
+
     private fun buildExpensesTab(col: LinearLayout) {
+        // v0.9.85: Enpara hesap defteri (bakiye + hareketler); gider toplamlarından ayrı, bakiye içindir
+        col.addView(Kit.group(this).apply {
+            val acc = Finance.snapshot(this@MainActivity)?.account
+            val bal = acc?.balance
+            addView(Kit.row(this@MainActivity, Ico.Kind.CASH, "Enpara hesap defteri",
+                when {
+                    acc == null -> "Bakiye ve hesap hareketleri"
+                    bal == null -> "Bakiyeni bir kez yaz, hareketler bildirimlerden izlensin"
+                    acc.diff != null -> "Bildirimdeki bakiye ile fark var · aç ve düzelt"
+                    else -> "Bugün +${money(acc.todayIn)} · −${money(acc.todayOut)}"
+                },
+                value = bal?.let { money(it) }, tone = if (acc?.diff != null) Ui.WARNING else Ui.FG) { openLedger() })
+        })
         val c = cardBox(); col.addView(c)
         c.addView(cap("YAKIT"))
         c.addView(tv("Yakıt alımı depoya alınan yakıt olarak kaydedilir, gidere yazılmaz: gider, sürdüğün km üzerinden yaktıkça düşer. Litre yazarsan litre fiyatı güncellenir.", 12f, false, dim))
@@ -1052,7 +1084,8 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (tab == 3 && settingsPage >= 0) { settingsPage = -1; showTab(3) }
+        if (ledger != null) closeLedger()
+        else if (tab == 3 && settingsPage >= 0) { settingsPage = -1; showTab(3) }
         else @Suppress("DEPRECATION") super.onBackPressed()
     }
 

@@ -280,6 +280,7 @@ object Reports {
         "pkgStart", "pkgNet", "pkgKm", "pkgJobs", "pkgDoneAt", "pkgHistory",
         "refuelHistory", "lastOffer", "autoWeekSaved", "autoMonthSaved",
         "workDayStart", "workDayLastStart", "workDayLastEnd",
+        "balanceBase", "balanceAt",
     )
 
     /**
@@ -294,7 +295,7 @@ object Reports {
         Store.allFiles(ctx).forEach { it.delete() }
         Store.bumpAll(); Finance.clear()
         Tracker.clearCaches()
-        Expenses.resetMigration()
+        Expenses.resetMigration(); Ledger.resetMigration()
         val ed = ctx.getSharedPreferences("tag_asistan", Context.MODE_PRIVATE).edit()
         RECORD_KEYS.forEach { ed.remove(it) }
         ed.putLong("workDayLastEnd", System.currentTimeMillis()).commit()

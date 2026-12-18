@@ -37,6 +37,9 @@ object Expenses {
     private var lastRaw = ""
     private var lastAt = 0L
 
+    /** Son işlenen bildirimi unutur (sıfırlama, yedekten dönüş, testler). */
+    fun forgetLastBank() { lastRaw = ""; lastAt = 0L }
+
     /**
      * Banka bildirimini inceler ([BankParser]).
      *  - Kart harcaması → harcama olarak kaydedilir (vardiya kapalı olsa da). Yakıt ve Martı iş gideridir; öbürleri
@@ -46,15 +49,26 @@ object Expenses {
      *  - Giden transfer → harcama olarak kaydedilir ("Transfer"; kişisel sayılır, iş içinse Giderler'den işaretlenir).
      * Sesli söylenecek kısa bir cümle döner (yoksa null).
      */
-    fun fromBankNotification(ctx: Context, pkg: String, raw: String): String? {
+    fun fromBankNotification(ctx: Context, pkg: String, raw: String): String? = bank(ctx, pkg, raw)?.speech
+
+    /**
+     * Banka bildiriminin sonucu: [speech] söylenecek söz; [exp] yazılan harcama satırının, [inc] gelen para satırının
+     * zamanı (yoksa 0); [job] ödemesi eşleşen iş. Hesap defteri ([Ledger]) aynı olaya bunlarla bağlanır.
+     */
+    class BankResult(val tx: BankParser.Tx, val at: Long, val speech: String? = null, val exp: Long = 0L,
+                     val inc: Long = 0L, val job: Long? = null)
+
+    /** [fromBankNotification]'ın ayrıntılı hali; aynı bildirim 2 dk içinde yinelenirse null. */
+    fun bank(ctx: Context, pkg: String, raw: String): BankResult? {
         val now = System.currentTimeMillis()
         if (raw == lastRaw && now - lastAt < 120_000) return null
         lastRaw = raw; lastAt = now
         val tx = BankParser.parse(raw)
         val amount = tx.amount
+        fun none() = BankResult(tx, now)
         when (tx.type) {
             BankParser.Type.IN -> {
-                if (amount == null) { Recorder.log(ctx, "BANKA", "Gelen para, tutar okunamadı: $raw"); return null }
+                if (amount == null) { Recorder.log(ctx, "BANKA", "Gelen para, tutar okunamadı: $raw"); return none() }
                 Store.append(ctx, INCOME, JSONObject().put("t", now).put("amount", amount).put("from", tx.party ?: "")
                     .put("raw", raw).put("pkg", pkg))
                 val job = matchJob(ctx, amount, now)
@@ -68,42 +82,41 @@ object Expenses {
                     val tip = markPaid(ctx, job, amount)
                     Recorder.log(ctx, "PARA GELDİ", "₺$amount$who · ${timeOf(job)} işinin ödemesi (havale)" +
                         (if (tip > 0) " · bahşiş ₺$tip" else ""))
-                    incomeSpeech(amount, true, tip)
+                    BankResult(tx, now, incomeSpeech(amount, true, tip), inc = now, job = job)
                 } else {
                     Recorder.log(ctx, "PARA GELDİ", "₺$amount$who · bir işle eşleşmedi")
-                    incomeSpeech(amount, false, 0.0)
+                    BankResult(tx, now, incomeSpeech(amount, false, 0.0), inc = now)
                 }
             }
             BankParser.Type.OUT_CARD -> {
-                if (amount == null) { Recorder.log(ctx, "BANKA", "Harcama, tutar okunamadı: $raw"); return null }
+                if (amount == null) { Recorder.log(ctx, "BANKA", "Harcama, tutar okunamadı: $raw"); return none() }
                 val note = tx.party ?: raw.take(120)
                 // v0.9.33: Enpara'dan gelen her harcama iş harcamasıdır, vardiya kapalıyken de kaydedilir
                 // (15.12 14:25: vardiyadan önceki ₺270 market harcaması kaydedilmemiş, elle girilmişti)
                 // 18.12 kaydı: yazılır ama yalnız yakıt ve Martı iş gideridir; karttan gelen öbür harcama kişisel sayılır,
                 // neti düşürmez (sürücü Giderler'de "İş gideri yap" derse düşer) ([isBusiness])
                 val cat = categorize(note)
-                add(ctx, amount, cat, note.take(120), "banka")
+                val et = add(ctx, amount, cat, note.take(120), "banka")
                 if (cat == "Martı") autoPackage(ctx, amount)
-                return null
+                return BankResult(tx, now, exp = et)
             }
             BankParser.Type.OUT_TRANSFER -> {
-                if (amount == null) { Recorder.log(ctx, "BANKA", "Giden transfer, tutar okunamadı: $raw"); return null }
-                add(ctx, amount, "Transfer", (tx.party ?: raw.take(120)).take(120), "banka")
-                return null
+                if (amount == null) { Recorder.log(ctx, "BANKA", "Giden transfer, tutar okunamadı: $raw"); return none() }
+                return BankResult(tx, now, exp = add(ctx, amount, "Transfer", (tx.party ?: raw.take(120)).take(120), "banka"))
             }
             BankParser.Type.REFUND -> {
                 // 18.12 kaydı: kart iadesi yolcu ödemesi değildir; gelen paraya yazılmaz, işle eşleşmez
                 Recorder.log(ctx, "BANKA", "Kart iadesi: ₺${amount ?: "?"} (yolcu ödemesi sayılmadı)")
-                return null
+                return none()
             }
             BankParser.Type.OWN_DEPOSIT -> {
                 Recorder.log(ctx, "BANKA", "ATM'den para yatırma: ₺${amount ?: "?"} (yolcu ödemesi sayılmadı)")
-                return null
+                return none()
             }
             BankParser.Type.UNKNOWN -> {
                 if (raw.isBlank()) return null   // Enpara'nın boş özet bildirimi
                 Recorder.log(ctx, "BANKA", "Tanınmayan bildirim: $raw")
-                return null
+                return none()
             }
         }
     }
@@ -199,12 +212,75 @@ object Expenses {
     fun transferTotal(ctx: Context, jobAccepted: Set<Long>): Double =
         Store.readAll(ctx, PAYMENTS).filter { it.optLong("job") in jobAccepted }.sumOf { it.optDouble("amount", 0.0) }
 
-    fun add(ctx: Context, amount: Double, category: String, note: String, source: String) {
-        val o = JSONObject().put("t", System.currentTimeMillis()).put("amount", amount)
+    /** Harcama satırı yazar; satırın zamanını (kimliği) döner. */
+    fun add(ctx: Context, amount: Double, category: String, note: String, source: String): Long {
+        val t = System.currentTimeMillis()
+        val o = JSONObject().put("t", t).put("amount", amount)
             .put("category", category).put("note", note).put("source", source)
         Store.append(ctx, FILE, o)
         // 16.12 kaydı: giden transferde not alıcının tam adıdır; kayda yalnız baş harfleri yazılır
         Recorder.log(ctx, "HARCAMA", "₺$amount · $category · " + if (category == "Transfer" && source == "banka") Recorder.maskName(note) else note)
+        return t
+    }
+
+    // ---- Hesap defterinden ([Ledger]) gelen düzeltmeler: defterdeki hareket düzeltilince / silinince aynı olayın
+    // gider ya da gelen para satırı da düzelir (tek olay, iki görünüm).
+
+    /** Harcamanın tutarını düzeltir (zamanıyla bulunur). */
+    fun setAmountAt(ctx: Context, t: Long, amount: Double): Boolean {
+        val ok = Store.update(ctx, FILE) { all ->
+            val o = all.firstOrNull { it.optLong("t") == t } ?: return@update false
+            o.put("amount", amount).put("edited", true); true
+        }
+        if (ok) Recorder.log(ctx, "HARCAMA", "Tutar düzeltildi (hesap defteri): ₺$amount")
+        return ok
+    }
+
+    /** Harcamayı zamanıyla siler. */
+    fun removeAt(ctx: Context, t: Long): Boolean {
+        val all = Store.readAll(ctx, FILE)
+        if (all.none { it.optLong("t") == t }) return false
+        Store.writeAll(ctx, FILE, all.filter { it.optLong("t") != t })
+        Recorder.log(ctx, "HARCAMA", "Silindi (hesap defteri)")
+        return true
+    }
+
+    /**
+     * 18.12 kaydı: gelen para kaydı düzeltilemiyor, silinemiyordu (yanlış okunan tutar toplamda kalıyordu).
+     * Gelen paranın tutarını düzeltir; bir işle eşleşmişse ödeme kaydı ve işin bahşişi de yeni tutara göre düzelir.
+     */
+    fun setIncomeAmount(ctx: Context, t: Long, amount: Double): Boolean {
+        val ok = Store.update(ctx, INCOME) { all ->
+            val o = all.firstOrNull { it.optLong("t") == t } ?: return@update false
+            o.put("amount", amount).put("edited", true); true
+        }
+        if (!ok) return false
+        var job = 0L
+        Store.update(ctx, PAYMENTS) { all ->
+            val p = all.firstOrNull { it.optLong("t") == t } ?: return@update false
+            job = p.optLong("job"); p.put("amount", amount); true
+        }
+        if (job != 0L) markPaid(ctx, job, amount)
+        Recorder.log(ctx, "PARA GELDİ", "Tutar düzeltildi: ₺$amount" + if (job != 0L) " · ${timeOf(job)} işinin ödemesi" else "")
+        return true
+    }
+
+    /** Gelen para kaydını siler; bir işle eşleşmişse eşleşme de kalkar (iş yeniden ödenmemiş görünür). */
+    fun removeIncome(ctx: Context, t: Long): Boolean {
+        val all = Store.readAll(ctx, INCOME)
+        if (all.none { it.optLong("t") == t }) return false
+        Store.writeAll(ctx, INCOME, all.filter { it.optLong("t") != t })
+        val pays = Store.readAll(ctx, PAYMENTS)
+        val job = pays.firstOrNull { it.optLong("t") == t }?.optLong("job") ?: 0L
+        if (job != 0L) {
+            Store.writeAll(ctx, PAYMENTS, pays.filter { it.optLong("t") != t })
+            Store.update(ctx, Store.JOBS) { jobs ->
+                val j = jobs.lastOrNull { it.optLong("accepted") == job } ?: return@update false
+                j.remove("bankPaid"); j.remove("tip"); true
+            }
+        }
+        Recorder.log(ctx, "PARA GELDİ", "Kayıt silindi" + if (job != 0L) " · ${timeOf(job)} işiyle eşleşme kaldırıldı" else "")
+        return true
     }
 
     /**

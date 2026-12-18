@@ -19,6 +19,7 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
         CASH, DOWNLOAD, SHARE, TRASH, IMAGE, SHIELD, BELL, CLOCK, ROUTE, DOT,
         SUN, MOON, CLOUD, PARTLY, RAIN, SNOW, FOG, STORM, BACKSPACE, UP, LOCK, CUP,
         SPARK, FILE, INFO, CHEVRON, BACK, ALERT, MORE, CAR, FACE, POWER,
+        PENCIL, PLUS, MONEY_IN, MONEY_OUT,
     }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -245,6 +246,11 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
                 c.drawCircle(12f, 7.8f, 1.1f, fill)
             }
             Kind.CHEVRON -> poly(c, false, 9.5f, 6f, 15.5f, 12f, 9.5f, 18f)
+            // v0.9.85 hesap defteri: kalem (düzelt), artı (ekle), gelen / giden okları
+            Kind.PENCIL -> poly(c, true, 4f, 20f, 5f, 16f, 16f, 5f, 19f, 8f, 8f, 19f)
+            Kind.PLUS -> { line(c, 12f, 5f, 12f, 19f); line(c, 5f, 12f, 19f, 12f) }
+            Kind.MONEY_IN -> { line(c, 17f, 7f, 7f, 17f); poly(c, false, 7f, 9f, 7f, 17f, 15f, 17f) }
+            Kind.MONEY_OUT -> { line(c, 7f, 17f, 17f, 7f); poly(c, false, 9f, 7f, 17f, 7f, 17f, 15f) }
             Kind.BACK -> poly(c, false, 14.5f, 6f, 8.5f, 12f, 14.5f, 18f)
             // Güç / kapat: üstü açık daire ve dikey çizgi (perdedeki acil temizlik düğmesi)
             Kind.POWER -> {

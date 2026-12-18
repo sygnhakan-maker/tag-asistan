@@ -33,6 +33,21 @@ class Prefs(private val context: Context) {
         get() = sp.getBoolean("safeMode", false)
         set(v) = sp.edit().putBoolean("safeMode", v).apply()
 
+    // --- Enpara hesap defteri (v0.9.85) ([Ledger])
+    /** Sürücünün elle yazdığı (ya da bildirimdeki bakiyeye çekilen) bakiye tabanı. */
+    var balanceBase: Double
+        get() = sp.getString("balanceBase", null)?.toDoubleOrNull() ?: 0.0
+        set(v) = sp.edit().putString("balanceBase", v.toString()).apply()
+    /** Tabanın geçerli olduğu an: bundan sonraki hareketler bakiyeye işler. 0 = bakiye hiç girilmedi. */
+    var balanceAt: Long
+        get() = sp.getLong("balanceAt", 0L)
+        set(v) = sp.edit().putLong("balanceAt", v).apply()
+
+    /** Eski banka kayıtları deftere bir kez alındı mı ([Ledger] ilk açılış). */
+    var ledgerImported: Boolean
+        get() = sp.getBoolean("ledgerImported", false)
+        set(v) = sp.edit().putBoolean("ledgerImported", v).apply()
+
     // --- Abone portföyü (v0.9.81)
     /** Sürücünün WhatsApp numarası (yalnız rakam, ülke koduyla); QR kod bununla üretilir. Boş = girilmedi. */
     var waNumber: String

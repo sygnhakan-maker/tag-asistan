@@ -32,6 +32,7 @@ class CleanNotifListener : NotificationListenerService() {
     override fun onDestroy() { if (live === this) live = null; super.onDestroy() }
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val s = sbn ?: return
+        bank(s)
         val hook = onMartiMessage ?: return
         try {
             val marti = Prefs(this).matchesPackage(s.packageName)
@@ -57,6 +58,24 @@ class CleanNotifListener : NotificationListenerService() {
                 gate.fresh(s.key, title, text, n.`when`, n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)) hook(title, text)
         } catch (_: Exception) {}
     }
+    /**
+     * 18.12 kaydı: banka bildirimi yalnız erişilebilirlik olayından okunuyordu; art arda gelen bildirimlerden biri
+     * yutulabiliyor ve erişilebilirlik servisi bağlı değilken hiç okunmuyordu. Buradan da aynı işleyiciye ([BankInbox])
+     * verilir (aynı bildirim iki yoldan gelirse tek kez işlenir); söz, servis bağlıysa ona bırakılır ([onBankMessage]).
+     */
+    private fun bank(s: StatusBarNotification) {
+        try {
+            if (s.packageName == packageName || !Recorder.isBankLike(s.packageName) || s.isOngoing) return
+            val n = s.notification ?: return
+            if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+            val ex = n.extras ?: return
+            fun f(k: String) = ex.getCharSequence(k)?.toString() ?: ""
+            val msg = BankInbox.handle(this, s.packageName, f(Notification.EXTRA_TITLE), f(Notification.EXTRA_TEXT),
+                f(Notification.EXTRA_BIG_TEXT), f(Notification.EXTRA_SUB_TEXT), n.`when`, " (bildirim erişimi)") ?: return
+            onBankMessage?.invoke(msg)
+        } catch (_: Exception) {}
+    }
+
     /** Bildirim telefonda kapandıysa (okundu, silindi) perdedeki kartı da kalkar. */
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         val s = sbn ?: return
@@ -72,6 +91,9 @@ class CleanNotifListener : NotificationListenerService() {
 
         /** Erişilebilirlik servisi bağlıyken: Martı mesaj bildirimi (başlık, metin). Ana iş parçacığına servis taşır. */
         @Volatile var onMartiMessage: ((String, String) -> Unit)? = null
+
+        /** Erişilebilirlik servisi bağlıyken: dinleyicinin yakaladığı banka hareketinin sözü (servis söyler, araca yazar). */
+        @Volatile var onBankMessage: ((String) -> Unit)? = null
 
         /** Sürücü bildirim erişimini açmış mı (ayardan okunur). */
         fun enabled(ctx: Context): Boolean = try {

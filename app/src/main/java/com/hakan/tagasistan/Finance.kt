@@ -34,10 +34,15 @@ object Finance {
         val avgJob: Double?, val jobsLeft: Int?,
         val netPerHour: Double, val pct: Int?, val pace: Float?,
         val plannedHours: Double,
+        /** Enpara hesap bakiyesi ([Ledger]); bakiye hiç girilmediyse null. Gün sonu özeti kullanır. */
+        val balance: Double? = null,
     ) {
         /** Halka için 0–1 (hedef yoksa null). */
         val progress: Float? get() = if (target > 0) (net / target).toFloat().coerceIn(0f, 1f) else null
     }
+
+    /** Görüntüyü eskiten dosyalar: kazanç kayıtları + hesap defteri. */
+    private val FILES = Reports.FINANCE_FILES + Ledger.FILE
 
     /** Geçmiş yokken olağan çalışma süresi (saat). */
     const val DEFAULT_HOURS = 8.0
@@ -80,6 +85,8 @@ object Finance {
         val today: Earnings.Totals, val live: Earnings.Totals?, val week: Earnings.Totals,
         val weekDays: List<Double?>, val target: Double, val day: Day,
         val pending: Boolean, val jobs: List<JSONObject>,
+        /** Enpara hesap defterinin özeti: bakiye, bugün gelen / giden, mutabakat farkı ([Ledger.Summary]). */
+        val account: Ledger.Summary? = null,
     ) {
         val weekNet: Double get() = weekNet(weekDays)
     }
@@ -108,7 +115,7 @@ object Finance {
     fun snapshot(ctx: Context): Snap? {
         val s = snap
         val now = System.currentTimeMillis()
-        val v = Store.version(Reports.FINANCE_FILES)
+        val v = Store.version(FILES)
         if (s == null || s.version != v || now - s.at > (if (Tracker.shiftActive) LIVE_MS else IDLE_MS)) refresh(ctx)
         return s
     }
@@ -123,7 +130,8 @@ object Finance {
                 val fresh = compute(app)
                 snap = fresh
                 if (before == null || before.version != fresh.version || before.today.net != fresh.today.net ||
-                    before.today.onlineMin != fresh.today.onlineMin || before.target != fresh.target) {
+                    before.today.onlineMin != fresh.today.onlineMin || before.target != fresh.target ||
+                    before.account != fresh.account) {
                     main.post { listeners.forEach { l -> try { l() } catch (_: Throwable) {} } }
                 }
             } catch (e: Throwable) {
@@ -134,7 +142,7 @@ object Finance {
 
     /** Görüntüyü çağıranın iş parçacığında hesaplar (arka plan işleri ve testler için; ana iş parçacığında çağrılmaz). */
     fun compute(ctx: Context): Snap {
-        val v = Store.version(Reports.FINANCE_FILES)
+        val v = Store.version(FILES)
         val l = Reports.load(ctx)
         val prefs = Prefs(ctx)
         // Günlük hedef: elle verilmediyse ilk seferde geçmişten otomatik çıkarılır
@@ -154,8 +162,9 @@ object Finance {
         }
         val from = Reports.todayFrom(ctx)
         val jobs = Reports.rawJobs(ctx).filter { it.optLong("accepted") >= from }
-        return Snap(l.now, v, today, Reports.live(l), Reports.week(l), weekDays, target, dayOf(today, target, hours),
-            l.pendingFrom > 0L, jobs)
+        val account = try { Ledger.summary(ctx, l.now) } catch (_: Exception) { null }
+        return Snap(l.now, v, today, Reports.live(l), Reports.week(l), weekDays, target,
+            dayOf(today, target, hours).copy(balance = account?.balance), l.pendingFrom > 0L, jobs, account)
     }
 
     /** Testler ve sıfırlama için: bellekteki görüntüyü unutur. */

@@ -256,7 +256,7 @@ object Recorder {
         val p = Prefs(service)
         if (!p.recorder || !p.screenshots) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        if (isBank(pkg) || skipScreen(service, pkg)) return
+        if (isBankLike(pkg) || skipScreen(service, pkg)) return
         // 17.12 kaydı (22:50:49): vardiya kapalı / uykudayken Martı görüntüsü alındı (skipScreen Martı'yı muaf tutuyor).
         // İş yokken vardiya dışında ve uykuda hiçbir paketin görüntüsü alınmaz; ağaç dökümü sürer.
         if (ShotGate.offDuty(Tracker.shiftActive, p.sleeping, false, Tracker.phase == Tracker.Phase.NONE) != null) return
@@ -307,10 +307,36 @@ object Recorder {
         }
     }
 
+    // 18.12 kaydı: paket adında "bank" / "finans" geçen her uygulama (powerbank, finans haberleri) banka sayılıyor,
+    // bildirimi para hareketi diye işleniyor, tanınmayan metni kayda yazılıyordu. Para işlemede yalnız bilinen bankalar
+    // ([isBank]) ya da metni gerçekten hesap hareketi olarak ayrışan bildirim ([isBankNotice]) geçer. Gizlilik tarafı
+    // (ekran yazısı / görüntü almama) geniş kalır ([isBankLike]): yanlış pozitifin zararı yok.
+    private val BANK_PARTS = listOf("enpara", "finansbank", "qnb", "garanti", "akbank", "isbank", "iscep", "ziraat",
+        "yapikredi", "halkbank", "vakifbank", "papara", "denizbank", "kuveytturk", "ingbank", "hsbc", "albaraka",
+        "odeabank", "fibabanka", "sekerbank", "turkiyefinans", "anadolubank", "aktifbank", "tosla", "ininal")
+    private val BANK_SEGMENTS = setOf("teb", "ykb", "tfkb")
+
+    /** Bilinen banka uygulaması. */
     fun isBank(pkg: String): Boolean {
         val p = pkg.lowercase()
-        return listOf("enpara", "bank", "finans", "qnb", "garanti", "akbank", "isbank",
-            "ziraat", "yapikredi", "halkbank", "vakif", "papara").any { p.contains(it) }
+        return BANK_PARTS.any { p.contains(it) } || p.split('.').any { it in BANK_SEGMENTS }
+    }
+
+    /** Banka OLABİLİR (geniş, eski kural): ekran yazısı ve görüntüsü kayda alınmaz. */
+    fun isBankLike(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return isBank(p) || p.contains("bank") || p.contains("finans") || p.contains("vakif")
+    }
+
+    /** Hesap defterinin izlediği hesap: Enpara. */
+    fun isEnpara(pkg: String): Boolean = pkg.lowercase().contains("enpara")
+
+    /** Bu bildirim para hareketi olarak işlenir mi: bilinen banka, ya da banka olabilir + metni tutarıyla ayrışıyor. */
+    fun isBankNotice(pkg: String, raw: String): Boolean {
+        if (isBank(pkg)) return true
+        if (!isBankLike(pkg)) return false
+        val tx = BankParser.parse(raw)
+        return tx.type != BankParser.Type.UNKNOWN && (tx.amount ?: 0.0) > 0.0
     }
 
     private fun safe(s: String) = s.replace(Regex("[^A-Za-z0-9]+"), "_").take(30)

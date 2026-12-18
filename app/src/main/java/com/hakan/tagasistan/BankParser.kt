@@ -20,7 +20,8 @@ object BankParser {
     /** Kart iadesi mi: "iade" sözü + kart / harcama / işyeri bağlamı (gönderenin adında "iade" geçmesi yetmez). */
     fun isRefund(low: String): Boolean = refundRe.containsMatchIn(low) && cardWords.any { low.contains(it) }
 
-    data class Tx(val type: Type, val amount: Double?, val party: String?)
+    /** [balance]: bildirimde yazıyorsa işlem sonrası hesap bakiyesi ([balance]); hesap defteri mutabakatı için. */
+    data class Tx(val type: Type, val amount: Double?, val party: String?, val balance: Double? = null)
 
     private val tr = java.util.Locale("tr", "TR")
 
@@ -59,7 +60,19 @@ object BankParser {
         return number(m.groupValues[1].ifEmpty { m.groupValues[2] })
     }
 
-    fun parse(raw: String): Tx {
+    // 18.12 kaydı: "İşlem sonrası hesap bakiyesi: 6,184.50 TL" bilerek atılıyordu; hesap defteri ([Ledger]) bununla
+    // kendi bakiyesini sınar. Kayda ve perdeye yine yazılmaz ([Recorder.mask], [CoverNotices.cutBalance]).
+    private val balanceRe = Regex("""bakiye(?:si|niz)?\s*:?\s*(?:₺\s*)?(-?[\d.,]*\d)""", RegexOption.IGNORE_CASE)
+
+    /** Bildirimdeki işlem sonrası bakiye (yoksa null). */
+    fun balance(raw: String): Double? = balanceRe.find(raw)?.let { m ->
+        val v = m.groupValues[1]
+        if (v.startsWith("-")) number(v.drop(1))?.let { -it } else number(v)
+    }
+
+    fun parse(raw: String): Tx = classify(raw).let { it.copy(balance = balance(raw)) }
+
+    private fun classify(raw: String): Tx {
         val low = raw.lowercase(tr)
         val amount = amount(raw)
 

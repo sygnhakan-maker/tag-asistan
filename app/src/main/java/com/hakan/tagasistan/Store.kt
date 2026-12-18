@@ -76,6 +76,9 @@ object Store {
         if (change(all)) { writeAll(ctx, name, all); true } else false
     }
 
+    /** Dosya değişmedi ama ona bağlı bir ayar değişti (hesap defterinin tabanı): önbellekler yenilensin. */
+    fun touch(name: String) = bump(name)
+
     fun delete(ctx: Context, name: String) = synchronized(lock) { file(ctx, name).delete(); bump(name) }
 
     /** Veri klasörü (yedekleme için). */

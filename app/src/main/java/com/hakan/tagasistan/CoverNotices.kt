@@ -45,7 +45,7 @@ object CoverNotices {
      * Kartın kimliği ([idOf]) ham başlıktan kalır: telefonda silinince perdeden de kalkar.
      */
     fun shown(pkg: String, title: String, text: String): Pair<String, String> {
-        if (Recorder.isBank(pkg)) return "" to bankSummary("$title · $text")
+        if (Recorder.isBankNotice(pkg, "$title · $text")) return "" to bankSummary("$title · $text")
         return cutBalance(title) to cutBalance(text)
     }
 
