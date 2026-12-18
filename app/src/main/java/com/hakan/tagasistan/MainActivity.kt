@@ -90,6 +90,9 @@ class MainActivity : Activity() {
     private var liveGross: Kit.Stat? = null
     private var liveFuel: Kit.Stat? = null
     private var liveHour: Kit.Stat? = null
+    // v0.9.87 durak modu: Durak sekmesinin içeriği; kayıt değişince (iş geldi, kâtip yazdı) yeniden kurulur
+    private var durakBox: LinearLayout? = null
+    private var durakSig = ""
 
     private val ticker = object : Runnable {
         override fun run() { refreshLive(); h.postDelayed(this, 3000) }
@@ -131,6 +134,8 @@ class MainActivity : Activity() {
         listOf(
             "Vardiya" to Ico.Kind.WHEEL, "Raporlar" to Ico.Kind.CHART,
             "Giderler" to Ico.Kind.FUEL, "Ayarlar" to Ico.Kind.SLIDERS,
+            // v0.9.87 durak modu: Ayarlar'dan sonra (sıra 4), eski showTab(3) çağrıları bozulmasın
+            "Durak" to Ico.Kind.CAR,
         ).forEachIndexed { i, (name, kind) ->
             val ico = Ui.icon(this, kind, Ui.MUTED, 22f)
             val t = Kit.text(this, name, Ui.Type.NAV, Ui.MUTED).apply {
@@ -146,7 +151,8 @@ class MainActivity : Activity() {
         }
         root.addView(bar, Kit.lp().apply { setMargins(dp(12), dp(6), dp(12), dp(10)) })
         setContentView(root)
-        showTab(0)
+        // v0.9.87 durak modu: bildirimden gelen "tab" ekstrası o sekmeyi açar (yoksa eskisi gibi Vardiya)
+        showTab(tabExtra(intent) ?: 0)
         if (intent?.action == Updater.ACTION_INSTALL) installPendingUpdate()
         if (intent?.action == UpdateWatch.ACTION_SHOW) openUpdateSection() else checkUpdate(false)
         Thread { Reports.autoSave(this, includeToday = false) }.start()
@@ -186,11 +192,13 @@ class MainActivity : Activity() {
         weekTotal = null; actionBox = null; actionSig = ""; jobsBox = null; slowAt = 0L
         liveNet = null; liveLine = null; lastOfferTv = null; pkgShort = null
         rateLineUpd = null
+        durakBox = null; durakSig = ""
         val col = column()
         when (i) {
             0 -> buildShiftTab(col)
             1 -> buildReportsTab(col)
             2 -> buildExpensesTab(col)
+            TAB_DURAK -> buildDurakTab(col)
             else -> buildSettingsTab(col)
         }
         content.removeAllViews()
@@ -278,6 +286,20 @@ class MainActivity : Activity() {
                 addView(Kit.row(this@MainActivity, Ico.Kind.PIN, "Abone işi · ${j.name}",
                     if (expired) "Süresi doldu · dokun, işi bitir" else "${j.pickup.label} → ${j.drop.label}",
                     value = j.price?.let { "₺$it" }, tone = if (expired) Ui.WARNING else Ui.SUCCESS) { subJobMenu(j) })
+            })
+        }
+
+        // v0.9.87 durak modu: açık durak işleri ana sayfada da görünür; dokununca Durak sekmesi
+        if (prefs.durakMode) {
+            val open = try { DurakStore.open(this) } catch (_: Exception) { emptyList() }
+            if (open.isNotEmpty()) col.addView(Kit.group(this).apply {
+                open.forEachIndexed { k, j ->
+                    if (k > 0) addView(Kit.divider(this@MainActivity, 70f))
+                    addView(Kit.row(this@MainActivity, Ico.Kind.CAR, "Durak işi · ${j.routeLabel}",
+                        durakPassengerLabel(j.phone) + if (j.status == Durak.Status.PICKED) " · yolcu araçta" else "",
+                        value = j.price?.let { money(it.toDouble()) } ?: "ücret yok",
+                        tone = if (j.cancelHint) Ui.WARNING else Ui.SUCCESS) { showTab(TAB_DURAK) })
+                }
             })
         }
 
@@ -397,23 +419,27 @@ class MainActivity : Activity() {
 
     private fun rebuildActions(active: Boolean, dayOpen: Boolean) {
         val box = actionBox ?: return
-        val cover = canOpenCover()
-        val sig = "$active|$dayOpen|$cover|${WorkDay.lastEnd(this) > 0L}"
+        // v0.9.87 durak modu: Martı düğmeleri (Martı'yı aç, Perdeyi aç) yerine Durak sekmesi
+        val durak = prefs.durakMode
+        val cover = !durak && canOpenCover()
+        val sig = "$active|$dayOpen|$cover|${WorkDay.lastEnd(this) > 0L}|$durak"
         if (sig == actionSig) return
         actionSig = sig
         box.removeAllViews()
+        fun martiOrDurak(): View = if (durak) homeBtn("Durak işleri", Ico.Kind.CAR, null) { showTab(TAB_DURAK) }
+            else homeBtn("Martı'yı aç", Ico.Kind.CAR, null) { openMarti() }
         if (active) {
             box.addView(actionRow(
                 homeBtn("Mola ver", Ico.Kind.CUP, Ui.WARNING) { onShiftButton() },
                 if (cover) homeBtn("Perdeyi aç", Ico.Kind.LOCK, null) {
                     Recorder.log(this, "PERDE", "Ana sayfadan perde açılıyor")
                     MartiAccessibilityService.instance?.openCoverFromApp()
-                } else homeBtn("Martı'yı aç", Ico.Kind.CAR, null) { openMarti() },
+                } else martiOrDurak(),
             ))
         } else {
             box.addView(homeBtn("Vardiyayı başlat", Ico.Kind.PLAY, Ui.SUCCESS, filled = true) { onShiftButton() },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(Ui.TOUCH.toInt())))
-            val second = mutableListOf(homeBtn("Martı'yı aç", Ico.Kind.CAR, null) { openMarti() })
+            val second = mutableListOf(martiOrDurak())
             if (dayOpen) second += homeBtn("Günü bitir", Ico.Kind.STOP, Ui.DANGER) { onDayEnd() }
             box.addView(actionRow(*second.toTypedArray()), Kit.lp().apply { topMargin = dp(12) })
             // v0.9.85: gün sonu özeti vardiya kapalıyken buradan yeniden açılır
@@ -529,6 +555,8 @@ class MainActivity : Activity() {
             }
         }
         lastOfferTv?.text = "Son teklif: " + prefs.lastOffer.ifBlank { "henüz yok" }
+        // v0.9.87 durak modu: Durak sekmesi açıkken gelen iş / kâtip mesajı 3 sn içinde görünür
+        durakBox?.let { refreshDurak(it) }
     }
 
     /**
@@ -1097,6 +1125,7 @@ class MainActivity : Activity() {
         const val ROUTE = 4; const val CALLS = 5; const val AI = 6; const val COVER = 7
         const val SOUND = 8; const val RECORDS = 9; const val UPLOAD = 10; const val BACKUP = 11
         const val ABOUT = 12; const val CAR = 13; const val PORTFOLIO = 14
+        const val DURAK = 15
     }
 
     /** [automation]: yalnız kişisel Martı otomasyonları açıkken görünür. */
@@ -1137,6 +1166,12 @@ class MainActivity : Activity() {
             "abone portföy müşteri qr kod whatsapp rehber kişi kaydet google numara otomatik cevap tarife ücret fiyat müsait konum") {
             val n = PortfolioStore.customers(prefs).size; val w = PortfolioStore.pending(prefs).size
             "$n abone" + (if (w > 0) " · $w yeni yazan" else "") + (if (prefs.waNumber.isBlank()) " · numara girilmedi" else "") },
+        // v0.9.87 durak modu
+        SetPage(P.DURAK, "Yolcu ve iletişim", "Durak modu", Ico.Kind.CAR,
+            "durak taksi kâtip katip çalışma modu martı iş whatsapp tamamdır onay ilk mesaj yolcu iban ödeme nakit havale hesap sahibi durak ücreti boş bildirim araç") {
+            val n = DurakStore.dispatchers(prefs).size
+            (if (prefs.durakMode) "Açık" else "Kapalı") + " · " + (if (n > 0) "$n kâtip" else "kâtip eklenmedi") +
+                (if (prefs.durakStand.isNotBlank()) " · ${prefs.durakStand}" else "") },
 
         SetPage(P.COVER, "Ekran ve ses", "Perde ve baloncuk", Ico.Kind.LOCK,
             "perde kilit ekranı arka plan resim baloncuk balon hızlı temizlik üç dokunuş temizle gizle gizlilik tema görünüm karbon metal cam asfalt widget") {
@@ -1220,6 +1255,7 @@ class MainActivity : Activity() {
             P.CALLS -> pageCalls(col)
             P.AI -> pageAi(col)
             P.PORTFOLIO -> pagePortfolio(col)
+            P.DURAK -> pageDurak(col)
             P.COVER -> pageCover(col)
             P.SOUND -> pageSound(col)
             P.CAR -> pageCar(col)
@@ -1570,6 +1606,21 @@ class MainActivity : Activity() {
             }
         })
         col.addView(button("Numarayı elle ekle", card) { askCustomer(null) })
+
+        // v0.9.87 durak modu: durağın kâtibinden gelen yolcular (yalnız durak işi varsa görünür)
+        val stand = try { Durak.passengers(DurakStore.jobs(this), DurakStore.names(prefs)) } catch (_: Exception) { emptyList() }
+        if (stand.isNotEmpty()) {
+            col.addView(section("Durak yolcuları (${stand.size})"))
+            col.addView(Kit.group(this).apply {
+                val f = SimpleDateFormat("d MMM", tr)
+                stand.forEachIndexed { k, p ->
+                    if (k > 0) addView(Kit.divider(this@MainActivity, 70f))
+                    addView(Kit.row(this@MainActivity, Ico.Kind.CAR, p.name.ifBlank { Portfolio.pretty(p.phone) },
+                        "${p.trips} iş · son ${f.format(Date(p.last.id))}, ${p.last.routeLabel}",
+                        value = money(p.total.toDouble())) { durakPassengerMenu(p) })
+                }
+            })
+        }
 
         col.addView(section("Otomatik cevap"))
         col.addView(swConfirm("Abonelere WhatsApp'tan otomatik cevap", prefs.subAutoReply,
@@ -1989,6 +2040,483 @@ class MainActivity : Activity() {
     }
 
 
+    // ------------------------------------------------------------ 5) Durak (v0.9.87 durak modu)
+
+    companion object {
+        /** Bildirimden açılışta gösterilecek sekme (Intent ekstrası, Int). */
+        const val EXTRA_TAB = "tab"
+        /** Durak sekmesi: Ayarlar'dan sonra, sıra 4. */
+        const val TAB_DURAK = 4
+    }
+
+    /** Intent'teki "tab" ekstrası geçerli bir sekmeyse onu döndürür. */
+    private fun tabExtra(i: Intent?): Int? = i?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it in 0..TAB_DURAK }
+
+    private fun buildDurakTab(col: LinearLayout) {
+        // İçerik [refreshDurak]'ta kurulur (showTab sonundaki refreshLive çağırır); kayıt değişince yeniden kurulur
+        durakBox = Kit.vbox(this).also { col.addView(it) }
+        durakSig = ""
+    }
+
+    /** Durak sekmesini yalnız kayıt (iş, kâtip notu, ayar, vardiya, gider) değişince yeniden kurar. */
+    private fun refreshDurak(box: LinearLayout, force: Boolean = false) {
+        val sig = listOf(Store.version(listOf(DurakStore.FILE, Expenses.FILE)), prefs.durakMode, KeepAwakeService.running,
+            prefs.durakNotes.hashCode(), prefs.durakDispatchers.hashCode(), prefs.durakNames.hashCode(),
+            prefs.durakIban.isNotBlank(), Reports.dayStart()).joinToString("|")
+        if (!force && sig == durakSig) return
+        durakSig = sig
+        box.removeAllViews()
+        try { fillDurak(box) } catch (e: Exception) {
+            box.addView(Kit.notice(this, "Durak sekmesi kurulamadı: ${e.javaClass.simpleName}", Ui.DANGER))
+        }
+    }
+
+    private fun refreshDurakNow() { durakBox?.let { refreshDurak(it, force = true) } }
+
+    private fun fillDurak(box: LinearLayout) {
+        val jobs = DurakStore.jobs(this)
+        box.addView(durakModeCard())
+        if (!prefs.durakMode) box.addView(Kit.notice(this, "Martı modundasın: kâtibin işleri tanınmaz. Durak'a geçince Martı otomasyonu durur.", Ui.ACCENT))
+
+        // Kâtip yoksa iş tanınmaz: önce ekle
+        if (DurakStore.dispatchers(prefs).isEmpty()) box.addView(Kit.group(this).apply {
+            addView(Kit.row(this@MainActivity, Ico.Kind.PLUS, "Kâtip ekle", "İşleri WhatsApp'tan atan kâtibin numarası",
+                tone = Ui.WARNING) { askDispatcher { showTab(tab) } })
+        })
+
+        // Vardiya kapalıyken km sayılmaz: buradan da başlatılır (ana sayfadaki düğmeyle aynı)
+        if (!KeepAwakeService.running) {
+            box.addView(homeBtn("Vardiyayı başlat", Ico.Kind.PLAY, Ui.SUCCESS, filled = true) { onShiftButton() },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(Ui.TOUCH.toInt())).apply { topMargin = dp(12) })
+            box.addView(Kit.text(this, "Km yalnız vardiya açıkken sayılır.", Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(dp(4), dp(6), dp(4), 0) })
+        }
+
+        // Açık işler
+        val open = jobs.filter { it.open }.sortedBy { it.id }
+        box.addView(section("Açık işler" + if (open.isNotEmpty()) " (${open.size})" else ""))
+        if (open.isEmpty()) box.addView(Kit.empty(this, "Kâtip iş atınca burada görünür."))
+        else open.forEach { box.addView(durakJobCard(it, jobs)) }
+
+        // Bugün
+        // v0.9.87 durak modu: "Bugün" / "Bu hafta" kazanç ve raporlarla aynı sınırlar (çalışma günü, işin kabul anı)
+        val book = try { Reports.load(this) } catch (_: Exception) { null }
+        val dayT = book?.let { try { Reports.today(this, it) } catch (_: Exception) { null } }
+        val weekT = book?.let { try { Reports.week(it) } catch (_: Exception) { null } }
+        val today = Durak.stats(jobs, dayT?.from ?: Reports.dayStart(), dayT?.to ?: Long.MAX_VALUE)
+        val t = Kit.card(this, "Bugün"); box.addView(t)
+        fun line(c: LinearLayout, l: String, v: String, color: Int = Ui.FG, strong: Boolean = false) =
+            c.addView(Kit.Line(this, l, strong = strong).apply { set(v, color) })
+        line(t, "İş", "${today.count}")
+        line(t, "Brüt", money(today.gross.toDouble()))
+        line(t, "Km · litre", "${km(today.km)} · ${lt(today.liters)}")
+        line(t, "Yakıt", "−" + money(today.fuelTl))
+        line(t, "Net", money(today.net), if (today.net >= 0) Ui.FG else Ui.DANGER, strong = true)
+        line(t, "Nakit / IBAN", "${money(today.cash.toDouble())} / ${money(today.iban.toDouble())}")
+
+        // Bu hafta (Pazartesi–Pazar) ve durak ücreti
+        val week = Durak.stats(jobs, weekT?.from ?: Reports.weekStart(), weekT?.to ?: Long.MAX_VALUE)
+        val fee = try {
+            Expenses.list(this, Reports.weekStart()).filter { it.optString("category") == "Durak" }.sumOf { it.optDouble("amount", 0.0) }
+        } catch (_: Exception) { 0.0 }
+        val w = Kit.card(this, "Bu hafta"); box.addView(w)
+        line(w, "İş", "${week.count}")
+        line(w, "Brüt", money(week.gross.toDouble()))
+        line(w, "Yakıt", "−" + money(week.fuelTl))
+        line(w, "Net", money(week.net))
+        line(w, "Durak ücreti", if (fee > 0) "−" + money(fee) else "yazılmadı", if (fee > 0) Ui.FG else Ui.MUTED)
+        line(w, "Durak payı çıktıktan sonra", money(week.net - fee), if (week.net - fee >= 0) Ui.FG else Ui.DANGER, strong = true)
+        box.addView(button("Durak ücreti ekle", card) { askDurakFee() })
+
+        // Son işler
+        val done = jobs.filter { !it.open }.sortedByDescending { if (it.endedAt > 0) it.endedAt else it.id }.take(10)
+        box.addView(section("Son işler"))
+        if (done.isEmpty()) box.addView(Kit.empty(this, "Biten durak işi yok."))
+        else box.addView(Kit.group(this).apply {
+            val f = SimpleDateFormat("d MMM HH:mm", tr)
+            done.forEachIndexed { k, j ->
+                if (k > 0) addView(Kit.divider(this@MainActivity, 70f))
+                val cancelled = j.status == Durak.Status.CANCELLED
+                addView(Kit.row(this@MainActivity, if (cancelled) Ico.Kind.CLOSE else Ico.Kind.CASH, j.routeLabel,
+                    "${f.format(Date(j.id))} · ${durakPassengerLabel(j.phone)}" + if (cancelled) " · iptal" else " · ${payName(j.pay)}",
+                    value = if (cancelled) "—" else j.price?.let { money(it.toDouble()) } ?: "—",
+                    tone = if (cancelled) Ui.MUTED else Ui.SUCCESS) { showDurakSummary(j) })
+            }
+        })
+
+        // Kâtipten son mesajlar (iş olmayanlar; cevap yazılmaz)
+        val notes = DurakStore.notes(prefs)
+        box.addView(section("Kâtipten son mesajlar"))
+        if (notes.isEmpty()) box.addView(Kit.empty(this, "Kâtibin iş dışı mesajları burada görünür."))
+        else box.addView(Kit.group(this).apply {
+            val f = SimpleDateFormat("HH:mm", tr)
+            notes.forEachIndexed { k, n ->
+                if (k > 0) addView(Kit.divider(this@MainActivity, 70f))
+                addView(Kit.row(this@MainActivity, Ico.Kind.CHAT, n.text, f.format(Date(n.at))))
+            }
+        })
+    }
+
+    /** Çalışma modu seçimi (Durak sekmesinin üstünde ve Ayarlar > Durak modu'nda aynı). */
+    private fun durakModeCard(): View {
+        val c = Kit.card(this, "Çalışma modu")
+        c.addView(Kit.Segmented(this, listOf("Martı", "Durak"), if (prefs.durakMode) 1 else 0) { setDurakMode(it == 1) })
+        c.addView(Kit.text(this, if (prefs.durakMode)
+            "Durak: kâtibin işleri tanınır. Martı'da otomatik kabul, rota, perde ve Müsait/Meşgul çalışmaz."
+            else "Martı: teklif, otomatik kabul ve perde çalışır. Kâtibin işleri tanınmaz.",
+            Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(0, dp(10), 0, 0) })
+        return c
+    }
+
+    private fun setDurakMode(on: Boolean) {
+        if (on == prefs.durakMode) return
+        fun doSwitch() {
+            prefs.durakMode = on
+            Recorder.log(this, "DURAK", if (on) "Çalışma modu: Durak" else "Çalışma modu: Martı")
+            MartiAccessibilityService.instance?.applyPrefs()
+            toast(if (on) "Durak modu açık · Martı otomasyonu durdu" else "Martı modu açık")
+            showTab(tab)
+        }
+        // v0.9.87 durak modu: durak modunda Martı ekranı okunmaz, işin bitişi görülemez; iş açık kalırsa ücreti kazanca
+        // yazılmaz, km'si o işe yazılmaya devam eder. Geçmeden önce iş sürücünün kararıyla kapatılır (bitti / iptal).
+        if (on && Tracker.phase != Tracker.Phase.NONE) {
+            val svc = MartiAccessibilityService.instance
+            val fare0 = svc?.martiJobFare() ?: Tracker.activeJob()?.second
+            val box = Kit.vbox(this).apply { setPadding(dp(20), dp(4), dp(20), 0) }
+            val e = intField(fare0?.roundToInt())
+            box.addView(Kit.text(this, "Durak modunda Martı ekranı okunmaz, işin bitişi görülemez. Geçmeden önce işi kapat.",
+                Ui.Type.BODY, Ui.MUTED))
+            box.addView(label("Ücret (₺)")); box.addView(e)
+            fun end(cancelled: Boolean) {
+                val fare = if (cancelled) null else flt(e.text.toString())?.toDouble() ?: fare0
+                if (svc != null) svc.endMartiJob(fare, cancelled)
+                else Tracker.onJobEnded(this, cancelled, fare)
+                Recorder.log(this, "DURAK", "Durak moduna geçilirken Martı işi kapatıldı: " + if (cancelled) "iptal" else "bitti")
+                doSwitch()
+            }
+            AlertDialog.Builder(this).setTitle("Martı işi sürüyor").setView(box)
+                .setPositiveButton("Bitti, geç") { _, _ -> end(false) }
+                .setNeutralButton("İptal oldu, geç") { _, _ -> end(true) }
+                .setNegativeButton("Vazgeç") { _, _ -> showTab(tab) }
+                .setOnCancelListener { showTab(tab) }.show()
+        } else doSwitch()
+    }
+
+    /** "Ahmet Bey · +90 555 …" ya da yalnız numara. */
+    private fun durakPassengerLabel(phone: String): String {
+        val n = DurakStore.nameOf(prefs, phone)
+        return if (n.isBlank()) Portfolio.pretty(phone) else "$n · ${Portfolio.pretty(phone)}"
+    }
+
+    /** Tam sayı alanı (ücret, dakika). */
+    private fun intField(v: Int?) = textField(v?.toString() ?: "").apply { inputType = InputType.TYPE_CLASS_NUMBER }
+
+    private fun payName(p: Durak.Pay) = when (p) { Durak.Pay.CASH -> "Nakit"; Durak.Pay.IBAN -> "IBAN"; Durak.Pay.NONE -> "ödeme yok" }
+
+    private fun openWa(phone: String, text: String): Boolean = try {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Portfolio.waLink(phone, text)))); true
+    } catch (_: Exception) { toast("WhatsApp açılamadı"); false }
+
+    private fun dial(phone: String) = try {
+        startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:+$phone")))
+    } catch (_: Exception) { toast("Arama ekranı açılamadı") }
+
+    /** Açık durak işinin kartı: güzergâh, ücret, yolcu, geçmiş, adımlar ve düğmeler. */
+    private fun durakJobCard(j: Durak.Job, jobs: List<Durak.Job>): View {
+        val picked = j.status == Durak.Status.PICKED
+        val chip = Kit.chip(this, if (picked) "Yolcu araçta" else "Yolcuya git", if (picked) Ui.SUCCESS else Ui.ACCENT, dot = true)
+        val c = Kit.card(this, "Durak işi · " + SimpleDateFormat("HH:mm", tr).format(Date(j.id)), chip)
+        if (j.cancelHint) c.addView(Kit.notice(this, "Kâtip işi geri almış olabilir, kontrol et.", Ui.WARNING).apply {
+            (layoutParams as LinearLayout.LayoutParams).apply { topMargin = 0; bottomMargin = dp(10) }
+        })
+        c.addView(Kit.text(this, j.routeLabel, Ui.Type.HEADING))
+        c.addView(Kit.text(this, j.price?.let { money(it.toDouble()) } ?: "Ücret yazılmadı", Ui.Type.FIGURE_M,
+            if (j.price == null) Ui.WARNING else Ui.FG).apply { setPadding(0, dp(4), 0, 0) })
+        c.addView(Kit.text(this, durakPassengerLabel(j.phone), Ui.Type.BODY).apply { setPadding(0, dp(6), 0, 0) })
+        Durak.historyLine(jobs, j.phone, j.id)?.let { c.addView(Kit.text(this, it, Ui.Type.CAPTION, Ui.MUTED)) }
+        val steps = listOf(
+            "İş geldi ✓",
+            when { j.acked -> "Kâtibe yazıldı ✓"; j.ackFailed -> "Kâtibe yazılamadı ✗"; else -> "Kâtibe yazılmadı" },
+            "Yolcuya yazıldı" + if (j.wrote) " ✓" else "",
+            "Yolcu alındı" + if (picked) " ✓" else "",
+            "Ödeme",
+        )
+        c.addView(Kit.text(this, steps.joinToString(" · "), Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(0, dp(8), 0, 0) })
+        if (j.passengerMsgs > 0 || j.passengerLoc) c.addView(Kit.text(this, listOfNotNull(
+            if (j.passengerMsgs > 0) "Yolcu ${j.passengerMsgs} mesaj yazdı" else null,
+            if (j.passengerLoc) "konum attı" else null,
+            j.lastPassengerMsg.takeIf { it.isNotBlank() }?.let { "son: \"$it\"" },
+        ).joinToString(" · "), Ui.Type.CAPTION, Ui.ACCENT).apply { setPadding(0, dp(4), 0, 0) })
+
+        val acts = mutableListOf<Triple<String, Kit.Btn, () -> Unit>>()
+        fun act(s: String, style: Kit.Btn, fn: () -> Unit) { acts += Triple(s, style, fn) }
+        // v0.9.87 durak modu: kâtibe yazılmamış her işte (ücret sonradan yazılmış olsa da) onay buradan gönderilir
+        if (!j.acked) act("İşi al", Kit.Btn.PRIMARY) { durakTakeJob(j) }
+        act("Yolcuya yaz", if (!j.wrote && (j.price != null || j.acked)) Kit.Btn.PRIMARY else Kit.Btn.SECONDARY) {
+            val msg = Durak.firstMessage(prefs.durakFirstMsg, DurakStore.nameOf(prefs, j.phone), prefs.durakStand, prefs.durakDriver)
+            if (openWa(j.phone, msg)) {
+                DurakStore.update(this, j.id) { it.copy(wrote = true) }
+                Recorder.log(this, "DURAK", "Yolcuya yaz: WhatsApp hazır mesajla açıldı")
+                refreshDurakNow()
+            }
+        }
+        act("Ara", Kit.Btn.SECONDARY) { dial(j.phone) }
+        if (!picked) act("Yolcu alındı", Kit.Btn.SECONDARY) { DurakStore.pickedUp(this, j.id); refreshDurakNow() }
+        if (j.price == null) act("Ücret yaz", Kit.Btn.SECONDARY) { askDurakPrice(j) { refreshDurakNow() } }
+        act("Nakit alındı", Kit.Btn.SECONDARY) { durakFinish(j, Durak.Pay.CASH) }
+        act("IBAN gönder", Kit.Btn.SECONDARY) {
+            if (!Durak.ibanOk(prefs.durakIban)) {
+                toast("Önce IBAN'ı gir (Ayarlar > Durak modu)"); settingsPage = P.DURAK; showTab(3)
+            } else openWa(j.phone, Durak.ibanMessage(prefs.durakIban, prefs.durakIbanName, j.price))
+        }
+        act("IBAN'a attı", Kit.Btn.SECONDARY) { durakFinish(j, Durak.Pay.IBAN) }
+        act("Adı gir", Kit.Btn.SECONDARY) { askDurakName(j.phone) { refreshDurakNow() } }
+        act("İptal", Kit.Btn.DANGER) {
+            AlertDialog.Builder(this).setTitle("İş iptal edilsin mi?").setMessage("${j.routeLabel}\nKazanca yazılmaz.")
+                .setPositiveButton("İptal et") { _, _ -> DurakStore.cancel(this, j.id); refreshDurakNow() }
+                .setNegativeButton("Vazgeç", null).show()
+        }
+        acts.chunked(2).forEach { row ->
+            val r = Kit.hbox(this)
+            row.forEachIndexed { i, (s, style, fn) ->
+                r.addView(Kit.button(this, s, style) { fn() }, Kit.lp(0, Kit.WRAP, 1f).apply { if (i > 0) marginStart = dp(8) })
+            }
+            c.addView(r, Kit.lp().apply { topMargin = dp(8) })
+        }
+        return c
+    }
+
+    /** Ücreti yazılmamış iş: ücret (isteğe bağlı) yazılır, kâtibe onay WhatsApp'ta hazır yazıyla açılır (Gönder'e sürücü basar). */
+    private fun durakTakeJob(j: Durak.Job) {
+        val d = DurakStore.dispatchers(prefs).firstOrNull { it.phone == j.dispatcher || (j.dispatcher.isNotBlank() && (it.name == j.dispatcher || it.contact == j.dispatcher || Portfolio.pretty(it.phone) == j.dispatcher)) }
+        val box = Kit.vbox(this).apply { setPadding(dp(20), dp(4), dp(20), 0) }
+        val e = intField(j.price)
+        box.addView(label("Ücret (₺) · boş kalabilir")); box.addView(e)
+        AlertDialog.Builder(this).setTitle(j.routeLabel).setView(box)
+            .setPositiveButton(if (d != null) "Kâtibe yaz" else "İşi al") { _, _ ->
+                val price = flt(e.text.toString())?.toInt()?.takeIf { it > 0 }
+                if (price != null) DurakStore.update(this, j.id) { it.copy(price = price) }
+                if (d != null && openWa(d.phone, prefs.durakAckText)) DurakStore.update(this, j.id) { it.copy(acked = true, ackFailed = false) }
+                else if (d == null) toast("Kâtip bulunamadı; onayı kendin yaz")
+                Recorder.log(this, "DURAK", "İşi al (elle)" + if (price != null) " · ücret yazıldı" else "")
+                durakRepost(j.id)
+                refreshDurakNow()
+            }.setNegativeButton("Vazgeç", null).show()
+    }
+
+    private fun askDurakPrice(j: Durak.Job, done: () -> Unit) {
+        val box = Kit.vbox(this).apply { setPadding(dp(20), dp(4), dp(20), 0) }
+        val e = intField(j.price)
+        box.addView(label("Ücret (₺)")); box.addView(e)
+        AlertDialog.Builder(this).setTitle(j.routeLabel).setView(box)
+            .setPositiveButton("Kaydet") { _, _ ->
+                val price = flt(e.text.toString())?.toInt()?.takeIf { it > 0 }
+                if (price == null) { toast("Ücret yazılmadı"); return@setPositiveButton }
+                DurakStore.update(this, j.id) { it.copy(price = price) }
+                durakRepost(j.id)
+                done()
+            }.setNegativeButton("Vazgeç", null).show()
+    }
+
+    /** v0.9.87 durak modu: ücret / onay değişince açık işin telefon bildirimi güncellenir ("ücret yazılmamış" kalmasın). */
+    private fun durakRepost(id: Long) {
+        DurakStore.get(this, id)?.takeIf { it.open }?.let { DurakNotify.post(this, it) }
+    }
+
+    /** İşi bitirir (nakit / IBAN); ücret yoksa önce sorulur. Sonra özet gösterilir. */
+    private fun durakFinish(j: Durak.Job, pay: Durak.Pay) {
+        if (j.price == null) { askDurakPrice(j) { DurakStore.get(this, j.id)?.let { durakFinish(it, pay) } }; return }
+        val done = DurakStore.finish(this, j.id, pay)
+        refreshDurakNow()
+        if (done != null) showDurakSummary(done)
+    }
+
+    /** Biten (ya da iptal edilen) işin özeti; bitmiş işte ödeme şekli düzeltilebilir. */
+    private fun showDurakSummary(j: Durak.Job) {
+        if (j.status == Durak.Status.CANCELLED) {
+            AlertDialog.Builder(this).setTitle("İptal edilen iş")
+                .setMessage("${j.routeLabel}\n${durakPassengerLabel(j.phone)}").setPositiveButton("Tamam", null).show()
+            return
+        }
+        val lines = mutableListOf(
+            "Ücret: " + (j.price?.let { money(it.toDouble()) } ?: "—"),
+            "Alışa: ${km(j.pickupKm)}",
+            "Yolculuk: ${km(j.tripKm)}",
+            "Toplam: ${km(j.km)}",
+            "Yakıt: ${lt(j.liters)} · ${money(j.fuelTl)}",
+            "Net: ${money(j.net)}",
+            "Ödeme: ${payName(j.pay)}",
+        )
+        if (!j.kmKnown) lines += "\nkm ölçülemedi (vardiya kapalıydı)"
+        val b = AlertDialog.Builder(this).setTitle(j.routeLabel).setMessage(lines.joinToString("\n")).setPositiveButton("Tamam", null)
+        if (j.status == Durak.Status.DONE) b.setNeutralButton("Ödemeyi düzelt") { _, _ -> durakFixPay(j) }
+        b.show()
+    }
+
+    private fun durakFixPay(j: Durak.Job) {
+        AlertDialog.Builder(this).setTitle("Ödeme nasıl alındı?")
+            .setItems(arrayOf("Nakit", "IBAN")) { _, i ->
+                val p = if (i == 0) Durak.Pay.CASH else Durak.Pay.IBAN
+                DurakStore.setPay(this, j.id, p)
+                toast("Ödeme: ${payName(p)}")
+                refreshDurakNow()
+            }.setNegativeButton("Vazgeç", null).show()
+    }
+
+    /** Haftalık durak ücreti: "Durak" gideri (iş gideri, neti düşürür). */
+    private fun askDurakFee() {
+        val box = Kit.vbox(this).apply { setPadding(dp(20), dp(4), dp(20), 0) }
+        val e = intField(4500)
+        box.addView(label("Tutar (₺)")); box.addView(e)
+        AlertDialog.Builder(this).setTitle("Durak ücreti").setView(box)
+            .setPositiveButton("Gider yaz") { _, _ ->
+                val a = flt(e.text.toString())?.toDouble()
+                if (a == null || a <= 0) { toast("Tutar yazılmadı"); return@setPositiveButton }
+                Expenses.add(this, a, "Durak", "Haftalık durak ücreti", "elle")
+                toast("Durak ücreti ${money(a)} gider yazıldı")
+                refreshDurakNow()
+            }.setNegativeButton("Vazgeç", null).show()
+    }
+
+    /** Yolcunun adı (mesajda hitap); rehbere kaydet açıksa ve izin varsa rehbere de yazılır. */
+    private fun askDurakName(phone: String, done: () -> Unit) {
+        val box = Kit.vbox(this).apply { setPadding(dp(20), dp(4), dp(20), 0) }
+        val e = textField(DurakStore.nameOf(prefs, phone))
+        box.addView(label("Adı (örn. Ahmet Bey) · mesajda böyle hitap edilir")); box.addView(e)
+        AlertDialog.Builder(this).setTitle(Portfolio.pretty(phone)).setView(box)
+            .setPositiveButton("Kaydet") { _, _ ->
+                val name = e.text.toString().trim()
+                if (name.isEmpty()) { toast("Ad yazılmadı"); return@setPositiveButton }
+                var contact = ContactBook.nameOf(this, phone) ?: ""
+                if (contact.isEmpty() && prefs.portfolioToContacts && ContactBook.canWrite(this)) {
+                    when (val r = ContactBook.save(this, name, phone)) {
+                        is ContactBook.Result.Saved -> contact = name
+                        is ContactBook.Result.Exists -> contact = r.name
+                        else -> {}
+                    }
+                }
+                DurakStore.putName(prefs, Durak.Name(phone, name, contact))
+                Recorder.log(this, "DURAK", "Yolcu adı girildi" + if (contact.isNotEmpty()) " (rehberde)" else "")
+                toast("$name kaydedildi")
+                done()
+            }.setNegativeButton("Vazgeç", null).show()
+    }
+
+    /** Kâtip ekleme: ad + numara; rehberde kayıtlıysa rehberdeki adı da saklanır (WhatsApp başlığı o addır). */
+    private fun askDispatcher(done: () -> Unit) {
+        val box = Kit.vbox(this).apply { setPadding(dp(20), dp(4), dp(20), 0) }
+        val nameE = textField(""); val phoneE = textField("", phone = true)
+        box.addView(label("Kâtibin adı")); box.addView(nameE)
+        box.addView(label("WhatsApp numarası")); box.addView(phoneE)
+        AlertDialog.Builder(this).setTitle("Kâtip ekle").setView(box)
+            .setPositiveButton("Ekle") { _, _ ->
+                val p = Portfolio.normalize(phoneE.text.toString())
+                if (p == null) { toast("Numara geçersiz, eklenmedi"); return@setPositiveButton }
+                val contact = ContactBook.nameOf(this, p) ?: ""
+                val name = nameE.text.toString().trim().ifBlank { contact }
+                val list = Durak.putDispatcher(DurakStore.dispatchers(prefs), Durak.Dispatcher(p, name, contact))
+                prefs.durakDispatchers = Durak.encodeDispatchers(list)
+                Recorder.log(this, "DURAK", "Kâtip eklendi · toplam ${list.size}")
+                toast(if (contact.isNotBlank()) "Kâtip eklendi · rehberde \"$contact\"" else "Kâtip eklendi")
+                done()
+            }.setNegativeButton("Vazgeç", null).show()
+    }
+
+    /** Portföy > Durak yolcuları: geçmiş, WhatsApp, Ara, Adı gir. */
+    private fun durakPassengerMenu(p: Durak.Passenger) {
+        val f = SimpleDateFormat("d MMM HH:mm", tr)
+        val hist = Durak.history(DurakStore.jobs(this), p.phone).take(10).joinToString("\n") { j ->
+            "${f.format(Date(j.id))} · ${j.routeLabel}" + (j.price?.let { " · ${money(it.toDouble())}" } ?: "")
+        }
+        AlertDialog.Builder(this).setTitle(p.name.ifBlank { Portfolio.pretty(p.phone) })
+            .setMessage("${Portfolio.pretty(p.phone)}\n${p.trips} iş · toplam ${money(p.total.toDouble())}\n\n$hist")
+            .setPositiveButton("WhatsApp'ta aç") { _, _ -> openWa(p.phone, "") }
+            .setNegativeButton("Ara") { _, _ -> dial(p.phone) }
+            .setNeutralButton("Adı gir") { _, _ -> askDurakName(p.phone) { showTab(tab) } }
+            .show()
+    }
+
+    /** Ayarlar > Durak modu. */
+    private fun pageDurak(col: LinearLayout) {
+        col.addView(durakModeCard())
+
+        col.addView(section("Kâtipler"))
+        val ds = DurakStore.dispatchers(prefs)
+        if (ds.isEmpty()) col.addView(Kit.empty(this, "Kâtip eklenmedi: kâtibin işleri tanınmaz."))
+        else col.addView(Kit.group(this).apply {
+            ds.forEachIndexed { k, d ->
+                if (k > 0) addView(Kit.divider(this@MainActivity, 70f))
+                val title = d.name.ifBlank { d.contact.ifBlank { Portfolio.pretty(d.phone) } }
+                addView(Kit.row(this@MainActivity, Ico.Kind.CHAT, title,
+                    Portfolio.pretty(d.phone) + (if (d.contact.isNotBlank() && d.contact != title) " · rehberde \"${d.contact}\"" else ""),
+                    value = "Sil") {
+                    AlertDialog.Builder(this@MainActivity).setMessage("$title kâtiplerden çıkarılsın mı?")
+                        .setPositiveButton("Çıkar") { _, _ ->
+                            prefs.durakDispatchers = Durak.encodeDispatchers(DurakStore.dispatchers(prefs).filter { it.phone != d.phone })
+                            Recorder.log(this@MainActivity, "DURAK", "Kâtip çıkarıldı")
+                            showTab(3)
+                        }.setNegativeButton("Vazgeç", null).show()
+                })
+            }
+        })
+        col.addView(button("Kâtip ekle", if (ds.isEmpty()) blue else card) { askDispatcher { showTab(3) } })
+        col.addView(tv("WhatsApp'ta kâtip numarasıyla görünüyorsa numara yeter. Rehberdeki adıyla görünüyorsa ad rehberden okunur; okunamazsa kâtibin adını rehberdekiyle aynı yaz.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+
+        val preview = Kit.text(this, "", Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(dp(2), dp(8), dp(2), 0) }
+        var firstText = prefs.durakFirstMsg
+        fun updPreview() {
+            preview.text = "Örnek: " + Durak.firstMessage(firstText.ifBlank { Durak.DEFAULT_FIRST }, "Ahmet Bey",
+                prefs.durakStand.ifBlank { "Yıldız Taksi" }, prefs.durakDriver.ifBlank { "Ali" })
+        }
+
+        col.addView(section("Durak ve sen"))
+        col.addView(label("Durağın adı (örn. Turkuaz Taksi)"))
+        col.addView(textField(prefs.durakStand).also { e -> onText(e) { t -> prefs.durakStand = t; updPreview() } })
+        col.addView(label("Adın (yolcuya giden mesajda)"))
+        col.addView(textField(prefs.durakDriver).also { e -> onText(e) { t -> prefs.durakDriver = t; updPreview() } })
+
+        col.addView(section("Kâtibe onay"))
+        col.addView(sw("Ücretli işte kâtibe otomatik yaz", prefs.durakAutoAck) { prefs.durakAutoAck = it })
+        col.addView(label("Kâtibe yazılan söz"))
+        col.addView(textField(prefs.durakAckText).also { e -> onText(e) { t -> t.trim().takeIf { it.isNotEmpty() }?.let { prefs.durakAckText = it } } })
+        col.addView(tv("Ücret yazılmamış işte kâtibe yazılmaz; kartta \"İşi al\" çıkar. Güvenli modda yazılmaz.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+
+        col.addView(section("Yolcuya ilk mesaj"))
+        col.addView(tv("{hitap} yolcunun adı, {durakdan} durağın adı (\"Turkuaz Taksi'den\"), {ad} senin adın. Mesajı WhatsApp'ta Gönder'e sen basarsın.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+        col.addView(textField(prefs.durakFirstMsg).also { e -> onText(e) { t -> firstText = t; if (t.isNotBlank()) prefs.durakFirstMsg = t; updPreview() } })
+        col.addView(preview)
+        updPreview()
+
+        col.addView(section("Boşa çıkma bildirimi"))
+        col.addView(label("Varışa kaç dk kala bildirilsin (1–30)"))
+        col.addView(intField(prefs.durakFreeMin)
+            .also { e -> onText(e) { t -> t.trim().toIntOrNull()?.let { prefs.durakFreeMin = it } } })
+        col.addView(tv("3. aşamada kullanılacak.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
+
+        col.addView(section("Ödeme (IBAN)"))
+        val ibanNote = Kit.text(this, "", Ui.Type.CAPTION, Ui.MUTED).apply { setPadding(dp(2), dp(6), dp(2), 0) }
+        fun updIban(raw: String) {
+            when {
+                raw.isBlank() -> { ibanNote.text = "IBAN girilmedi: \"IBAN gönder\" çalışmaz."; ibanNote.setTextColor(Ui.MUTED) }
+                Durak.ibanOk(raw) -> { ibanNote.text = "IBAN doğru."; ibanNote.setTextColor(Ui.SUCCESS) }
+                else -> { ibanNote.text = "IBAN hatalı görünüyor (TR ile başlayan 26 hane), kontrol et."; ibanNote.setTextColor(Ui.WARNING) }
+            }
+        }
+        col.addView(label("IBAN"))
+        col.addView(textField(prefs.durakIban).also { e -> onText(e) { t -> prefs.durakIban = t; updIban(t) } })
+        col.addView(ibanNote)
+        updIban(prefs.durakIban)
+        col.addView(label("Hesap sahibi (Ad Soyad)"))
+        col.addView(textField(prefs.durakIbanName).also { e -> onText(e) { t -> prefs.durakIbanName = t } })
+
+        col.addView(section("Araç"))
+        col.addView(Kit.group(this).apply {
+            addView(Kit.row(this@MainActivity, Ico.Kind.CAR, "Araç bilgisi", prefs.carInfo.ifBlank { "Girilmedi" }) {
+                settingsPage = P.AI; showTab(3)
+            })
+        })
+        col.addView(tv("Haftalık durak ücreti Giderler'de \"Durak\" olarak ya da Durak sekmesinden yazılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+    }
+
     // ------------------------------------------------------------ güncelleme
 
     private fun checkUpdate(loud: Boolean) {
@@ -2054,6 +2582,8 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         if (intent?.action == Updater.ACTION_INSTALL) installPendingUpdate()
         if (intent?.action == UpdateWatch.ACTION_SHOW) openUpdateSection()
+        // v0.9.87 durak modu: uygulama açıkken durak bildirimine dokunuldu
+        else tabExtra(intent)?.let { showTab(it) }
     }
 
     /** Yeni sürüm bildirimine dokunuldu: Güncelleme sayfası açılır, "Güncelleme var" düğmesi gösterilir. Kurulum sürücü dokununca. */

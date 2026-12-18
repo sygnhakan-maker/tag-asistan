@@ -133,10 +133,11 @@ object CleanPlan {
      * [phase]: süren iş. [pendingAccept] / [offerVisible]: otomatik kabul sayıyor / teklif ekranda (kabul iptal edilir).
      * [inCall]: görüşme sürüyor (görüşme kapatılmaz, gerisi kapanır). [photoRunning]: selfie / araç fotoğrafı akışı.
      * [mapsNavRecent]: son 10 dk'da Haritalar'da navigasyon görüldü.
+     * [durak]: v0.9.87 durak modu: Martı'ya dokunulmaz, Meşgul adımı atlanır (gerisi aynen çalışır).
      */
     fun plan(
         phase: Tracker.Phase, pendingAccept: Boolean, offerVisible: Boolean, inCall: Boolean,
-        mapsNavRecent: Boolean, hasNotifAccess: Boolean, photoRunning: Boolean = false,
+        mapsNavRecent: Boolean, hasNotifAccess: Boolean, photoRunning: Boolean = false, durak: Boolean = false,
     ): Plan {
         val skipped = ArrayList<String>()
         if (!hasNotifAccess) skipped += "erişimle bildirim silme (bildirim erişimi yok · bildirim panelinden temizlenecek)"
@@ -153,7 +154,9 @@ object CleanPlan {
         steps += Step.HIDE_OVERLAYS
         // Meşgul yalnız Martı ana ekranındayken basılabilir: iş / teklif / fotoğraf sürerken beklenmez (5 sn kaybolmasın),
         // Martı doğrudan durmaya zorlanır
-        if (why == "iş yok" || why == "görüşme sürüyor") steps += Step.SET_BUSY
+        // v0.9.87 durak modu: Martı kullanılmıyor, Meşgul'e almak için Martı açılmaz
+        if (durak) skipped += "Martı'da Meşgul (durak modu)"
+        else if (why == "iş yok" || why == "görüşme sürüyor") steps += Step.SET_BUSY
         else skipped += "Martı'da Meşgul ($why: Martı doğrudan durdurulur)"
         steps += Step.MEDIA_PAUSE
         if (mapsNavRecent) steps += Step.CLOSE_MAPS_NAV else skipped += "Haritalar navigasyonu (son 10 dk'da görülmedi)"

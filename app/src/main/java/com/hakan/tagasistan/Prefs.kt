@@ -48,6 +48,58 @@ class Prefs(private val context: Context) {
         get() = sp.getBoolean("ledgerImported", false)
         set(v) = sp.edit().putBoolean("ledgerImported", v).apply()
 
+    // --- Durak modu (v0.9.87) ([Durak], [DurakStore])
+    /**
+     * Çalışma modu: true = Durak (kâtip WhatsApp'tan iş atar), false = Martı. Durak modunda Martı otomasyonu (kabul,
+     * rota, Martı'yı öne alma, perde) hiç çalışmaz; kazanç, gider, defter, portföy ve acil ortaktır. Modlar karışmaz.
+     */
+    var durakMode: Boolean
+        get() = sp.getBoolean("durakMode", false)
+        set(v) = sp.edit().putBoolean("durakMode", v).apply()
+    /** Kayıtlı kâtipler ([Durak.encodeDispatchers]). */
+    var durakDispatchers: String
+        get() = sp.getString("durakDispatchers", "") ?: ""
+        set(v) = sp.edit().putString("durakDispatchers", v).apply()
+    /** Durağın adı ("Turkuaz Taksi"): yolcuya ilk mesajda geçer, iş mesajının sonundaki imza olarak da atılır. */
+    var durakStand: String
+        get() = sp.getString("durakStand", "") ?: ""
+        set(v) = sp.edit().putString("durakStand", v.trim()).apply()
+    /** Sürücünün yolcuya söylediği adı ("Hakan"). */
+    var durakDriver: String
+        get() = sp.getString("durakDriver", "") ?: ""
+        set(v) = sp.edit().putString("durakDriver", v.trim()).apply()
+    /** Kâtip iş atınca otomatik "Tamamdır" (güvenli modda çalışmaz). */
+    var durakAutoAck: Boolean
+        get() = !safeMode && sp.getBoolean("durakAutoAck", true)
+        set(v) = sp.edit().putBoolean("durakAutoAck", v).apply()
+    /** Kâtibe giden onay yazısı. */
+    var durakAckText: String
+        get() = (sp.getString("durakAckText", Durak.DEFAULT_ACK) ?: "").ifBlank { Durak.DEFAULT_ACK }
+        set(v) = sp.edit().putString("durakAckText", v.trim()).apply()
+    /** Yolcuya ilk mesajın kalıbı ({hitap}, {durak}, {ad} yer tutucuları; [Durak.firstMessage]). */
+    var durakFirstMsg: String
+        get() = (sp.getString("durakFirstMsg", Durak.DEFAULT_FIRST) ?: "").ifBlank { Durak.DEFAULT_FIRST }
+        set(v) = sp.edit().putString("durakFirstMsg", v.trim()).apply()
+    /** Varışa bu kadar dakika kala kâtibe "boş" yazılır (3. aşamada kullanılır; ayarı şimdiden saklanır). */
+    var durakFreeMin: Int
+        get() = sp.getInt("durakFreeMin", 5).coerceIn(1, 30)
+        set(v) = sp.edit().putInt("durakFreeMin", v.coerceIn(1, 30)).apply()
+    /** Yolcuya gönderilen IBAN ve hesap sahibi. */
+    var durakIban: String
+        get() = sp.getString("durakIban", "") ?: ""
+        set(v) = sp.edit().putString("durakIban", Durak.formatIban(v)).apply()
+    var durakIbanName: String
+        get() = sp.getString("durakIbanName", "") ?: ""
+        set(v) = sp.edit().putString("durakIbanName", v.trim()).apply()
+    /** Durak yolcularının adları ([Durak.encodeNames]): numara → ad / rehberdeki ad. */
+    var durakNames: String
+        get() = sp.getString("durakNames", "") ?: ""
+        set(v) = sp.edit().putString("durakNames", v).apply()
+    /** Kâtipten gelen son iş dışı mesajlar ([Durak.encodeNotes]); yalnız telefonda, kayda yazılmaz. */
+    var durakNotes: String
+        get() = sp.getString("durakNotes", "") ?: ""
+        set(v) = sp.edit().putString("durakNotes", v).apply()
+
     // --- Abone portföyü (v0.9.81)
     /** Sürücünün WhatsApp numarası (yalnız rakam, ülke koduyla); QR kod bununla üretilir. Boş = girilmedi. */
     var waNumber: String

@@ -33,6 +33,7 @@ class CleanNotifListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val s = sbn ?: return
         bank(s)
+        whatsApp(s)
         val hook = onMartiMessage ?: return
         try {
             val marti = Prefs(this).matchesPackage(s.packageName)
@@ -86,6 +87,26 @@ class CleanNotifListener : NotificationListenerService() {
         } catch (_: Exception) {}
     }
 
+    /**
+     * v0.9.87 durak modu: kâtibin / yolcunun WhatsApp bildirimi erişilebilirlik olayıyla gelmezse buradan da servise
+     * verilir (yalnız durak modunda, yalnız yeni gönderim). Servis aynı mesajı iki yoldan gelse de bir kez işler
+     * (kâtip / yolcu numarası + metin ve [Durak.duplicate]); durak dışı WhatsApp mesajları buradan hiçbir yere gitmez.
+     */
+    private fun whatsApp(s: StatusBarNotification) {
+        val hook = onWhatsApp ?: return
+        try {
+            if (s.packageName !in CallGuard.WHATSAPP_PACKAGES || s.isOngoing) return
+            val n = s.notification ?: return
+            if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+            if (!Prefs(this).durakMode) return
+            val ex = n.extras ?: return
+            val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+            val text = ex.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+            if (!gate.fresh(s.key, title, text, n.`when`, n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)) return
+            hook(s.packageName, n)
+        } catch (_: Exception) {}
+    }
+
     /** Bildirim telefonda kapandıysa (okundu, silindi) perdedeki kartı da kalkar. */
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         val s = sbn ?: return
@@ -107,6 +128,9 @@ class CleanNotifListener : NotificationListenerService() {
 
         /** Erişilebilirlik servisi bağlıyken: Martı'nın talep bildirimi (başlık, metin, açma bağlantısı). */
         @Volatile var onMartiRequest: ((String, String, android.app.PendingIntent?) -> Unit)? = null
+
+        /** v0.9.87 durak modu: erişilebilirlik servisi bağlıyken WhatsApp bildirimi (paket, bildirim; yanıtla eylemi içinde). */
+        @Volatile var onWhatsApp: ((String, Notification) -> Unit)? = null
 
         /**
          * [pkg] paketinin süren (ongoing) bildirimi var mı; dinleyici bağlı değilse null (bilinmiyor). Haritalar

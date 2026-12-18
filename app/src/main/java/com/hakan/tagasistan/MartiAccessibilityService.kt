@@ -449,6 +449,8 @@ class MartiAccessibilityService : AccessibilityService() {
         CleanNotifListener.onBankMessage = { msg -> h.post { announceBank(msg); scheduleCover() } }
         // 18.12 kaydı: talep bildiriminin erişilebilirlik olayı kaçarsa bildirim erişimi yedektir (tek kez işlenir)
         CleanNotifListener.onMartiRequest = { title, text, pi -> h.post { onMartiRequest(title, text, pi, " (bildirim erişimi)") } }
+        // v0.9.87 durak modu: WhatsApp bildiriminin erişilebilirlik olayı kaçarsa bildirim erişimi yedektir (tek kez işlenir)
+        CleanNotifListener.onWhatsApp = { pkg, n -> h.post { durakFromListener(pkg, n) } }
         CoverNotices.onChange = { h.post { refreshCover() } }
         Car.watch(this)
         ringRadar = RingRadar(this,
@@ -564,12 +566,17 @@ class MartiAccessibilityService : AccessibilityService() {
                 Recorder.log(this, "VARDİYA", "Başlatıldı: aktif iş var, Martı öne alınmadı, durum değiştirilmedi")
                 return@postDelayed
             }
-            Recorder.log(this, "VARDİYA", "Başlatıldı: Martı açılıyor, Müsait'e geçiliyor")
+            Recorder.log(this, "VARDİYA", if (prefs.durakMode) "Başlatıldı (durak modu)" else "Başlatıldı: Martı açılıyor, Müsait'e geçiliyor")
             // v0.9.45: bildirim erişimi kapalıysa söylenir (talep bildirimi ve temizlik için gerekli)
             if (!CleanNotifListener.ready(this)) {
                 Recorder.log(this, "VARDİYA", "Bildirim erişimi kapalı: Ayarlar > Kurulum > Bildirim erişimi")
                 speaker?.say(ShadeClear.NO_ACCESS_SPEECH, always = true)
                 sayStatus("Bildirim erişimi kapalı · Ayarlar > Kurulum")
+            }
+            // v0.9.87 durak modu: vardiya açılınca Martı açılmaz, Müsait'e geçilmez (km sayacı yine çalışır)
+            if (prefs.durakMode) {
+                Recorder.log(this, "VARDİYA", "Durak modu: Martı açılmadı, Müsait'e geçilmedi")
+                return@postDelayed
             }
             if (!martiTop()) bringMarti()
             h.postDelayed({
@@ -616,6 +623,8 @@ class MartiAccessibilityService : AccessibilityService() {
 
     fun applyPrefs() {
         h.post {
+            // v0.9.87 durak modu: Durak'a geçilince Martı'da süren / sıradaki otomatik adımlar ve hatırlatmalar durur
+            if (::prefs.isInitialized && prefs.durakMode) stopMartiAutomation("durak modu")
             CoverTheme.load(this)
             cover?.loadBackground()
             bubble?.setTheme(prefs.bubbleTheme)
@@ -693,6 +702,9 @@ class MartiAccessibilityService : AccessibilityService() {
                 return
             }
         }
+        // v0.9.87 durak modu: WhatsApp öndeyken ekranın yapısı öğrenilir (yazısız); Martı ekranı hiç okunmaz
+        if (pkg in CallGuard.WHATSAPP_PACKAGES && prefs.durakMode) durakLearnScreen(pkg, event)
+        if (isMarti && prefs.durakMode) return
         if (!watched) return
         scheduleCover()
         if (isDialer) {
@@ -713,7 +725,7 @@ class MartiAccessibilityService : AccessibilityService() {
         // 18.12 kaydı: pencere kökü yalnız uygulama türü pencerelerde aranıyordu. Martı'nın uygulama penceresi görünmüyorsa
         // teklif için öbür tür pencerelerine (kaplama) de bakılır ([overlayOffer]); öbür her şey eskisi gibi uygulama
         // penceresinden okunur (Martı'nın kaplaması "Martı ekranda" sayılmaz).
-        val root = rootOf(pkg) ?: run { if (isMarti) overlayOffer(pkg, now); return }
+        val root = rootOf(pkg) ?: run { if (isMarti && !prefs.durakMode) overlayOffer(pkg, now); return }
         val texts = textsOf(root)
         if (texts.isEmpty()) return
         // 16.12 kaydı: Martı giriş / SMS kod ekranı: ekran satırı yerine "gizlendi", ağaç / görüntü / dokunuş yok
@@ -1055,6 +1067,8 @@ class MartiAccessibilityService : AccessibilityService() {
             scheduleCover()
             return
         }
+        // v0.9.87 durak modu: Martı bildirimleri (mesaj, iptal, rota, Meşgul, talep) işlenmez
+        if (isMarti && prefs.durakMode) return
 
         if (isMarti && MsgNotif.isMessage(title, text)) onMartiMsgNotif(title, text, "")
         // Yolcu işi iptal etti (13.12 22:51 ve 14.12 03:22 kayıtları: bildirim geldi, 11-30 sn fark edilmedi, iptal
@@ -1093,6 +1107,7 @@ class MartiAccessibilityService : AccessibilityService() {
      * işlenir. Yalnız Martı'yı görünür kılar: kabul kararı ve eşikler teklif ekranı okununca, eskisi gibi verilir.
      */
     private fun onMartiRequest(title: String, text: String, pi: android.app.PendingIntent?, via: String) {
+        if (prefs.durakMode) return   // v0.9.87 durak modu: Martı talebi işlenmez (ekran uyandırılmaz, söylenmez)
         if (!requestSeen.first(System.currentTimeMillis())) return
         if (via.isNotEmpty()) Recorder.log(this, "ASISTAN", "Talep bildirimi$via")
         resumeHalfShift("talep bildirimi")
@@ -1106,7 +1121,7 @@ class MartiAccessibilityService : AccessibilityService() {
         if (asleep) {
             cleanLog("Uykuda talep bildirimi açılmadı: Martı öne alınmadı (Martı Müsait kalmış olabilir)")
         }
-        if (Sleep.openOffer(true, Features.MARTI_AUTOMATION, prefs.openOfferNotification, true, asleep)) {
+        if (Sleep.openOffer(true, martiOn(), prefs.openOfferNotification, true, asleep)) {
             if (topPackage() == MAPS) backToMapsPending = true
             if (pi == null) {
                 Recorder.log(this, "ASISTAN", "Talep bildiriminde açma bağlantısı yok")
@@ -1164,6 +1179,7 @@ class MartiAccessibilityService : AccessibilityService() {
      * 16.12 kaydı (19:58 → 20:01): bildirim güncellemeleri erişilebilirlik olayı olarak gelmeyebiliyor.
      */
     private fun onMartiMsgNotif(title: String, text: String, via: String) {
+        if (prefs.durakMode) return   // v0.9.87 durak modu: Martı mesaj bildirimi işlenmez
         if (phase == Tracker.Phase.NONE) return
         if (!msgNotifSeen.first(title, text, System.currentTimeMillis())) return
         Recorder.log(this, "SOHBET", "Martı mesaj bildirimi$via")
@@ -1198,6 +1214,323 @@ class MartiAccessibilityService : AccessibilityService() {
         phaseActive = phase != Tracker.Phase.NONE, offerOnScreen = offerOnScreen(), pendingAccept = pendingAccept != null || pendingReject != null,
         acceptTapAt = acceptTapAt, now = System.currentTimeMillis())
 
+    // ------------------------------------------------------------------ v0.9.87: durak modu
+
+    /**
+     * v0.9.87 durak modu: Martı otomasyonunu durdurur: süren akış (arama, mesaj, rota, Martı'ya dokunma), sıradaki işler,
+     * bekleyen otomatik kabul / ret ve "Martı hâlâ Meşgul" hatırlatması. İş kaydına dokunmaz (onu [endMartiJob] kapatır).
+     */
+    private fun stopMartiAutomation(why: String) {
+        if (!::runner.isInitialized) return
+        val had = runner.busy || queue.size > 0 || pendingAccept != null || pendingReject != null || busyRemindFrom > 0L
+        if (runner.busy) runner.stop(why)
+        queue.clear()
+        cancelAccept()
+        dropReject(why)
+        endBusyRemind(why)
+        if (had) Recorder.log(this, "DURAK", "Martı otomasyonu durduruldu: $why")
+    }
+
+    /**
+     * v0.9.87 durak modu: Durak'a geçerken süren Martı işi kapatılır (durak modunda Martı ekranı okunmaz, bitişi
+     * görülemez; iş açık kalırsa ücreti kazanca yazılmaz, km'si o işe yazılmaya devam eder). Kararı sürücü verir:
+     * [cancelled] true ise iptal, değilse [fare] ile biter. Sıradaki Martı işi başlatılmaz.
+     */
+    fun endMartiJob(fare: Double?, cancelled: Boolean) {
+        h.post {
+            queued = null; queuedSet = false; queuedAddr = ""
+            stopMartiAutomation("Martı işi mod değişince kapatıldı")
+            if (phase == Tracker.Phase.NONE) return@post
+            if (cancelled) cancelJob("durak moduna geçilirken sürücü kapattı")
+            else finishJob(fare ?: tripFare, "Bitti (durak moduna geçilirken sürücü kapattı)")
+            scheduleCover()
+        }
+    }
+
+    /** Süren Martı işinde perdede okunan son ücret (yoksa işin kaydındaki). */
+    fun martiJobFare(): Double? = tripFare ?: Tracker.activeJob()?.second
+
+    /**
+     * v0.9.87 durak modu: Martı otomasyonu yalnız Martı modunda çalışır. Durak modunda Martı'ya hiç dokunulmaz (kabul,
+     * rota, öne alma, ekran okuma, perde, Müsait / Meşgul). Durak modu açılınca süren bir Martı işi varsa iş kaydı
+     * sürücü bitirene kadar durur; yalnız otomasyon çalışmaz.
+     */
+    private fun martiOn() = Features.MARTI_AUTOMATION && !(::prefs.isInitialized && prefs.durakMode)
+
+    /** v0.9.87 durak modu: WhatsApp aynı bildirimi yeniden yayınlar; kâtibin / yolcunun aynı mesajı bir kez işlenir. */
+    private val durakDedup = SubReply.Dedup()
+    private val durakTr = Locale("tr", "TR")
+    /** Kâtibe en son "Tamamdır" yazılan an (WhatsApp'ın bizim cevabımızı bildirimde göstermesi kâtip mesajı sayılmaz). */
+    private var durakAckAt = 0L
+
+    /**
+     * v0.9.87 durak modu: WhatsApp mesajı kayıtlı bir kâtipten ya da açık durak işinin yolcusundan mı? İşlendiyse true
+     * (portföyün "Yeni yazanlar"ına ve abone cevabına gitmez). Grup konuşmaları işlenmez. Kayda mesaj metni, numara ve
+     * ad yazılmaz (yalnız baş harfler).
+     */
+    private fun durakMessage(n: Notification, title: String, body: String): Boolean {
+        if (n.extras?.getBoolean("android.isGroupConversation", false) == true) return false
+        val now = System.currentTimeMillis()
+        val m = Durak.matchDispatcher(DurakStore.dispatchers(prefs), title)
+        if (m != null) {
+            if (durakDedup.fresh(m.dispatcher.phone, body, now)) durakFromDispatcher(n, m, body, now)
+            return true
+        }
+        val phone = Durak.passengerPhone(DurakStore.names(prefs), title) ?: return false
+        val job = DurakStore.open(this).lastOrNull { it.phone == phone } ?: return false
+        if (durakDedup.fresh(phone, body, now)) durakFromPassenger(job, body)
+        return true
+    }
+
+    /** v0.9.87 durak modu: bildirim dinleyicisinden gelen WhatsApp bildirimi; yalnız durak akışına verilir. */
+    private fun durakFromListener(pkg: String, n: Notification) {
+        if (!prefs.durakMode || n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        val ex = n.extras ?: return
+        val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+        val text = ex.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+        val big = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: ""
+        val sub = ex.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString() ?: ""
+        if (CallGuard.isWhatsAppIncomingCall(pkg, n.category, listOf(title, text, big, sub))) return
+        durakMessage(n, title, big.ifBlank { text })
+    }
+
+    /**
+     * v0.9.87 durak modu: kâtibin mesajı. Ne olduğuna [Durak.dispatch] karar verir: yeni iş, açık işin eksik ücreti, aynı
+     * işin tekrarı, geri alma ya da iş dışı not. Numara geçen her mesaj iş değildir ("05xx YANLIŞ ATTIM", "05xx KAÇ DK").
+     * Yeni iş kaydedilir; ücret yazılmışsa kâtibe "Tamamdır" yazılır (ayar açıksa, kâtip numarası / rehber adıyla
+     * tanındıysa ve mesajda tek iş varsa), sesli söylenir, araç kartı ve telefon bildirimi çıkar, vardiya kapalıysa açılır.
+     * Uykuda (acil temizlik sonrası) iş yalnız kaydedilir: yazılmaz, söylenmez, vardiya açılmaz.
+     * Kayda güzergâh, ad, numara, mesaj metni yazılmaz (sesin ve kartın kayıt satırı dahil).
+     */
+    private fun durakFromDispatcher(n: Notification, m: Durak.DispatcherMatch, body: String, now: Long) {
+        val d = m.dispatcher
+        val label = d.name.ifBlank { d.contact }
+        val who = CallGuard.initials(label)
+        val jobs = DurakStore.jobs(this)
+        when (val a = Durak.dispatch(jobs, body, prefs.durakStand, now)) {
+            is Durak.Action.Note -> durakDispatcherNote(body, now, who, cancel = false, target = null)
+            is Durak.Action.Cancel -> durakDispatcherNote(body, now, who, cancel = true, target = a.job)
+            is Durak.Action.Repeat ->
+                Recorder.log(this, "DURAK", "Kâtip ($who): aynı iş yeniden geldi, ikinci kez kaydedilmedi")
+            is Durak.Action.FillPrice -> durakFillPrice(n, m, a, now, who)
+            is Durak.Action.NewJobs -> durakNewJobs(n, m, a, jobs, now, label, who)
+        }
+    }
+
+    /** v0.9.87 durak modu: kâtibe "Tamamdır" yazılır mı? Yalnız numara / rehber adıyla tanınan kâtibe, ayar açıkken. */
+    private fun durakAckAllowed(m: Durak.DispatcherMatch) = prefs.durakAutoAck && m.sure
+
+    private fun durakAck(n: Notification, jobId: Long, now: Long): Durak.Job? {
+        val ok = SubIo.send(this, n, prefs.durakAckText)
+        if (ok) durakAckAt = now
+        Recorder.log(this, "DURAK", if (ok) "Kâtibe onay yazıldı" else "Kâtibe onay yazılamadı: bildirimde yanıtla eylemi yok")
+        return DurakStore.update(this, jobId) { it.copy(acked = ok, ackFailed = !ok) }
+    }
+
+    /** v0.9.87 durak modu: ücretsiz gelen açık işin ücreti sonradan geldi: yeni iş açılmaz, ücret o işe yazılır. */
+    private fun durakFillPrice(n: Notification, m: Durak.DispatcherMatch, a: Durak.Action.FillPrice, now: Long, who: String) {
+        var job = DurakStore.update(this, a.job.id) { if (it.price == null) it.copy(price = a.price) else it } ?: return
+        val quiet = prefs.sleeping || cleaning
+        Recorder.log(this, "DURAK", "Kâtip ($who): açık işin ücreti geldi · ₺${a.price}" + if (quiet) " · uykuda: yalnız kaydedildi" else "")
+        if (quiet) return
+        if (!job.acked && durakAckAllowed(m)) job = durakAck(n, job.id, now) ?: job
+        val speech = "Durak işinin ücreti geldi: ${a.price} lira" + when {
+            job.acked -> ". Kâtibe yazıldı"
+            job.ackFailed -> ". Kâtibe yazılamadı"
+            else -> ". Kâtibe yazılmadı"
+        }
+        speaker?.say(speech, chime = true)
+        CarNotify.post(this, CarNotify.ID_DURAK, "Durak işi · ${a.price} TL", important = true)
+        DurakNotify.post(this, job)
+        scheduleCover()
+    }
+
+    /** v0.9.87 durak modu: yeni iş(ler). Mesajda birden çok iş varsa hepsi kaydedilir, kâtibe kendiliğinden yazılmaz. */
+    private fun durakNewJobs(n: Notification, m: Durak.DispatcherMatch, a: Durak.Action.NewJobs, jobs: List<Durak.Job>,
+                             now: Long, label: String, who: String) {
+        val d = m.dispatcher
+        val quiet = prefs.sleeping || cleaning
+        val multi = a.total > 1
+        val created = a.jobs.mapIndexed { i, p ->
+            // Aynı anda gelen işlerin kimliği (= kabul anı) ayrı olsun
+            val job = Durak.newJob(p, label.ifBlank { Portfolio.pretty(d.phone) }, now + i, Tracker.odometerKm, Tracker.shiftStart)
+            DurakStore.add(this, job)
+            val trips = Durak.history(jobs, p.phone).size
+            Recorder.log(this, "DURAK", "Kâtipten iş ($who) · ${p.price?.let { "₺$it" } ?: "ücret yazılmamış"}" +
+                (if (trips > 0) " · eski yolcu (${trips + 1}. kez)" else "") + (if (multi) " · mesajda ${a.total} iş" else "") +
+                (if (!m.sure) " · kâtip yalnız adıyla tanındı" else "") + (if (quiet) " · uykuda: yalnız kaydedildi" else ""))
+            Triple(job, p, trips)
+        }
+        if (quiet || created.isEmpty()) return
+        var (job, p, trips) = created[0]
+        if (!multi && p.price != null && durakAckAllowed(m)) job = durakAck(n, job.id, now) ?: job
+        val shiftOpened = durakEnsureShift(created.map { it.first.id })
+        val speech = buildString {
+            if (multi) {
+                append("Mesajda ${a.total} iş var, kâtibe yazılmadı. ")
+                created.forEachIndexed { i, (j, pp, _) ->
+                    if (i > 0) append(". ")
+                    append("${i + 1}: ").append(j.routeLabel.replace(" → ", ", "))
+                    pp.price?.let { append(", $it lira") }
+                }
+                append(". İşi alacaksan ekrandan al")
+            } else {
+                append("Durak işi: ").append(job.routeLabel.replace(" → ", ", "))
+                p.price?.let { append(", $it lira") }
+                if (trips > 0) append(", ${trips + 1}. kez")
+                when {
+                    p.price == null -> append(". Ücret yazılmamış, kâtibe yazılmadı. İşi alacaksan ekrandan al")
+                    job.ackFailed -> append(". Kâtibe yazılamadı")
+                    !m.sure && !job.acked -> append(". Kâtip numarasıyla tanınmadı, kâtibe yazılmadı. İşi alacaksan ekrandan al")
+                }
+            }
+            if (shiftOpened) append(". Vardiya açıldı")
+        }
+        val prices = created.mapNotNull { it.second.price }
+        // v0.9.87 durak modu: güzergâh kâtibin mesajından kesilir (ad, adres olabilir): kayda yalnız ücret yazılır
+        val logLine = "Durak işi" + (if (multi) " ×${created.size}" else "") + " · " +
+            (if (prices.isEmpty()) "ücret yazılmamış" else prices.joinToString(", ") { "₺$it" }) + " (güzergâh kayda yazılmaz)"
+        speaker?.say(speech, chime = true, logText = logLine)
+        CarNotify.post(this, CarNotify.ID_DURAK,
+            if (multi) "Mesajda ${a.total} iş var: " + created.joinToString(" | ") { it.first.routeLabel }
+            else "Durak işi: ${job.routeLabel}" + (p.price?.let { " · $it TL" } ?: " · ücret yazılmamış"),
+            important = true, logText = logLine)
+        DurakNotify.post(this, job)
+        created.drop(1).forEach { DurakNotify.post(this, it.first) }
+        scheduleCover()
+    }
+
+    /**
+     * v0.9.87 durak modu: durak işi gelince vardiya kapalıysa açılır (km yalnız vardiya açıkken sayılır). Martı açılmaz
+     * ([onShiftStarted] durak modunda Martı'ya dokunmaz). İşin başlangıç km'si vardiya açılınca yazılır. Açıldıysa true.
+     */
+    private fun durakEnsureShift(jobIds: List<Long>): Boolean {
+        if (KeepAwakeService.running) return false
+        try {
+            val i = Intent(this, KeepAwakeService::class.java).setAction(KeepAwakeService.ACTION_START)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+        } catch (e: Exception) {
+            Recorder.log(this, "DURAK", "Vardiya açılamadı: ${e.message}")
+            return false
+        }
+        Recorder.log(this, "DURAK", "Durak işi geldi, vardiya kapalıydı: vardiya açıldı (km sayılsın)")
+        val fix = object : Runnable {
+            var tries = 0
+            override fun run() {
+                val odo = Tracker.odometerKm
+                if (odo == null) { if (++tries < 6) h.postDelayed(this, 1000); return }
+                // v0.9.87 durak modu: sayacın vardiyası da yazılır (vardiya değişince km'ler birbirinden çıkarılmaz)
+                val shift = Tracker.shiftStart
+                jobIds.forEach { id ->
+                    DurakStore.update(this@MartiAccessibilityService, id) {
+                        if (it.odoStart < 0 && it.status == Durak.Status.OPEN) it.copy(odoStart = odo, odoStartShift = shift) else it
+                    }
+                }
+            }
+        }
+        h.postDelayed(fix, 1000)
+        return true
+    }
+
+    /**
+     * v0.9.87 durak modu: kâtibin iş olmayan mesajı ("KAÇ DK", "NERDESİN", "05xx KAÇ DK"). Cevap yazılmaz; "Kâtipten son
+     * mesajlar"a eklenir ve okunur. [cancel] ("yanlış attım / iptal"): [target] açık işe işaret konur (iş kendiliğinden
+     * iptal edilmez). Mesaj metni kayda yazılmaz (gizli modda sesin kayıt satırı dahil).
+     */
+    private fun durakDispatcherNote(body: String, now: Long, who: String, cancel: Boolean, target: Durak.Job?) {
+        val text = body.trim()
+        if (text.isEmpty()) return
+        // Bizim "Tamamdır"ımız WhatsApp bildiriminde görünürse kâtibin mesajı sayılmaz
+        if (text.equals(prefs.durakAckText.trim(), true) && now - durakAckAt < 5 * 60_000) return
+        prefs.durakNotes = Durak.encodeNotes(Durak.addNote(DurakStore.notes(prefs), text, now))
+        val quiet = prefs.sleeping || cleaning
+        val spoken = "Kâtip: ${text.lowercase(durakTr).take(120)}"
+        if (cancel) {
+            val j = target
+            if (j != null) DurakStore.update(this, j.id) { it.copy(cancelHint = true) }
+            Recorder.log(this, "DURAK", "Kâtip ($who) işi geri almış olabilir: " +
+                if (j != null) "açık işe işaret kondu" else "eşleşen açık iş yok")
+            if (quiet) return
+            if (j != null) {
+                speaker?.say("Kâtip işi geri aldı olabilir, kontrol et", chime = true)
+                CarNotify.post(this, CarNotify.ID_DURAK, "Kâtip işi geri aldı olabilir, kontrol et", important = true)
+            } else speaker?.say(spoken, chime = true, logText = "Kâtip mesajı okundu (metin kayda yazılmaz)")
+            scheduleCover()
+            return
+        }
+        Recorder.log(this, "DURAK", "Kâtipten iş dışı mesaj ($who): son mesajlara eklendi")
+        if (quiet) return
+        speaker?.say(spoken, chime = true, logText = "Kâtip mesajı okundu (metin kayda yazılmaz)")
+        CarNotify.post(this, CarNotify.ID_DURAK, "Kâtipten mesaj", important = true)
+    }
+
+    /**
+     * v0.9.87 durak modu: açık durak işinin yolcusu yazdı. Cevap yazılmaz (2. aşama); işe mesaj sayısı, kısa son mesaj ve
+     * konum işareti yazılır, sesli okunur. Kayda metin yazılmaz (gizli modda sesin kayıt satırı dahil).
+     */
+    private fun durakFromPassenger(job: Durak.Job, body: String) {
+        val text = body.trim()
+        val loc = text.isNotEmpty() && (SubReply.isLocationPin(text) || SubReply.coords(text) != null || SubReply.mapsLink(text) != null)
+        DurakStore.update(this, job.id) {
+            it.copy(passengerMsgs = it.passengerMsgs + 1, passengerLoc = it.passengerLoc || loc,
+                lastPassengerMsg = if (loc) "Konum attı" else text.take(80))
+        }
+        Recorder.log(this, "DURAK", if (loc) "Yolcu konum attı" else "Yolcu yazdı")
+        if (prefs.sleeping || cleaning) return
+        speaker?.say(if (loc) "Yolcu konum attı" else if (text.isEmpty()) "Yolcu yazdı" else "Yolcu yazdı: ${text.take(120)}", chime = true,
+            logText = if (loc) "Yolcu konum attı" else "Yolcu yazdı (metin kayda yazılmaz)")
+        CarNotify.post(this, CarNotify.ID_DURAK, if (loc) "Yolcu konum attı" else "Yolcu yazdı", important = true)
+        scheduleCover()
+    }
+
+    private val durakLearnWin = HashMap<Int, Long>()
+    private val durakLearnCount = HashMap<Long, Int>()
+    private var durakOpenReadAt = 0L
+    private var durakOpenId = 0L
+
+    /**
+     * v0.9.87 durak modu (2. aşama hazırlığı): açık durak işi varken WhatsApp öndeyse ekranın yapısı kayda yazılır:
+     * sınıf adı, viewId, tıklanabilir mi (*), sınırlar. Yazı ve contentDescription YAZILMAZ. İş başına en çok 6 kez, aynı
+     * pencere için 15 sn'de bir.
+     */
+    private fun durakLearnScreen(pkg: String, event: AccessibilityEvent) {
+        if (prefs.sleeping) return
+        val now = System.currentTimeMillis()
+        val win = event.windowId
+        if (now - (durakLearnWin[win] ?: 0L) < 15_000) return
+        if (now - durakOpenReadAt > 5000) {
+            durakOpenReadAt = now
+            durakOpenId = try { DurakStore.open(this).lastOrNull()?.id ?: 0L } catch (_: Exception) { 0L }
+        }
+        val id = durakOpenId
+        if (id == 0L) return
+        val c = durakLearnCount[id] ?: 0
+        if (c >= 6) return
+        val root = rootOf(pkg) ?: return
+        if (durakLearnWin.size > 40) durakLearnWin.clear()
+        durakLearnWin[win] = now
+        durakLearnCount[id] = c + 1
+        val sb = StringBuilder()
+        val end = now + 400
+        var count = 0
+        fun walk(nd: AccessibilityNodeInfo?, depth: Int) {
+            if (nd == null || depth > 25 || count >= 120 || System.currentTimeMillis() > end) return
+            count++
+            val r = Rect()
+            nd.getBoundsInScreen(r)
+            val cls = nd.className?.toString()?.substringAfterLast('.') ?: "?"
+            val vid = nd.viewIdResourceName?.substringAfter(":id/")
+            sb.append(" | ").append(depth).append(':').append(cls)
+            if (!vid.isNullOrBlank()) sb.append('#').append(vid)
+            if (nd.isClickable) sb.append('*')
+            sb.append('[').append(r.left).append(',').append(r.top).append(',').append(r.right).append(',').append(r.bottom).append(']')
+            for (i in 0 until nd.childCount) walk(try { nd.getChild(i) } catch (_: Exception) { null }, depth + 1)
+        }
+        try { walk(root, 0) } catch (_: Exception) {}
+        Recorder.log(this, "DURAK EKRAN", "WhatsApp yapısı (${c + 1}/6 · ${event.className?.toString()?.substringAfterLast('.') ?: "?"} · " +
+            "$count öğe)$sb")
+    }
+
     /**
      * v0.9.81 abone portföyü: WhatsApp mesaj bildirimi portföydeki birinden mi, rehberde olmayan bir numaradan mı?
      * Yeni numara "Yeni yazanlar"a alınır (sürücü oradan portföye ekler). Rehberdeki başka kişiler müşteri sayılmaz.
@@ -1206,6 +1539,8 @@ class MartiAccessibilityService : AccessibilityService() {
     private fun handleWhatsAppMessage(n: Notification?, pkg: String, title: String, body: String, texts: List<String>) {
         if (n == null || n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         if (CallGuard.isWhatsAppIncomingCall(pkg, n.category, texts)) return
+        // v0.9.87 durak modu: kâtibin ve açık durak işinin yolcusunun mesajı portföye / abone cevabına gitmez
+        if (prefs.durakMode && durakMessage(n, title, body)) return
         when (val seen = PortfolioStore.onWhatsAppMessage(prefs, title, body, System.currentTimeMillis())) {
             is Portfolio.Seen.FromCustomer -> {
                 Recorder.log(this, "PORTFÖY", "WhatsApp: aboneden mesaj (${CallGuard.initials(seen.customer.name)})")
@@ -1272,7 +1607,7 @@ class MartiAccessibilityService : AccessibilityService() {
     private val subBusyTick = object : Runnable {
         override fun run() {
             val open = SubReply.decodeJob(prefs.subJob) != null && System.currentTimeMillis() < subBusyUntil
-            when (SubReply.busyAct(Features.MARTI_AUTOMATION && prefs.subBusyOnConfirm, Tracker.shiftActive, prefs.sleeping || cleaning,
+            when (SubReply.busyAct(martiOn() && prefs.subBusyOnConfirm, Tracker.shiftActive, prefs.sleeping || cleaning,
                 open, phase != Tracker.Phase.NONE, runner.busy)) {
                 SubReply.BusyAct.NOW -> { Recorder.log(this@MartiAccessibilityService, "PORTFÖY", "Abone işi onaylı: Martı Meşgul'e alınıyor"); prefs.subBusySet = true; startSetAvailable(false) }
                 SubReply.BusyAct.WAIT -> h.postDelayed(this, 4000)
@@ -1288,7 +1623,7 @@ class MartiAccessibilityService : AccessibilityService() {
     fun subJobEnded(why: String) {
         h.removeCallbacks(subBusyTick)
         h.removeCallbacks(subExpireTick)
-        val go = SubReply.availableAfter(Features.MARTI_AUTOMATION && prefs.subBusyOnConfirm, prefs.subBusySet, Tracker.shiftActive,
+        val go = SubReply.availableAfter(martiOn() && prefs.subBusyOnConfirm, prefs.subBusySet, Tracker.shiftActive,
             prefs.sleeping || cleaning, phase != Tracker.Phase.NONE)
         prefs.subBusySet = false
         Recorder.log(this, "PORTFÖY", "Abone işi bitti ($why): " + if (go) "Martı Müsait'e alınıyor" else "Martı durumuna dokunulmadı")
@@ -1547,7 +1882,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Otomatik kabulün yapılmama sebebi (kabul edilecekse null). Kurallar Ayarlar > Kabul'den; tek yer. */
     private fun autoWhy(v: Verdict, queuedNow: Boolean, multiStop: Boolean): String? = when {
-        !Features.MARTI_AUTOMATION || !prefs.autoAccept -> "kapalı"
+        !martiOn() || !prefs.autoAccept -> "kapalı"
         !KeepAwakeService.running -> "vardiya kapalı"
         else -> AutoAccept.reject(v, prefs.autoRules, queuedNow, multiStop,
             // 18.12 kaydı: süresi dolmuş ama sürücünün kapatmadığı abone işi de otomatik kabulü durdurur
@@ -1738,7 +2073,7 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun rejectInput(v: Verdict, queuedNow: Boolean, multiStop: Boolean, now: Long) = AutoReject.In(
-        enabled = prefs.autoReject, automation = Features.MARTI_AUTOMATION,
+        enabled = prefs.autoReject, automation = martiOn(),
         shiftRunning = KeepAwakeService.running, sleeping = prefs.sleeping, cleaning = cleaning,
         phaseNone = phase == Tracker.Phase.NONE, queued = queuedNow, multiStop = multiStop, level = v.level,
         // Otomatik kabul ayarı kapalı olsa da kurallardan hesaplanır: yalnız "zarar iş" sebebi reddedilir
@@ -1843,7 +2178,7 @@ class MartiAccessibilityService : AccessibilityService() {
         // 17.12 incelemesi: sürücünün ret kurulduktan sonraki Martı dokunuşu da durdurur ([AutoReject.tapStop])
         val setAt = rejectSetAt
         fun stopNow(): String? = AutoReject.tapStop(AutoReject.Tap(
-            enabled = Features.MARTI_AUTOMATION && prefs.autoReject, selfDisabled = rejectSelfOff,
+            enabled = martiOn() && prefs.autoReject, selfDisabled = rejectSelfOff,
             shiftRunning = KeepAwakeService.running, sleeping = prefs.sleeping, cleaning = cleaning,
             phaseNone = phase == Tracker.Phase.NONE,
             acceptTapped = acceptTapKey == expectedKey && System.currentTimeMillis() - acceptTapAt < OfferLost.TAP_FRESH_MS,
@@ -2490,7 +2825,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val last = job.stop == 0
         Recorder.log(this, "YOLCULUK", "$n. durak onaylandı · sıradaki: " + if (last) "son varış" else "${job.stop}. durak")
         speaker?.say("$n. durak tamam. " + if (last) "Son varışa gidiyoruz." else "Sıradaki ${job.stop}. durak.")
-        if (!Features.MARTI_AUTOMATION || !prefs.autoRoute) return
+        if (!martiOn() || !prefs.autoRoute) return
         // Panel yeni bacağa geçsin diye kısa bir an beklenir
         h.postDelayed({ if (phase == Tracker.Phase.DROPOFF) enqueue(JobQueue.Kind.ROUTE, "durak sonrası", front = true) }, 800)
     }
@@ -2554,7 +2889,7 @@ class MartiAccessibilityService : AccessibilityService() {
         finishRemindDone = false; finishRemindCarDone = false; dropNearSeenAt = 0L; dropCarLostAt = 0L; dropCarWas = null; dropLegFrom = 0L
         Recorder.tree(this, root, pkg, "varis_asamasi")
         bubble?.setMode(Bubble.Mode.BUSY)
-        if (Features.MARTI_AUTOMATION && prefs.autoRoute) startDropRoute()
+        if (martiOn() && prefs.autoRoute) startDropRoute()
         scheduleCover()
     }
 
@@ -3047,7 +3382,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private fun closeFinishedScreenLater() {
         h.postDelayed({
-            if (phase != Tracker.Phase.NONE || runner.busy) return@postDelayed
+            if (phase != Tracker.Phase.NONE || runner.busy || !martiOn()) return@postDelayed   // v0.9.87 durak modu: Martı'ya dokunulmaz
             val root = martiRoot() ?: return@postDelayed
             if (MartiScreen.isFinished(textsOf(root))) closeFinished(root)
         }, 5000)
@@ -3151,7 +3486,7 @@ class MartiAccessibilityService : AccessibilityService() {
     }
 
     private fun liveLine(now: Long): CoverLive.Line? {
-        if (!Features.MARTI_AUTOMATION || phase == Tracker.Phase.NONE) return null
+        if (!martiOn() || phase == Tracker.Phase.NONE) return null
         val run = queue.running
         val step = run?.let { CoverLive.stepOf(it.kind) }
         val done = HashSet(liveDone)
@@ -3273,6 +3608,8 @@ class MartiAccessibilityService : AccessibilityService() {
         interrupt: Boolean = true,
     ): Boolean {
         if (phase == Tracker.Phase.NONE) return false
+        // v0.9.87 durak modu: Martı işine yeni otomatik adım eklenmez
+        if (!martiOn()) { queueLog("Durak modu: eklenmedi: $kind ($why)"); return false }
         val t = JobQueue.Task(kind, text, chip, why, byDriver, System.currentTimeMillis(), askedAt)
         // Sürücünün perdeden istediği iş bekletilmez: süren sıra işi yarıda kesilir (silinmez, başa geri konur),
         // sürücünün işi onun da önüne geçer.
@@ -3325,6 +3662,8 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Boştaysak sıradaki işi başlatır. */
     private fun pump() {
         if (phase == Tracker.Phase.NONE) { queue.clear(); return }
+        // v0.9.87 durak modu: durak modunda Martı işinin adımları (arama, mesaj, rota) başlatılmaz
+        if (!martiOn()) { if (queue.size > 0) queue.clear(); return }
         if (cleaning) return
         // İptal onaylandı: Martı işi kapatana kadar (birkaç sn) yeni iş başlatılmaz
         // (15.12 01:02 ve 01:04 kayıtları: iptal biter bitmez yarım kalan rota yeniden başladı, Haritalar öne geldi)
@@ -3390,6 +3729,8 @@ class MartiAccessibilityService : AccessibilityService() {
     /** İş sürerken saniyede bir: cevap bekleme süresi, yaklaşma, sıradaki iş. */
     private fun onJobTick() {
         val now = System.currentTimeMillis()
+        // v0.9.87 durak modu: Martı işinin saniyelik adımları (cevap bekleme → arama, yaklaşma, Haritalar) çalışmaz
+        if (!martiOn()) return
         trackDriverChat(now)
         if (panelChat.expire(now)) scheduleCover()
         // Martı'yı sürücü kendi öne aldı mı (asistan az önce öne almadıysa): Haritalar hemen geri çekilmez
@@ -3464,7 +3805,7 @@ class MartiAccessibilityService : AccessibilityService() {
      * rotayla kendi uğraşmıyorken: asistanın kendi kapattığı / açtığı rota sürücünün işi sayılmaz.
      */
     private fun canHandOver(now: Long): Boolean {
-        if (!Features.MARTI_AUTOMATION || runner.isRunning(FLOW_ROUTE) || queue.has(JobQueue.Kind.ROUTE)) return false
+        if (!martiOn() || runner.isRunning(FLOW_ROUTE) || queue.has(JobQueue.Kind.ROUTE)) return false
         return when (phase) {
             // Adresteyim'den sonra (ve kod girilirken Martı varış rotasını kendi açarken) bekleyen adım yoktur
             Tracker.Phase.PICKUP -> !arrived && !arriveStarted && !job.nearDone && now - maxOf(codeFullAt, codeSubmittedAt) > 120_000
@@ -3515,7 +3856,7 @@ class MartiAccessibilityService : AccessibilityService() {
      */
     private fun keepMapsFront(now: Long) {
         // 16.12 kaydı: Adresteyim mesafeyi bekliyorken de Haritalar önde durmalı (mesafe yalnız oradan okunuyor)
-        if (!Features.MARTI_AUTOMATION || !restOnMaps() || !restOnCover() || (job.nearDone && !job.arriveWait)) return
+        if (!martiOn() || !restOnMaps() || !restOnCover() || (job.nearDone && !job.arriveWait)) return
         // İptal ediliyor (sebep listesi ya da Martı'nın iptal ekranı): Haritalar öne çekilmez (15.12 18:01 kaydı:
         // perdeden İşi iptal et'e basıldı, yarım saniye sonra Haritalar Martı'nın önüne alındı, iptal elle bitirildi)
         if (cancelPicking() || now - cancelScreenAt < 60_000) return
@@ -3538,7 +3879,7 @@ class MartiAccessibilityService : AccessibilityService() {
      * önizlemeye dönerse sürücü bir kez uyarılır (gizli modda tonla, araç kartıyla). Başla'ya asistan basmaz.
      */
     private fun checkNavLost(now: Long) {
-        if (!Features.MARTI_AUTOMATION) return
+        if (!martiOn()) return
         // Haritalar arkadaysa önizlemenin sürdüğü bilinmez: sayaç sıfırlanır
         if (topPackage() != MAPS) { mapsPreviewSince = 0L; return }
         val active = (phase == Tracker.Phase.PICKUP && !arrived && !arriveStarted) || phase == Tracker.Phase.DROPOFF
@@ -3648,7 +3989,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val eta = PickupEta.pick(v?.etaMin, legMin, legFromQueue, now - jobFlowAt < 3 * 60_000)
         // 17.12 kaydı (inceleme): rota sürücüye bırakılınca kabul haberi rotasız gider; doğrulanmış navigasyon olmadan
         // yaklaşma kısayolu (otomatik Adresteyim) açılmaz.
-        if (allowNear && Features.MARTI_AUTOMATION && !routeOwner.manual && AutoCall.nearAtStart(v?.km, eta, prefs.arriveMeters)) {
+        if (allowNear && martiOn() && !routeOwner.manual && AutoCall.nearAtStart(v?.km, eta, prefs.arriveMeters)) {
             nearReached("Başlangıçta yolcu zaten yakın (" + (v?.km?.let { "${(it * 1000).roundToInt()} m" } ?: "?") +
                 (eta?.let { " · $it dk" } ?: "") + ", eşik ${prefs.arriveMeters.roundToInt()} m): kabul mesajı yerine yaklaşma akışı",
                 v?.km?.let { it * 1000 })
@@ -3670,7 +4011,7 @@ class MartiAccessibilityService : AccessibilityService() {
      */
     private fun checkNear(now: Long) {
         if (job.nearDone) { checkArrive(now); return }
-        if (arrived || arriveStarted || job.navAt == 0L || !Features.MARTI_AUTOMATION) return
+        if (arrived || arriveStarted || job.navAt == 0L || !martiOn()) return
         // Rota sürücüdeyken Haritalar'ın mesafesi başka bir hedefe ait olabilir
         if (routeOwner.manual) return
         val km = Nav.freshKm(job.navAt + 3000, now, 20_000) ?: return
@@ -3690,7 +4031,7 @@ class MartiAccessibilityService : AccessibilityService() {
             if (statusNote == ArriveBlind.STATUS) sayStatus("")
             return
         }
-        if (!Features.MARTI_AUTOMATION || routeOwner.manual) return
+        if (!martiOn() || routeOwner.manual) return
         val m = (if (job.navAt > 0L) Nav.freshKm(job.navAt + 3000, now, 20_000) else null)?.takeIf { it > 0.0 }?.let { it * 1000 }
         // Görüşme ekranı öndeyken Haritalar okunamaz: sürücü telefondayken "okunamıyor" sayacı işlemez
         if (m != null || inCall()) job.arriveReadAt = now
@@ -3745,7 +4086,7 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Yolcuya yaklaşıldı (işte bir kez): mesaj → Adresteyim → cevap gelmezse arama. */
     /** [meters]: Haritalar'dan okunan gerçek kalan mesafe (okunamadıysa null), yaklaşma mesajına yazılır. */
     private fun nearReached(why: String, meters: Double? = null) {
-        if (job.nearDone || arrived || arriveStarted || !Features.MARTI_AUTOMATION || routeOwner.manual) return
+        if (job.nearDone || arrived || arriveStarted || !martiOn() || routeOwner.manual) return
         job.nearDone = true
         Recorder.log(this, "YOLCULUK", why)
         // Yaklaşma ayrı bir aşamadır: kabulde kapatılan arama buradaki aramayı engellemez. Ama sürücü bu alışta yolcuyla
@@ -3786,7 +4127,7 @@ class MartiAccessibilityService : AccessibilityService() {
         liveDone.clear(); liveSince = 0L; liveFlash = ""
         legFromQueue = fromQueue
         prevPassengerKey = prevPassenger
-        if (!Features.MARTI_AUTOMATION) return
+        if (!martiOn()) return
         // v0.9.26: yolcuya haber (mesaj / arama) navigasyon başlayınca verilir, bkz. [navConfirmed]. Başla'ya sürücü basar;
         // navigasyon başlamazsa mesaj gitmez.
         if (prefs.autoRoute) enqueue(JobQueue.Kind.ROUTE, "kabul")
@@ -3859,7 +4200,7 @@ class MartiAccessibilityService : AccessibilityService() {
         }
         Recorder.log(this, "YOLCULUK", "Yolcu konumu değiştirdi, yol tarifi yeniden alınacak")
         speaker?.say("Yolcu konumu değiştirdi. Rota yenileniyor.")
-        if (!Features.MARTI_AUTOMATION || !prefs.autoRoute) return
+        if (!martiOn() || !prefs.autoRoute) return
         if (phase == Tracker.Phase.PICKUP) { job.navAt = 0L; job.nearDone = arrived; job.arriveWait = false }
         // 17.12 kaydı (23:26:36): sayaç önceki akıştan 1'de kalmıştı, yeni akışın ilk uyuşmazlığı "2. kez" sayıldı ve
         // rota yeniden denenmeden bırakıldı. Konum değişince yeni rota baştan sayılır.
@@ -5685,6 +6026,8 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Zil izi görüldü: koşullar uygunsa Martı öne getirilir (teklif perdeye / iş kartına düşer). */
     private fun ringBring(why: String) {
+        // v0.9.87 durak modu: Martı zili Martı'yı öne getirmez
+        if (prefs.durakMode) return
         val now = System.currentTimeMillis()
         val top = martiTop()
         val ok = RingSense.shouldBring(
@@ -5728,7 +6071,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     private val bgTick = object : Runnable {
         override fun run() {
-            if (!KeepAwakeService.running || !Features.MARTI_AUTOMATION) { bgWatching = false; bgAwaySince = 0L; return }
+            if (!KeepAwakeService.running || !martiOn()) { bgWatching = false; bgAwaySince = 0L; return }
             try { bgCheck(System.currentTimeMillis()) } catch (_: Exception) {}
             h.postDelayed(this, BackOffer.TICK_MS)
         }
@@ -5736,7 +6079,7 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Vardiya sürerken saniyede bir yoklama başlatır (vardiya kapanınca kendiliğinden durur). */
     private fun bgWatchStart() {
-        if (bgWatching || !Features.MARTI_AUTOMATION) return
+        if (bgWatching || !martiOn()) return
         bgWatching = true
         h.postDelayed(bgTick, BackOffer.TICK_MS)
     }
@@ -5919,8 +6262,9 @@ class MartiAccessibilityService : AccessibilityService() {
     private val busyRemindTick = object : Runnable {
         override fun run() {
             h.removeCallbacks(this)
-            val stop = BusyRemind.stop(available, phase == Tracker.Phase.NONE, busyByDriverAt, Tracker.shiftActive,
-                prefs.sleeping, cleaning, selfieAbortAt > 0L)
+            // v0.9.87 durak modu: Martı kullanılmıyor; "hâlâ Meşgul" hatırlatması susar
+            val stop = if (prefs.durakMode) "durak modu" else BusyRemind.stop(available, phase == Tracker.Phase.NONE, busyByDriverAt,
+                Tracker.shiftActive, prefs.sleeping, cleaning, selfieAbortAt > 0L)
             if (stop != null) {
                 if (statusNote == BusyRemind.NOTE) sayStatus("")
                 if (busyReminds > 0) Recorder.log(this@MartiAccessibilityService, "ASISTAN", "Meşgul hatırlatması bitti: $stop")
@@ -5964,6 +6308,11 @@ class MartiAccessibilityService : AccessibilityService() {
 
     /** Perdeden Meşgul / Müsait. */
     private fun startSetAvailable(target: Boolean, retry: Boolean = false) {
+        // v0.9.87 durak modu: Martı'da Müsait / Meşgul'e dokunulmaz
+        if (prefs.durakMode) {
+            Recorder.log(this, "DURAK", "Durak modu: Martı durumu değiştirilmedi (${if (target) "Müsait" else "Meşgul"})")
+            return
+        }
         // v0.9.43 hızlı temizlik: temizlik sürerken / uykuda (gecikmeyle kurulmuş) durum değişikliği yapılmaz
         if (cleaning || prefs.sleeping) {
             cleanLog("Durum değişikliği yapılmadı (${if (target) "Müsait" else "Meşgul"}): temizlik / uyku sürüyor")
@@ -6175,6 +6524,11 @@ class MartiAccessibilityService : AccessibilityService() {
         // adımları (Meşgul için Martı, navigasyon için Haritalar) hariç
         if (!Sleep.allowed(Sleep.Act.LAUNCH, prefs.sleeping, cleanLaunch)) {
             cleanLog("Uykuda $name öne alınmadı")
+            return
+        }
+        // v0.9.87 durak modu: Martı öne alınmaz (temizliğin kendi adımı hariç; durak modunda o adım da planda yok)
+        if (p == prefs.martiPackage && prefs.durakMode && !cleanLaunch) {
+            Recorder.log(this, "ASISTAN", "Durak modu: $name öne alınmadı")
             return
         }
         val i = packageManager.getLaunchIntentForPackage(p) ?: run {
@@ -6399,7 +6753,10 @@ class MartiAccessibilityService : AccessibilityService() {
         coverDueAt = 0L
         val c = cover ?: return
         val now = System.currentTimeMillis()
-        if (Features.MARTI_AUTOMATION && KeepAwakeService.running) tidyWatch(now)
+        if (martiOn() && KeepAwakeService.running) tidyWatch(now)
+        // v0.9.87 durak modu: bitmiş / iptal edilmiş işin telefon bildirimi kalkar (10 sn'de bir, bildirim varken)
+        // (Martı modunda da: Durak sekmesinden kapatılan işin bildirimi kalmasın)
+        DurakNotify.sync(this)
         val top = topPackage()
         val shift = KeepAwakeService.running
         // v0.9.12: perde tek kurala bağlı. Asistanın kullandığı her ekranın üstünde durur: Martı, Haritalar, telefon /
@@ -6417,7 +6774,7 @@ class MartiAccessibilityService : AccessibilityService() {
         val idleBlocked = prefs.bubble && phase == Tracker.Phase.NONE && (offerOnCard || !coverIdleOk)
         // v0.9.43 hızlı temizlik: temizlik sürerken, uykuda ve hafif temizlikten sonra perde / baloncuk gizli kalır
         val hiddenByClean = cleaning || prefs.sleeping
-        val want = Features.MARTI_AUTOMATION && prefs.cover && shift && !hiddenByClean &&
+        val want = martiOn() && prefs.cover && shift && !hiddenByClean &&
             now >= peekUntil && now >= coverSuppressUntil && !martiNeedsUser && topOk && !idleBlocked &&
             // 17.12 kaydı: selfie isteğinden sonra Martı ana ekranı görülene kadar (en çok 60 sn) perde kameraya inmez
             !LivenessSelfie.holdsCover(photoSeenAt, photoLeftAt, prefs.matchesPackage(top), now) &&
@@ -7064,6 +7421,14 @@ class MartiAccessibilityService : AccessibilityService() {
             scheduleCover()
             return
         }
+        // v0.9.87 durak modu: baloncuk Martı'yı değil uygulamayı açar (Durak sekmesi)
+        if (prefs.durakMode) {
+            Recorder.log(this, "DURAK", "Baloncuk: uygulama açılıyor")
+            startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_DURAK)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            h.postDelayed({ refreshCover() }, 400)
+            return
+        }
         // Perde kapalıysa geri getir: Martı öne, perde iner
         peekUntil = 0L
         userMapsAt = 0L
@@ -7134,6 +7499,7 @@ class MartiAccessibilityService : AccessibilityService() {
             phase = phase, pendingAccept = pendingAccept != null || pendingReject != null, offerVisible = offerNow,
             inCall = cleanInCall(), mapsNavRecent = lastMapsNavAt > 0L && now - lastMapsNavAt < 10 * 60_000,
             hasNotifAccess = CleanNotifListener.ready(this),
+            durak = prefs.durakMode,   // v0.9.87 durak modu: Martı'da Meşgul adımı yok
         )
     }
 
@@ -7399,6 +7765,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 CleanPlan.Step.CLOSE_MAPS_NAV -> cleanCloseMaps(g, next)
                 CleanPlan.Step.CANCEL_OWN_NOTIFS -> {
                     CarNotify.cancelAll(this); UpdateWatch.cancel(this)
+                    DurakNotify.cancelAll(this)   // v0.9.87 durak modu: kendi durak işi bildirimimiz de silinir
                     cleanLog("Asistanın araç kartları ve sürüm bildirimi silindi")
                     next()
                 }
@@ -8009,6 +8376,7 @@ class MartiAccessibilityService : AccessibilityService() {
         CleanNotifListener.onMartiMessage = null
         CleanNotifListener.onBankMessage = null
         CleanNotifListener.onMartiRequest = null
+        CleanNotifListener.onWhatsApp = null
         CoverNotices.onChange = null
         callGuard?.stop()
         bubble?.hide()

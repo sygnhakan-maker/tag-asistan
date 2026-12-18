@@ -30,6 +30,8 @@ class Speaker(
     private val main = Handler(Looper.getMainLooper())
     private var ready = false
     private var pending: Pair<String, (() -> Unit)?>? = null
+    /** v0.9.87 durak modu: bekleyen sözün kayda yazılacak hâli ([say] logText). */
+    private var pendingLog: String? = null
     private val callbacks = HashMap<String, () -> Unit>()
     var voiceInfo: String = "hazırlanıyor"
         private set
@@ -112,7 +114,7 @@ class Speaker(
             override fun onStop(utteranceId: String?, interrupted: Boolean) { fire(utteranceId) }
         })
         ready = true
-        pending?.let { say(it.first, it.second, always = true) }
+        pending?.let { say(it.first, it.second, always = true, logText = pendingLog) }
         pending = null
     }
 
@@ -135,28 +137,35 @@ class Speaker(
     fun say(
         text: String, onDone: (() -> Unit)? = null, always: Boolean = false, chime: Boolean = false,
         tone: Tones.Kind = Tones.Kind.NOTIFY,
+        /**
+         * v0.9.87 durak modu: kayda yazılacak hâli. Söz mesaj metni / ad / numara taşıyorsa (kâtibin, yolcunun mesajı)
+         * çağıran kayda yalnız bunu yazdırır; null ise söz olduğu gibi yazılır (eski davranış).
+         */
+        logText: String? = null,
     ) {
+        val logged = logText ?: text
         // v0.9.43 hızlı temizlik: uykuda ya da temizliğin hemen ardından (bekleyen gecikmeli konuşmalar) susulur.
         // Tek nokta burası: servisteki bütün say çağrıları buradan geçer.
         val asleep = !Sleep.allowed(Sleep.Act.SPEAK, muted())
         if (asleep || System.currentTimeMillis() < silentUntil) {
-            Recorder.log(appCtx, "TEMİZLİK", (if (asleep) "Uykuda söylenmedi: " else "Temizlik sonrası söylenmedi: ") + text)
+            Recorder.log(appCtx, "TEMİZLİK", (if (asleep) "Uykuda söylenmedi: " else "Temizlik sonrası söylenmedi: ") + logged)
             onDone?.let { main.post(it) }
             return
         }
         if (!always && quiet()) {
             lastQuiet = text
             if (chime) {
-                Recorder.log(appCtx, "SES", "Sessiz mod (${tone.label} sesi): $text")
+                Recorder.log(appCtx, "SES", "Sessiz mod (${tone.label} sesi): $logged")
                 Tones.play(appCtx, tone, 1, onDone)
             } else {
-                Recorder.log(appCtx, "SES", "Sessiz mod (sessiz): $text")
+                Recorder.log(appCtx, "SES", "Sessiz mod (sessiz): $logged")
                 onDone?.let { main.post(it) }
             }
             return
         }
         if (!ready) {
             pending = text to onDone
+            pendingLog = logText
             if (onDone != null) main.postDelayed({ if (!ready) onDone() }, 3000)
             return
         }

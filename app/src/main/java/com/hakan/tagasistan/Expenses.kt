@@ -15,7 +15,8 @@ import org.json.JSONObject
  * harcamalar (karttan yakalanan market vb.) ödenenlerde görünür ama neti düşürmez ([isBusiness]).
  */
 object Expenses {
-    val CATEGORIES = listOf("Yemek", "Kahve", "Market", "Otopark", "Köprü/Otoyol", "Yakıt", "Martı", "Transfer", "Diğer")
+    // v0.9.87 durak modu: "Durak" = haftalık durak ücreti (elle girilir, iş gideri sayılır)
+    val CATEGORIES = listOf("Yemek", "Kahve", "Market", "Otopark", "Köprü/Otoyol", "Yakıt", "Martı", "Durak", "Transfer", "Diğer")
 
     private val rules: List<Pair<String, List<String>>> = listOf(
         "Martı" to listOf("MARTI"),
@@ -171,6 +172,29 @@ object Expenses {
         }
         if (!found) Tracker.activeJob()?.let { (acc, fare) -> if (acc == job && fare != null) tip = Earnings.tipOf(fare, amount) }
         return tip
+    }
+
+    /**
+     * v0.9.87 durak modu: yolcu IBAN'a parayı sürücü "IBAN'a attı"ya basmadan önce attıysa gelen para o an hiçbir işle
+     * eşleşmemişti (durak işinin kaydı yoktu, [Tracker] durak işini bilmez). İş kaydedilince [from]–[now] arasında gelen,
+     * henüz bir işe bağlanmamış ve tutarı uyan ([LateTransfer.flexFits]) para bu işe bağlanır, bahşiş yazılır.
+     * Bağlanan (tutar, bahşiş) ya da null.
+     */
+    fun matchLateTransfer(ctx: Context, job: Long, owed: Double, from: Long, now: Long): Pair<Double, Double>? {
+        if (owed <= 0) return null
+        val pays = Store.readAll(ctx, PAYMENTS)
+        if (pays.any { it.optLong("job") == job }) return null
+        val used = pays.map { it.optLong("t") }.toSet()
+        val incomes = Store.readAll(ctx, INCOME)
+        val pick = Durak.pickTransfer(incomes.map { it.optLong("t") to it.optDouble("amount", 0.0) }, used, owed, from, now)
+            ?: return null
+        val inc = incomes.firstOrNull { it.optLong("t") == pick.first }
+        Store.append(ctx, PAYMENTS, JSONObject().put("t", pick.first).put("amount", pick.second)
+            .put("job", job).put("from", inc?.optString("from", "") ?: ""))
+        val tip = markPaid(ctx, job, pick.second)
+        Recorder.log(ctx, "PARA GELDİ", "₺${pick.second} · ${timeOf(pick.first)}'de gelen para ${timeOf(job)} durak işine bağlandı (havale)" +
+            (if (tip > 0) " · bahşiş ₺$tip" else ""))
+        return pick.second to tip
     }
 
     /** İş kaydedilirken: bu işe daha önce eşleşmiş havale varsa (tutar, bahşiş); yoksa null. */

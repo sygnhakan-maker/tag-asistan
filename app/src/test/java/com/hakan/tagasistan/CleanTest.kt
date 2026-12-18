@@ -115,8 +115,20 @@ class CleanTest {
 
     private fun plan(
         phase: Tracker.Phase = Tracker.Phase.NONE, pending: Boolean = false, offer: Boolean = false,
-        inCall: Boolean = false, nav: Boolean = false, notif: Boolean = true, photo: Boolean = false,
-    ) = CleanPlan.plan(phase, pending, offer, inCall, nav, notif, photo)
+        inCall: Boolean = false, nav: Boolean = false, notif: Boolean = true, photo: Boolean = false, durak: Boolean = false,
+    ) = CleanPlan.plan(phase, pending, offer, inCall, nav, notif, photo, durak)
+
+    /** v0.9.87 durak modu: Meşgul adımı (Martı'yı açar) atlanır; bildirimler, durmaya zorla ve Mola yine çalışır. */
+    @Test fun durakModundaMesgulAtlanir() {
+        for (p in listOf(plan(durak = true), plan(inCall = true, durak = true))) {
+            assertFalse(S.SET_BUSY in p.steps)
+            assertTrue(p.skipped.any { it.contains("durak modu") })
+            assertTrue(S.CANCEL_OWN_NOTIFS in p.steps && S.FORCE_STOP in p.steps && S.CLEAR_SHADE in p.steps)
+            assertEquals(S.STOP_SHIFT, p.steps.last())
+        }
+        // Martı modunda değişmedi
+        assertTrue(S.SET_BUSY in plan().steps)
+    }
 
     /** 17.12 sürücü isteği: hafif mod yok; teklif, iş, görüşme, fotoğraf sürerken de her şey kapanır. */
     @Test fun herDurumdaHerSeyKapanir() {

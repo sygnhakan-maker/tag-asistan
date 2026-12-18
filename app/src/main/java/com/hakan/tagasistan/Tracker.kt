@@ -36,6 +36,11 @@ object Tracker {
 
     val shiftActive: Boolean get() = shiftStart > 0L
     val shiftKm: Double get() = emptyKm + pickupKm + tripKm
+    /**
+     * v0.9.87 durak modu: vardiyadaki bütün GPS km'si (Martı'da Meşgul iken sayılan [personalKm] dahil). İki an arasındaki
+     * farkı bir durak işinin km'sidir; vardiya kapalıysa null (GPS yalnız vardiyada çalışır).
+     */
+    val odometerKm: Double? get() = if (shiftActive) emptyKm + pickupKm + tripKm + personalKm else null
 
     // --- aktif iş
     private var job: JSONObject? = null

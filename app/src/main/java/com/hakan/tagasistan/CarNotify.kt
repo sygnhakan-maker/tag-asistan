@@ -37,6 +37,8 @@ object CarNotify {
     const val ID_CHAT = 504
     /** 18.12 kaydı: reddedilen arama kartı (teklif / iş kartının üstüne yazmasın diye ayrı). */
     const val ID_CALL = 505
+    /** v0.9.87 durak modu: kâtipten gelen iş, kâtibin / yolcunun mesajı. */
+    const val ID_DURAK = 506
 
     const val ACTION_REPLY = "com.hakan.tagasistan.ARAC_CEVAP"
     const val ACTION_READ = "com.hakan.tagasistan.ARAC_OKUNDU"
@@ -56,8 +58,9 @@ object CarNotify {
     /**
      * Araç ekranına kart gönderir. [important] = öne çıksın (üstte belirme); değilse aynı kart sessizce güncellenir.
      * [force]: araç bağlı görünmese de gönder (deneme düğmesi).
+     * [logText]: v0.9.87 durak modu: kayda yazılacak hâli (kart mesajdan alınmış yazı / ad taşıyorsa); null ise kartın yazısı.
      */
-    fun post(ctx: Context, id: Int, text: String, important: Boolean = false, force: Boolean = false) {
+    fun post(ctx: Context, id: Int, text: String, important: Boolean = false, force: Boolean = false, logText: String? = null) {
         // Bağlantı okunamadıysa (null) da gönderilir: yalnız kesin bağlı değilken telefon kalabalık edilmez
         if (!force && Car.connected == false) return
         // v0.9.43 hızlı temizlik: uykuda (temizlik modu) araç kartı gönderilmez (deneme düğmesi hariç)
@@ -68,7 +71,7 @@ object CarNotify {
         // v0.9.25 ve öncesinin ikinci (araç biçimi) bildirimi kalmışsa temizlenir
         try { NotificationManagerCompat.from(ctx).cancel(id + 100) } catch (_: Exception) {}
         send(ctx, id, text, important)
-        Recorder.log(ctx, "ARAÇ", "Kart gönderildi (tek kart, ${LIFE_MS / 1000} sn, bağlantı: ${Car.label()}): $text")
+        Recorder.log(ctx, "ARAÇ", "Kart gönderildi (tek kart, ${LIFE_MS / 1000} sn, bağlantı: ${Car.label()}): ${logText ?: text}")
     }
 
     private fun send(ctx: Context, id: Int, text: String, important: Boolean) {
@@ -127,7 +130,7 @@ object CarNotify {
     }
 
     /** Hızlı temizlik: asistanın bütün araç kartları (eski ikinci biçim dahil) silinir. */
-    fun cancelAll(ctx: Context) = listOf(ID_TEST, ID_PAY, ID_JOB, ID_CHAT, ID_CALL).forEach { cancel(ctx, it) }
+    fun cancelAll(ctx: Context) = listOf(ID_TEST, ID_PAY, ID_JOB, ID_CHAT, ID_CALL, ID_DURAK).forEach { cancel(ctx, it) }
 
     fun cancel(ctx: Context, id: Int) {
         try { NotificationManagerCompat.from(ctx).cancel(id); NotificationManagerCompat.from(ctx).cancel(id + 100) } catch (_: Exception) {}
