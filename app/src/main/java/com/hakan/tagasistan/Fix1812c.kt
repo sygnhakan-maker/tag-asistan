@@ -13,8 +13,11 @@ package com.hakan.tagasistan
 object RouteTiming {
     /** Adım motorunun yoklama aralığı, yalnız rota akışı sürerken (öbür akışlar [FlowRunner.STEP_MS] = 400 ms). */
     const val STEP_MS = 180L
-    /** İlgili ekran olayı gelince adım hemen yoklanır; art arda olaylarda en az bu kadar ara verilir. */
-    const val POKE_MIN_MS = 60L
+    /**
+     * İlgili ekran olayı gelince adım hemen yoklanır; art arda olaylarda son yoklamanın bitişinden en az bu kadar ara
+     * verilir (inceleme: 60 ms'ydi ve yoklamanın başından sayılıyordu; Haritalar çizerken yoklamalar art arda biniyordu).
+     */
+    const val POKE_MIN_MS = 150L
     /** "Yolculuk paneli" kesintisiz görünmeli (eski: 700 ms). Doğru yolcu denetimi ([sheetOk]) aynı. */
     const val SHEET_SETTLE_MS = 300L
     /** Navigasyon ekranı kesintisiz görünmeli (eski: 1500 ms). */
@@ -36,6 +39,45 @@ object RouteTiming {
     const val CLEAN_SETTLE_MS = 400L
     /** Ekran okuma kısıtı: paket başına ([ScanGate]). */
     const val SCAN_MS = 400L
+}
+
+/**
+ * 18.12 kaydı (inceleme): sürücü perdedeki mesaj panelinden kendi yazdıysa otomatik mesajlar araya girmez. Sohbet
+ * ekranına dokunuşla aynı kurallar: kabul mesajı bu işte hiç gitmez, yaklaşma / adres mesajı [QUIET_MS] boyunca gitmez,
+ * yolcunun sorusuna hazırlanan cevap (soru sürücünün mesajından önceyse) gitmez. Sürücünün kendi mesajı etkilenmez.
+ */
+object DriverWrote {
+    const val QUIET_MS = 3 * 60_000L
+
+    /** [wroteAt]: panelden son gönderim (yoksa 0); [jobFlowAt]: bu işin akışının başladığı an. */
+    fun allows(why: String, wroteAt: Long, jobFlowAt: Long, now: Long): Boolean = when {
+        wroteAt <= 0L || wroteAt <= jobFlowAt -> true
+        why == "kabul" -> false
+        why == "yaklaşma" || why == "adres" -> now - wroteAt > QUIET_MS
+        else -> true
+    }
+
+    /** Yolcu [askedAt] anında sordu, sürücü sonra kendi yazdı: hazırlanan otomatik cevap bayat. */
+    fun replyStale(askedAt: Long, wroteAt: Long): Boolean = wroteAt > 0L && wroteAt > askedAt
+}
+
+/** Rota uyuşmazlığı yeniden deneme hakkından sayılır mı: kapatma turu atlanan ilk alıştaki sayılmaz (eski ekran olabilir). */
+object RouteRetryCount {
+    fun counts(skippedClose: Boolean, redo: Boolean): Boolean = redo || !skippedClose
+}
+
+/** Asistanın Geri tuşu: perde penceresi odaktayken ([coverFocused]) basılmaz (tuş perdeye gider, paneli kapatır). */
+object BackKey {
+    fun held(coverFocused: Boolean): Boolean = coverFocused
+}
+
+/** Rota akışı sürerken hangi ekran olayı adımı hemen yoklatır ([RouteTiming.POKE_MIN_MS]). */
+object RoutePoke {
+    fun wants(marti: Boolean, maps: Boolean, windowState: Boolean, content: Boolean): Boolean = when {
+        marti -> windowState || content
+        maps -> windowState
+        else -> false
+    }
 }
 
 /**
@@ -151,7 +193,27 @@ object BackOffer {
         val sinceBringMs: Long,
         /** Asistan Martı'yı öne almıştı, sürücü [BOUNCE_WINDOW_MS] içinde yeniden başka uygulamaya geçti. */
         val bounced: Boolean,
+        /** Üstte sistem ekranı var: Ayarlar, uygulama kurulumu, izin penceresi, dosya / resim seçici ([isSystemScreen]). */
+        val systemScreen: Boolean = false,
+        /** Güncelleme kurulumu için sürücünün Otomatik Engelleyici'yi kapatması bekleniyor ([Updater.waitingForBlocker]). */
+        val updating: Boolean = false,
+        /** Sürücü perdeden Haritalar'a kendi geçti ve hâlâ orada ([USER_MAPS_MS] içinde). */
+        val userMaps: Boolean = false,
     )
+
+    /** Sürücü perdeden Haritalar'a kendi geçtiyse bu kadar süre Martı öne alınmaz (perdenin kendi penceresiyle aynı). */
+    const val USER_MAPS_MS = 3 * 60_000L
+
+    /**
+     * 18.12 kaydı (inceleme): Sağlık ekranının açtırdığı Ayarlar, güncelleme kurulum ekranı ve izin pencereleri 5 sn sonra
+     * Martı'nın arkasında kalıyordu; sürücünün başlattığı iş yarıda kesiliyordu. Bu ekranlar üstteyken Martı öne alınmaz.
+     */
+    fun isSystemScreen(pkg: String?): Boolean {
+        val p = pkg?.lowercase() ?: return false
+        return SYSTEM_PARTS.any { p.contains(it) }
+    }
+    private val SYSTEM_PARTS = listOf("settings", "packageinstaller", "permissioncontroller", "documentsui", "photopicker",
+        "providers.media", "com.samsung.android.lool", "securitycenter", "devicecare")
 
     fun delayMs(sec: Int): Long = sec.coerceIn(MIN_SEC, MAX_SEC) * 1000L
 
@@ -168,6 +230,9 @@ object BackOffer {
         i.mapsNav -> "Haritalar navigasyonu sürüyor"
         i.sheetOpen -> "perdede panel açık"
         i.ownScreen -> "asistanın ekranı açık"
+        i.systemScreen -> "sistem ekranı açık (ayarlar / kurulum / izin)"
+        i.updating -> "güncelleme kurulumu bekleniyor"
+        i.userMaps -> "sürücü Haritalar'a kendi geçti"
         i.locked -> "ekran kilitli"
         i.martiBusy -> "Martı sürücüyü bekliyor / teklif ekranda"
         else -> null

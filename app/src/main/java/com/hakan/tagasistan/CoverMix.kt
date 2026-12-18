@@ -662,6 +662,8 @@ class CoverMix(
             job && s.caption.contains("Yolcuya", true) -> "●  İş sürüyor · yolcuya"
             else -> "●  " + s.caption
         }
+        // Süs işareti (● ◐ ○) sesli okunmaz
+        pillTv.contentDescription = pillTv.text.toString().trimStart('●', '◐', '○', ' ')
         pillTv.setTextColor(if (quiet) QUIET else soft)
         drawLive(s.live, s.liveRetry, job, quiet)
 

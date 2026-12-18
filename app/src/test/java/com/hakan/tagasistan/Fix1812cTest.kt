@@ -89,12 +89,12 @@ class Fix1812cRouteSpeedTest {
         now += 10
         r.poke(RouteTiming.POKE_MIN_MS)   // çok erken: yoklanmaz
         assertEquals(1, checks)
-        now += 100
+        now += RouteTiming.POKE_MIN_MS
         r.poke(RouteTiming.POKE_MIN_MS)
         assertEquals(2, checks)
         // Akış bekletiliyorsa (görüşme) olay adımı yürütmez
         r.paused = { true }
-        now += 100
+        now += RouteTiming.POKE_MIN_MS
         r.poke(RouteTiming.POKE_MIN_MS)
         assertEquals(2, checks)
         // Akış yokken sessiz

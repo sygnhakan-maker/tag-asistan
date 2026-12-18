@@ -119,9 +119,15 @@ object Reports {
         if (ls > 0L && le >= ls && spans.none { it.start == ls }) spans += Earnings.Span(ls, le, WorkDay.lastExpFrom(ctx))
         val open = WorkDay.start(ctx)
         if (open > 0L) spans += Earnings.Span(open, Long.MAX_VALUE, WorkDay.expFrom(ctx))
-        val pending = if (open <= 0L && le > 0L && f.expenses.any { it.t > le && it.category != Earnings.FUEL_CAT }) le + 1 else 0L
+        // 18.12 kaydı: gün kapalıyken karttan yakalanan kişisel harcama (market, giden transfer) "sıradaki gün"ü başlatıp
+        // son günün sonucunu ekrandan siliyordu (₺0, 0 iş). Yalnız neti etkileyen gider (iş gideri; yakıt alımı değil) başlatır.
+        val pending = if (pendingOpens(open, le, f.expenses)) le + 1 else 0L
         return Earnings.Book(now, shifts, f.jobs, f.transfers, f.incoming, f.expenses, Prefs(ctx).fuel, spans, pending)
     }
+
+    /** Gün kapalıyken ([open] yok) son kapanıştan ([lastEnd]) sonra neti etkileyen gider var mı: "sıradaki gün" açılır. */
+    fun pendingOpens(open: Long, lastEnd: Long, expenses: List<Earnings.Expense>): Boolean =
+        open <= 0L && lastEnd > 0L && expenses.any { it.t > lastEnd && it.business && it.category != Earnings.FUEL_CAT }
 
     /**
      * [from] gününden başlayarak [days] günün hesabı (grafik için), tek okumayla. Sütunlar çalışma gününe göredir:

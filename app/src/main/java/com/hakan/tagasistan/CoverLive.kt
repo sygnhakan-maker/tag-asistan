@@ -48,7 +48,16 @@ object CoverLive {
         val running: Step? = null, val runningSince: Long = 0L, val acted: Boolean = false, val paused: Boolean = false,
         val done: Set<Step> = emptySet(), val pending: List<Step> = emptyList(), val closed: Boolean = false,
         val flash: String = "", val flashUntil: Long = 0L,
+        /** Çalışan adımın olağan bekleme payı (ms; bilinmiyorsa 0) ve adımın yeniden denenip denenmediği ([stuckAfter]). */
+        val budgetMs: Long = 0L, val retried: Boolean = false,
     )
+
+    /**
+     * 18.12 kaydı (inceleme): takılma sınırı her adımda 8 sn'ydi; beklemesi tasarım gereği uzun adımlar (Haritalar rotayı
+     * açsın, önceki yolcu iniyor, otomatik Adresteyim) "takıldı" görünüyor, "Yeniden dene" çalışan akışı baştan
+     * başlatıyordu. Adım kendi payı içindeyse takılı sayılmaz; payı aştıysa ya da yeniden deneniyorsa [STUCK_MS].
+     */
+    fun stuckAfter(budgetMs: Long, retried: Boolean): Long = if (retried) STUCK_MS else maxOf(STUCK_MS, budgetMs)
 
     /** Perdenin çizeceği satır. [count]: "2 / 4". [retry]: takılan adım (yeniden denenecek). [flash]: kısa not (boş: yok). */
     data class Line(
@@ -73,7 +82,7 @@ object CoverLive {
         val flash = if (i.flash.isNotBlank() && now < i.flashUntil) i.flash else ""
         val run = i.running
         if (run != null) {
-            val stuck = !i.acted && !i.paused && i.runningSince > 0L && now - i.runningSince >= STUCK_MS
+            val stuck = !i.acted && !i.paused && i.runningSince > 0L && now - i.runningSince >= stuckAfter(i.budgetMs, i.retried)
             val marks = all.map { s ->
                 when {
                     s == run -> if (stuck) Mark.STUCK else Mark.ACTIVE

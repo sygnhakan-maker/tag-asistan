@@ -61,6 +61,7 @@ class FlowRunner(
     private var tickSeq = 0
     private var lastDelay = STEP_MS
     private var lastTickAt = 0L
+    private var lastTickEnd = 0L
 
     /**
      * 18.12 kaydı (kabul → navigasyon 17-26 sn): adımlar 400 ms'de bir yoklanıyordu. Akışa göre yoklama aralığı
@@ -99,6 +100,19 @@ class FlowRunner(
     val step: String? get() = flow?.steps?.getOrNull(idx)?.name
     var stepSince = 0L
         private set
+    /**
+     * 18.12 kaydı (inceleme): "takıldı" ölçüsü tek adımda 8 sn'ydi; beklemesi tasarım gereği uzun adımlar (Haritalar
+     * rotayı açsın 45 sn, otomatik Adresteyim 120 sn) takılmış görünüyor, "Yeniden dene" çalışan akışı baştan başlatıyordu.
+     * [stepBudgetMs]: şu anki adımın ilk denemedeki olağan bekleme payı (hazır + oturma + sonuç). [stepRetried]: adım bir
+     * kez tutmadı, yeniden deneniyor (pay dolmadan da takılmış sayılabilir).
+     */
+    val stepBudgetMs: Long get() = flow?.steps?.getOrNull(idx)?.let { it.readyMs + it.settleMs + it.doneMs } ?: 0L
+    var stepRetried = false
+        private set
+    /** Son yoklamanın sürdüğü süre (ms) ve yavaş yoklama bildirimi (ekran okuması uzadıysa kayda yazılsın). */
+    var lastTickMs = 0L
+        private set
+    var onSlowTick: (flow: String, step: String, ms: Long) -> Unit = { _, _, _ -> }
     val busy: Boolean get() = flow != null
     fun isRunning(name: String) = flow?.name == name
 
@@ -151,6 +165,7 @@ class FlowRunner(
         triesLeft = s.tries
         stageStart = clock()
         stepSince = stageStart
+        stepRetried = idx in unblocked
         schedule(0)
     }
 
@@ -164,11 +179,13 @@ class FlowRunner(
 
     /**
      * İlgili ekran olayı geldi: sıradaki yoklama beklenmeden şimdi yapılır (18.12 kaydı). Akış yoksa, bekletiliyorsa,
-     * yoklama zaten sürüyorsa ya da son yoklamadan [minGapMs] geçmediyse bir şey yapmaz.
+     * yoklama zaten sürüyorsa ya da son yoklamanın BİTİŞİNDEN [minGapMs] geçmediyse bir şey yapmaz.
+     * 18.12 kaydı (inceleme): ara yoklamanın başından sayılıyordu; yoklama (ekran ağacı okuması) aradan uzun sürünce
+     * olaylar yoklamaları art arda bindiriyor, ana iş parçacığı doluyordu.
      */
     fun poke(minGapMs: Long = 0L) {
         val f = flow ?: return
-        if (ticking || clock() - lastTickAt < minGapMs) return
+        if (ticking || clock() - maxOf(lastTickAt, lastTickEnd) < minGapMs) return
         if (try { paused(f) } catch (_: Exception) { true }) return
         tickSeq++   // bekleyen yoklama düşer; tick() yenisini kurar
         tick()
@@ -178,7 +195,14 @@ class FlowRunner(
         if (ticking) return
         ticking = true
         tickNo++
-        try { tickBody() } finally { ticking = false }
+        val t0 = clock()
+        val f = flow; val s = step
+        try { tickBody() } finally {
+            ticking = false
+            lastTickEnd = clock()
+            lastTickMs = lastTickEnd - t0
+            if (lastTickMs >= SLOW_TICK_MS && f != null) try { onSlowTick(f.name, s ?: "?", lastTickMs) } catch (_: Exception) {}
+        }
     }
 
     private fun tickBody() {
@@ -219,6 +243,7 @@ class FlowRunner(
                 } else if (now - stageStart > s.doneMs) {
                     if (triesLeft > 0 && s.ready()) {
                         log("Adım tekrar: ${s.name}")
+                        stepRetried = true
                         s.act()
                         stageStart = now
                         triesLeft--
@@ -262,5 +287,7 @@ class FlowRunner(
 
     companion object {
         const val STEP_MS = 400L
+        /** Tek yoklama bu kadar sürdüyse yavaş sayılır ([onSlowTick]). */
+        const val SLOW_TICK_MS = 150L
     }
 }

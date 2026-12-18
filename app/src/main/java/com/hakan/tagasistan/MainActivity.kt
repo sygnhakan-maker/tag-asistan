@@ -1718,15 +1718,16 @@ class MainActivity : Activity() {
     private fun pageCover(col: LinearLayout) {
         if (Features.MARTI_AUTOMATION) {
             col.addView(section("Perde"))
-            col.addView(tv("Vardiya açıkken Martı'nın ve arama ekranının üstünü kilit ekranı gibi görünen bir ekranla örter. Kabul, yol tarifi, arama, kod ve bitir perdeden yapılır. Yukarı kaydırınca Martı görünür, yana kaydırınca Haritalar açılır; baloncuğa dokununca perde geri gelir. Selfie ve araç fotoğrafı ekranında perde kalkar, çekim senin.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+            col.addView(tv("Vardiya açıkken Martı'nın ve arama ekranının üstünü kilit ekranı gibi görünen bir ekranla örter. Kabul, yol tarifi, mesaj, arama, kod ve bitir perdeden yapılır. Sağ üstteki Geri Martı'yı gösterir, yana kaydırınca Haritalar açılır; baloncuğa dokununca perde geri gelir. Selfie ve araç fotoğrafı ekranında perde kalkar, çekim senin.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
             col.addView(sw("Perde modu", prefs.cover) {
                 prefs.cover = it; MartiAccessibilityService.instance?.applyPrefs()
             })
             // v0.9.72 görünüm: yalnız iki mod, Normal (varsayılan) / Gizli (kilit ekranı gibi)
             col.addView(section("Görünüm"))
             col.addView(styleChooser())
+            col.addView(tv("Görünüm yalnız perdedeki Gizle / Göster düğmesiyle değişir ve seçim kalıcıdır; buradan değiştirilmez.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
             if (prefs.coverStyle == "karisim") {
-                col.addView(tv("Normal perdede her şey kendi adıyla yazılır: sol üstte Acil, sağ üstte Geri, ortada saat; beklerken Bugün net, Günlük hedef, Saatlik net ve Çevrim içi kutuları; teklifte net kazanç ve ₺/km; iş sürerken iş kartı (aşama, kalan süre, yolcuya ve yolculuk km'si, tutar, net). Telefona gelen bildirimler ve yolcunun mesajı kart olarak üstte görünür; bildirime dokununca kalkar. En altta büyük ana düğme ve yuvarlak kısayollar; \"Gizle\" Gizli moda geçer ve seçim kalıcıdır, seyrek eylemler (iptal, geri al) \"Diğer\"de. Telefon bildirimleri uygulama başına tek satırdır; yolcu araçtayken yalnız sayısı yazar. Kod ve selfie kendi ekranında açılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
+                col.addView(tv("Normal perdede her şey kendi adıyla yazılır: sol üstte Acil, sağ üstte Geri, saatin yanında çift halka (günlük hedef ve saatlik tempo, ortasında günün neti); beklerken altında hedefe kalan ve İş · Brüt · Net · Net/saat şeridi, iş sürerken ve yolcu araçtayken halka küçülür, yanında iş, brüt ve hedefe kalan yazar; teklifte net kazanç ve ₺/km; iş sürerken yolculuk kartı ve üstünde canlı durum satırı (yolcuya yazılıyor, harita açılıyor, yolcu aranıyor; adım takılırsa Yeniden dene). Kısayollar: Yol tarifi, Mesaj (yazışmayı perdede açar, yazıp gönderebilirsin), QR ve abone işinde İşi bitir. Telefona gelen bildirimler ve yolcunun mesajı kart olarak üstte görünür; bildirime dokununca kalkar. En altta büyük ana düğme ve yuvarlak kısayollar; \"Gizle\" Gizli moda geçer ve seçim kalıcıdır, seyrek eylemler (iptal, geri al) \"Diğer\"de. Telefon bildirimleri uygulama başına tek satırdır; yolcu araçtayken yalnız sayısı yazar. Kod ve selfie kendi ekranında açılır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
             }
             if (prefs.coverStyle == "gizli") {
                 col.addView(tv("Gizli modda perde telefonun kilit ekranı gibi durur. Yanındaki yolcu sıradan araçlar ve bildirimler görür; sen aynı bilgiyi okursun. Teklif \"fiyat alarmı\" olarak gelir: AL = Kabul et, GEÇ = Reddet. Acil sol üstte, Geri sağ üstte. \"Göster\" normal görünüme döner ve seçim kalıcıdır; perde kendiliğinden mod değiştirmez. \"Diğer\" o anki işin öteki düğmelerini aynı görünümde açar. İptal sebebi, kod ve selfie kendi ekranında açılır, bitince Gizli'ye dönülür.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
@@ -1750,7 +1751,7 @@ class MainActivity : Activity() {
         })
         col.addView(label("Baloncuk teması"))
         col.addView(themeChooser())
-        col.addView(tv("Halka, yazı ve düğme renkleri her temada aynıdır (yeşil kârlı, amber makul, kırmızı zarar); yalnız zemin değişir. Gizlilik görünümünde baloncukta tutar yazmaz.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
+        col.addView(tv("Halka, yazı ve düğme renkleri her temada aynıdır (yeşil kârlı, amber makul, kırmızı zarar); yalnız zemin değişir. Baloncukta günün neti ve brütü ₺ işareti olmadan yazar; Gizli görünümde de görünür.", 12f, false, dim).apply { setPadding(0, dp(6), 0, 0) })
         // v0.9.43 hızlı temizlik
         col.addView(section("Hızlı temizlik"))
         col.addView(sw("Üç dokunuşla hızlı temizlik (baloncuk ya da perdedeki saat)", prefs.quickClean) { prefs.quickClean = it })
@@ -1769,16 +1770,9 @@ class MainActivity : Activity() {
                 addView(Kit.text(this@MainActivity, (if (on) "✓ " else "") + name, Ui.Type.STRONG, if (on) Ui.SUCCESS else Ui.FG).apply {
                     gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0)
                 })
-                isClickable = true
-                contentDescription = "Perde görünümü: $name"
-                setOnClickListener {
-                    if (prefs.coverStyle != key) {
-                        prefs.coverStyle = key
-                        Recorder.log(this@MainActivity, "PERDE", "Görünüm seçildi: $name")
-                        MartiAccessibilityService.instance?.applyPrefs()
-                        showTab(3)
-                    }
-                }
+                // 18.12 kaydı (inceleme): mod Ayarlar'dan da değişiyordu; yanlış dokunuş perdeyi öbür görünüme çeviriyordu.
+                // Seçici yalnız bilgi verir: mod perdedeki Gizle / Göster ile değişir ([Cover.togglePrivacy]).
+                contentDescription = "Perde görünümü: $name" + (if (on) ", seçili" else "") + " · perdedeki Gizle / Göster ile değişir"
             }
             addView(tile, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 topMargin = dp(8); if (i > 0) marginStart = dp(12)

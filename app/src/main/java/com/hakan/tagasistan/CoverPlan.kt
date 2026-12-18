@@ -12,6 +12,9 @@ import kotlin.math.abs
  * başlayan dokunuş yok sayılır.
  */
 object CoverPlan {
+    /** Normal katmanın çizeceği günün özeti: seçili mod Gizli ise (zorunlu ekran) kazanç gösterilmez. */
+    fun <T> forcedDay(style: String, day: T?): T? = if (style == "gizli") null else day
+
     enum class Swipe { NONE, MAPS }
 
     /** Haritalar için en az yatay yol (dp). */

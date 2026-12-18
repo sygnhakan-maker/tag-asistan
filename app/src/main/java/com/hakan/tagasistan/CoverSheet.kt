@@ -163,7 +163,8 @@ class CoverSheet(
         background = GradientDrawable().apply { setColor(Color.argb(77, 0, 0, 0)); cornerRadius = dpf(28f); setStroke(dp(1), Color.argb(41, 255, 255, 255)) }
         setPadding(dp(18), 0, dp(18), 0)
         gravity = Gravity.CENTER_VERTICAL
-        contentDescription = "Mesaj yaz"
+        // 18.12 kaydı (inceleme): contentDescription yazılan metnin yerine okunuyordu (TalkBack hep "Mesaj yaz" diyordu);
+        // etiket ipucundan ([hint]) gelir, yazılan metin okunur
         // Perde penceresi odak almaz: yazı alanına dokununca klavye için odak istenir
         setOnTouchListener { v, e ->
             if (e.actionMasked == MotionEvent.ACTION_UP && !typing) { v.performClick(); startTyping() }

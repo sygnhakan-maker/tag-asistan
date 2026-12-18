@@ -259,6 +259,12 @@ class Bubble(
             c.drawArc(rect, 0f, 360f, false, ring)
             val look = BubbleFace.look(decided, mode == Mode.BUSY, progress, mode.color, CoverTheme.accent, CoverTheme.accent2, Ui.SUCCESS)
             val sweep = 360f * look.sweep
+            if (look.halo) {
+                // Taban ışığı: tam çevre, soluk; ilerleme yayı ve kendi ışığı bunun üstüne çizilir
+                arc(c, BubbleFace.GLOW_OUT_DP, look.glowColor, (BubbleFace.glowAlpha(breathLevel, outer = true) * BubbleFace.HALO_SHARE).toInt(), 360f)
+                arc(c, BubbleFace.GLOW_IN_DP, look.glowColor, (BubbleFace.glowAlpha(breathLevel, outer = false) * BubbleFace.HALO_SHARE).toInt(), 360f)
+                arc(c, BubbleFace.RING_DP, look.glowColor, BubbleFace.HALO_RING_ALPHA, 360f)
+            }
             if (look.glow) {
                 arc(c, BubbleFace.GLOW_OUT_DP, look.glowColor, BubbleFace.glowAlpha(breathLevel, outer = true), sweep)
                 arc(c, BubbleFace.GLOW_IN_DP, look.glowColor, BubbleFace.glowAlpha(breathLevel, outer = false), sweep)
@@ -1002,7 +1008,16 @@ object BubbleFace {
     }
 
     /** Halkanın çizimi: [sweep] 0..1, [glow] ışık kopyaları çizilsin mi, [alpha] asıl yayın saydamlığı. */
-    data class Look(val sweep: Float, val color: Int, val alpha: Int, val glow: Boolean, val glowColor: Int)
+    /**
+     * [halo]: ilerlemeden bağımsız, tam çevre soluk taban ışığı (beklerken). 18.12 kaydı (inceleme): ilerleme sıfırken ya da
+     * hedef yokken (vardiya başı, net eksi) halka da nefes de yoktu; neon halka tam baloncuğun boşta beklediği anda görünmüyordu.
+     */
+    data class Look(val sweep: Float, val color: Int, val alpha: Int, val glow: Boolean, val glowColor: Int, val halo: Boolean = false)
+
+    /** Taban ışığının ilerleme ışığına oranı (soluk kalsın: ilerleme yayı üstünde okunur). */
+    const val HALO_SHARE = 0.45f
+    /** Taban ışığının altındaki ince tam halkanın saydamlığı (0..255). */
+    const val HALO_RING_ALPHA = 84
 
     /**
      * Karar anında (kârlı / makul / zarar) halka dolu ve karar renginde. Beklerken ilerleme yayı tema vurgusunda ve ışıklı;
@@ -1010,11 +1025,11 @@ object BubbleFace {
      */
     fun look(decided: Boolean, busy: Boolean, progress: Float?, decidedColor: Int, accent: Int, accent2: Int, success: Int): Look {
         if (decided) return Look(1f, decidedColor, 255, false, decidedColor)
-        val p = progress?.coerceIn(0f, 1f) ?: return Look(0f, accent2, 0, false, accent)
+        val p = progress?.coerceIn(0f, 1f) ?: return Look(0f, accent2, 0, false, accent, halo = !busy)
         val full = p >= 1f
         val main = if (full) success else accent2
         val halo = if (full) success else accent
-        return if (busy) Look(p, main, 115, false, halo) else Look(p, main, 255, p > 0f, halo)
+        return if (busy) Look(p, main, 115, false, halo) else Look(p, main, 255, p > 0f, halo, halo = true)
     }
 
     /** Nefes neden duruyor; null: nefes alır. Kayda da bu söz yazılır. */
@@ -1025,7 +1040,7 @@ object BubbleFace {
         expanded -> "iş kartı açık"
         decided -> "teklif kararı gösteriliyor"
         busy -> "iş sürüyor"
-        progress == null || progress <= 0f -> "ilerleme yok"
+        // 18.12 kaydı (inceleme): ilerleme yokken de taban ışığı nefes alır ([Look.halo])
         !animations -> "sistem animasyonları kapalı"
         else -> null
     }

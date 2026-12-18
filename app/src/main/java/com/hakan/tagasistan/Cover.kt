@@ -1809,7 +1809,9 @@ class Cover(
             (style == "karisim" || (style == "gizli" && !privacy.supports(s)))
         if (want) {
             mix.setAcil(quickWanted)
-            mix.render(s, dayNow(), lastTone, CoverNotices.groups(System.currentTimeMillis()))
+            // 18.12 kaydı (inceleme): Gizli seçiliyken zorunlu ekranda (iptal sebebi) kazanç halkası ve rakamları açılıyordu;
+            // seçili mod Gizli ise bu ekran kazançsız çizilir
+            mix.render(s, CoverPlan.forcedDay(style, dayNow()), lastTone, CoverNotices.groups(System.currentTimeMillis()))
         }
         if (want == mixOn) return
         mixOn = want
@@ -1902,6 +1904,8 @@ class Cover(
     }
 
     val sheetMode: CoverSheet.Mode get() = sheets.mode
+    /** Perde penceresi klavye için odakta (mesaj yazılıyor): Geri tuşu alttaki uygulamaya değil perdeye gider. */
+    val holdsFocus: Boolean get() = winFocus && isShown
     internal val sheetsForTest: CoverSheet get() = sheets
 
     private val root: FrameLayout = object : FrameLayout(ctx) {
@@ -2739,6 +2743,8 @@ class Cover(
         mainCard.visibility = View.GONE
         chatBox.visibility = View.GONE
         todayStrip.visibility = View.GONE
+        // 18.12 kaydı (inceleme): kod girilirken (yolcu yanında) başlıktaki "bugün net" tutarı Gizli modda da açık kalıyordu
+        todayHeadTv.visibility = View.GONE
         extraCard.visibility = View.GONE
         Recorder.log(ctx, "PERDE", "Kod kartı açıldı · yazışma ve Bugün şeridi gizlendi")
         dock.visibility = View.GONE

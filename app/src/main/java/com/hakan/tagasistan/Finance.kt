@@ -38,8 +38,15 @@ object Finance {
         val balance: Double? = null,
     ) {
         /** Halka için 0–1 (hedef yoksa null). */
-        val progress: Float? get() = if (target > 0) (net / target).toFloat().coerceIn(0f, 1f) else null
+        val progress: Float? get() = when {
+            target <= 0 -> null
+            remaining <= 0.0 -> 1f   // 18.12 kaydı: hedef tam liraya tutulduysa halka da dolu
+            else -> (net / target).toFloat().coerceIn(0f, 1f)
+        }
     }
+
+    /** Hedefe kalan bu tutarın altındaysa hedef tutulmuş sayılır (ekranda tam lira yazar). */
+    const val TARGET_SLACK = 0.5
 
     /** Görüntüyü eskiten dosyalar: kazanç kayıtları + hesap defteri. */
     private val FILES = Reports.FINANCE_FILES + Ledger.FILE
@@ -50,7 +57,9 @@ object Finance {
     /** [t]: günün tablosu; [target]: günlük net hedef (0: yok); [plannedHours]: olağan çalışma süresi. Saf hesap. */
     fun dayOf(t: Earnings.Totals, target: Double, plannedHours: Double = DEFAULT_HOURS): Day {
         val has = target > 0
-        val remaining = if (has) (target - t.net).coerceAtLeast(0.0) else 0.0
+        // 18.12 kaydı: karşılaştırma kuruşlu, gösterim tam liraydı; hedefe 40 kuruş kala ekranda "hedefe ₺0 · ~1 iş" ve
+        // %99 yazıyor, halka yeşile dönmüyordu. Yarım liradan az kalan, yazıldığı gibi (₺0) tutulmuş sayılır.
+        val remaining = if (has) (target - t.net).let { if (it < TARGET_SLACK) 0.0 else it } else 0.0
         val avg = if (t.jobsDone > 0) t.shiftProfit / t.jobsDone else null
         val left = when {
             !has -> null
@@ -62,7 +71,7 @@ object Finance {
         val pace = if (has && t.onlineMin > 0) (t.netPerHour / (target / hours)).toFloat().coerceIn(0f, 1f) else null
         return Day(
             t.jobsDone, t.gross, t.net, if (has) target else 0.0, remaining, avg, left, t.netPerHour,
-            if (has) (t.net / target * 100).toInt().coerceIn(0, 999) else null, pace, hours,
+            if (has) (t.net / target * 100).toInt().coerceIn(0, 999).let { if (remaining <= 0.0) maxOf(it, 100) else it } else null, pace, hours,
         )
     }
 

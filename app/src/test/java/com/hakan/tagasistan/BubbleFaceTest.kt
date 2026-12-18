@@ -43,7 +43,12 @@ class BubbleFaceTest {
         // hedef yok: yalnız iz
         val none = BubbleFace.look(false, false, null, RED, ACC, ACC2, GREEN)
         assertEquals(0f, none.sweep, 0.001f); assertFalse(none.glow)
-        assertFalse("ilerleme sıfırken ışık yok", BubbleFace.look(false, false, 0f, RED, ACC, ACC2, GREEN).glow)
+        assertFalse("ilerleme sıfırken yay ışığı yok", BubbleFace.look(false, false, 0f, RED, ACC, ACC2, GREEN).glow)
+        // 18.12 inceleme: beklerken taban ışığı ilerlemeden bağımsız (sıfırken ve hedef yokken de); iş ve karar anında yok
+        assertTrue(none.halo); assertTrue(idle.halo); assertTrue(BubbleFace.look(false, false, 0f, RED, ACC, ACC2, GREEN).halo)
+        assertFalse(busy.halo); assertFalse(BubbleFace.look(false, true, null, RED, ACC, ACC2, GREEN).halo)
+        assertFalse(BubbleFace.look(true, false, 0.41f, RED, ACC, ACC2, GREEN).halo)
+        assertTrue(BubbleFace.HALO_SHARE < 1f)
         // karar anı: dolu halka, karar rengi, ışıksız
         val bad = BubbleFace.look(true, false, 0.41f, RED, ACC, ACC2, GREEN)
         assertEquals(1f, bad.sweep, 0.001f); assertEquals(RED, bad.color); assertFalse(bad.glow)
@@ -60,7 +65,8 @@ class BubbleFaceTest {
         assertEquals("iş kartı açık", why(expanded = true))
         assertEquals("teklif kararı gösteriliyor", why(decided = true))
         assertEquals("iş sürüyor", why(busy = true))
-        assertEquals("ilerleme yok", why(progress = null))
+        // 18.12 inceleme: ilerleme yokken de (vardiya başı, hedef yok) taban ışığı nefes alır
+        assertNull(why(progress = null)); assertNull(why(progress = 0f))
         assertEquals("sistem animasyonları kapalı", why(animations = false))
     }
 

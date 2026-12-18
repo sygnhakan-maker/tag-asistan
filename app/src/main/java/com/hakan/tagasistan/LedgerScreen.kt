@@ -260,7 +260,12 @@ class LedgerScreen(private val act: Activity, private val onClose: () -> Unit) {
                 val v = amountOf(amt)
                 when {
                     v == null || v <= 0.0 -> toast("Tutar yazılmadı")
-                    e == null -> { Ledger.addManual(act, incoming, v, note.text.toString(), biz.isChecked && !incoming); toast("Hareket eklendi") }
+                    e == null -> {
+                        // 18.12 kaydı: açık farkı kapatan elle hareket bildirimin öncesine yazılır; sürücü bunu görsün
+                        val at = System.currentTimeMillis()
+                        val added = Ledger.addManual(act, incoming, v, note.text.toString(), biz.isChecked && !incoming, at)
+                        toast(if (added != null && added.t < at) "Hareket eklendi · kaçan hareket olarak sayıldı" else "Hareket eklendi")
+                    }
                     else -> { Ledger.edit(act, e.id, incoming, v, note.text.toString()); toast("Hareket düzeltildi") }
                 }
                 refresh()

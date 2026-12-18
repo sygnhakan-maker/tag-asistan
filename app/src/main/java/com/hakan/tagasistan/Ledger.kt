@@ -107,6 +107,19 @@ object Ledger {
     /** "Düzelt": taban bildirimdeki bakiyeye çekilir; o bildirimden sonraki hareketler saymaya devam eder. */
     fun fixed(r: Recon): Pair<Double, Long> = r.noticeBal to r.noticeAt
 
+    /**
+     * Elle eklenen hareketin zamanı. 18.12 kaydı: fark uyarısı açıkken kaçan hareket elle eklenince "şimdi"ye yazılıyordu;
+     * mutabakat yalnız bildirimin anına kadar saydığı için uyarı kapanmıyor, "Düzelt" tabanı bildirime çekince elle
+     * hareket tabandan sonra kalıp bir kez daha düşülüyordu (çift düzeltme). Açık farkı kapatan yöndeki ve farkı
+     * aşmayan elle hareket, kaçan hareketin kendisidir: bildirimin hemen öncesine yazılır. Öbürleri [now].
+     */
+    fun manualTime(r: Recon?, baseAt: Long, incoming: Boolean, amount: Double, now: Long): Long {
+        val d = r?.takeIf { it.mismatch }?.diff ?: return now
+        val signed = if (incoming) amount else -amount
+        if (signed * d <= 0.0 || abs(signed) > abs(d) + 0.005) return now
+        return maxOf(baseAt + 1, r.noticeAt - 1).coerceAtMost(r.noticeAt)
+    }
+
     /** Banka hareketinin defterdeki açıklaması. */
     fun describe(tx: BankParser.Tx, category: String?, matched: Boolean): String {
         val who = tx.party?.trim().orEmpty()
@@ -174,19 +187,23 @@ object Ledger {
         if (amount <= 0.0) return null
         val n = note.trim().ifBlank { if (incoming) "Gelen" else "Giden" }.take(80)
         val exp = if (!incoming && business) Expenses.add(ctx, cents(amount), Expenses.categorize(n).let { if (it == "Yakıt" || it == "Martı") "Diğer" else it }, n, MANUAL) else 0L
-        val e = Entry(newId(now), now, incoming, cents(amount), n, MANUAL, exp = exp)
         ensure(ctx)
+        val p = Prefs(ctx)
+        val base = if (p.balanceAt > 0L) p.balanceBase else null
+        val t = manualTime(recon(base, p.balanceAt, all(ctx)), p.balanceAt, incoming, cents(amount), now)
+        val e = Entry(newId(now), t, incoming, cents(amount), n, MANUAL, exp = exp)
         Store.append(ctx, FILE, toJson(e))
-        Recorder.log(ctx, "HESAP", "Elle hareket eklendi (${if (incoming) "gelen" else "giden"})")
+        Recorder.log(ctx, "HESAP", "Elle hareket eklendi (${if (incoming) "gelen" else "giden"})" +
+            if (t != now) " · açık farkı kapattığı için son bakiyeli bildirimin öncesine yazıldı" else "")
         return e
     }
 
     /** Banka bildiriminden yakalanan hareket ([BankInbox]). */
-    fun addBank(ctx: Context, r: Expenses.BankResult, key: String): Entry? {
+    fun addBank(ctx: Context, r: Expenses.BankResult, key: String, at: Long = r.at): Entry? {
         val incoming = incomingOf(r.tx.type) ?: return null
         val amount = r.tx.amount?.takeIf { it > 0.0 } ?: return null
         val cat = if (r.tx.type == BankParser.Type.OUT_CARD) Expenses.categorize(r.tx.party ?: "") else null
-        val e = Entry(newId(r.at), r.at, incoming, cents(amount), describe(r.tx, cat, r.job != null), BANK,
+        val e = Entry(newId(at), at, incoming, cents(amount), describe(r.tx, cat, r.job != null), BANK,
             bal = r.tx.balance, job = r.job, exp = r.exp, inc = r.inc, key = key)
         ensure(ctx)
         Store.append(ctx, FILE, toJson(e))
@@ -261,7 +278,16 @@ object Ledger {
         if (migrated) return
         synchronized(this) {
             if (migrated) return
-            migrated = true
+            // 18.12 kaydı (inceleme): bayrak içe alım bitmeden yazılıyordu; içe alım sürerken başka iş parçacığı beklemeden
+            // satır ekliyor, içe alımın toplu yazımı o satırı siliyordu. Bayrak iş bitince yazılır: gelen, kilitte bekler.
+            try { importOld(ctx) } finally { migrated = true }
+        }
+    }
+
+    /** Defter açılmadan önce hazırlanır: içe alım, yeni hareket yazılmadan biter ([BankInbox.handle]). */
+    fun prepare(ctx: Context) = ensure(ctx)
+
+    private fun importOld(ctx: Context) {
             try {
                 val p = Prefs(ctx)
                 if (p.ledgerImported) return
@@ -287,7 +313,6 @@ object Ledger {
             } catch (e: Exception) {
                 try { Recorder.log(ctx, "HESAP", "Eski kayıtlar deftere alınamadı: ${e.message}") } catch (_: Exception) {}
             }
-        }
     }
 }
 
@@ -342,6 +367,36 @@ object BankInbox {
     private val gate = Gate()
     fun clear() { gate.clear(); Expenses.forgetLastBank() }
 
+    /** Bildirimin kendi zamanı bundan eskiyse yeni hareket değildir (çekmecede duran bildirimin yeniden yayını). */
+    const val MAX_AGE_MS = 10 * 60_000L
+    /** Saat kayması payı: bildirimin zamanı bu kadar ileride olabilir. */
+    const val AHEAD_MS = 60_000L
+
+    /**
+     * 18.12 kaydı (inceleme): süreç yeniden başlayınca (güncelleme) çekmecede duran eski banka bildirimleri, otomatik
+     * gruplama yeniden yayınlayınca yeni hareket sayılıyordu (ikinci gelen para satırı, yeniden "lira geldi", başka işin
+     * "havaleyle ödendi" işaretlenmesi). Bildirimin zamanı [MAX_AGE_MS]'ten eskiyse işlenmez. Zamanı yoksa bilinemez: false.
+     */
+    fun stale(whenMs: Long, now: Long): Boolean = whenMs > 0L && now - whenMs > MAX_AGE_MS
+
+    /**
+     * Hareketin defterdeki zamanı: bildirimin kendi zamanı (varsa ve makul aralıktaysa), yoksa işlendiği an. Bildirimler
+     * gecikmeli / sırasız işlenince bakiye sırası bildirimin zamanına göre kalır.
+     */
+    fun eventTime(whenMs: Long, now: Long): Long = if (whenMs > 0L && now - whenMs in -AHEAD_MS..MAX_AGE_MS) minOf(whenMs, now) else now
+
+    /** İşlenen bildirim anahtarları (banka ayırmadan, kalıcı): süreç yeniden başlasa da aynı bildirim ikinci kez işlenmez. */
+    const val SEEN = "banka_gorulen.jsonl"
+    private const val SEEN_KEEP = 300
+
+    private fun seen(ctx: Context, k: String): Boolean = Store.readAll(ctx, SEEN).any { it.optString("k") == k }
+
+    private fun remember(ctx: Context, k: String, now: Long) {
+        Store.append(ctx, SEEN, JSONObject().put("k", k).put("t", now))
+        val all = Store.readAll(ctx, SEEN)
+        if (all.size > SEEN_KEEP * 2) Store.writeAll(ctx, SEEN, all.takeLast(SEEN_KEEP))
+    }
+
     /** Bildirimin alanlarından ayrıştırılacak ham metin (iki yolda aynı kurulur). */
     fun raw(title: String, text: String, big: String, sub: String): String =
         listOf(title, text, big, sub).filter { it.isNotBlank() }.distinct().joinToString(" · ")
@@ -358,11 +413,20 @@ object BankInbox {
         val k = key(pkg, text, big, whenMs)
         if (!gate.fresh(k, now)) return null
         val enpara = Recorder.isEnpara(pkg)
-        // Süreç yeniden başladıysa bellekteki kapı boştur: çekmecede duran bildirimin yeniden yayını defterden tanınır
-        if (enpara && whenMs > 0L && Ledger.hasKey(ctx, k)) return null
+        if (stale(whenMs, now)) {
+            Recorder.log(ctx, "BANKA", "Eski banka bildirimi yeniden yayınlandı (${(now - whenMs) / 60_000} dk önceki): işlenmedi$via")
+            return null
+        }
+        // Süreç yeniden başladıysa bellekteki kapı boştur: çekmecede duran bildirimin yeniden yayını kalıcı anahtardan
+        // (bütün bankalar) ve defterden (Enpara; silinmiş satır dahil) tanınır
+        if (whenMs > 0L && (seen(ctx, k) || (enpara && Ledger.hasKey(ctx, k)))) return null
+        // 18.12 kaydı (inceleme): defterin ilk açılıştaki içe alımı, az önce yazılan gelen para satırını da alıp aynı
+        // olayı iki kez yazıyordu; içe alım yeni satır yazılmadan biter
+        if (enpara) Ledger.prepare(ctx)
         val r = Expenses.bank(ctx, pkg, raw) ?: return null
+        if (whenMs > 0L) remember(ctx, k, now)
         if (enpara) {
-            val e = Ledger.addBank(ctx, r, k)
+            val e = Ledger.addBank(ctx, r, k, eventTime(whenMs, now))
             if (e != null) Recorder.log(ctx, "HESAP", "Hareket deftere yazıldı (${if (e.incoming) "gelen" else "giden"})$via")
         }
         return r.speech

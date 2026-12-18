@@ -10,7 +10,8 @@ package com.hakan.tagasistan
  * Android'e bağlı değildir (birim testleri için).
  */
 object CoverNotices {
-    data class Notice(val id: String, val pkg: String, val title: String, val text: String, val at: Long)
+    /** [sig]: ham başlık + metnin özeti (yalnız bellekte): özeti aynı görünen iki ayrı bildirim ayırt edilir. */
+    data class Notice(val id: String, val pkg: String, val title: String, val text: String, val at: Long, val sig: Int = 0)
 
     /**
      * v0.9.85 perdede uygulama (paket) başına TEK satır: ad, son bildirimin zamanı ve sayısı ("YouTube Music · 4").
@@ -25,10 +26,18 @@ object CoverNotices {
     const val TTL_MS = 15 * 60_000L
     /** Aynı uygulamadan bu süre içinde art arda gelenler tek bildirim sayılır (iki kaynak, mesaj + özet çifti). */
     const val PAIR_MS = 1_500L
+    /** Uygulama başına sayısı tutulan en çok bildirim kimliği. */
+    const val KEEP_IDS = 40
 
     private class Bucket(val pkg: String) {
-        var count = 0; var at = 0L; var priority = false
+        var at = 0L; var priority = false
         val items = ArrayList<Notice>()
+        /**
+         * 18.12 kaydı (inceleme): sayaç uygulama başına tek sayıydı, bir bildirim silinince yalnız 1 düşüyordu (5 mesajı
+         * taşıyan sohbet okununca "6" → "5"; oysa bekleyen 1). Sayı bildirim kimliği başına tutulur, satır toplamı gösterir.
+         */
+        val counts = LinkedHashMap<String, Int>()
+        val count: Int get() = counts.values.sum().coerceAtLeast(if (items.isEmpty()) 0 else 1)
     }
     private val list = ArrayList<Bucket>()
 
@@ -98,18 +107,21 @@ object CoverNotices {
      */
     fun post(pkg: String, title: String, text: String, now: Long): Boolean {
         val (st, sx) = shown(pkg, title, text)
-        val n = Notice(idOf(pkg, title), pkg, st.trim(), sx.trim(), now)
+        val n = Notice(idOf(pkg, title), pkg, st.trim(), sx.trim(), now, (title.trim() + "\u0001" + text.trim()).hashCode())
         val pri = Recorder.isBankNotice(pkg, "$title · $text")
         val changed = synchronized(list) {
             var b = list.firstOrNull { it.pkg == pkg }
             val i = b?.items?.indexOfFirst { it.id == n.id } ?: -1
-            if (b != null && i >= 0 && b.items[i].text == n.text) return false
+            // 18.12 kaydı (inceleme): banka satırı yalnız özetle ("250 TL geldi") karşılaştırılıyordu; aynı tutarlı ikinci
+            // ödeme yineleme sayılıp satırda görünmüyordu. Yineleme, ham içeriği de aynı olandır (iki kaynak, yeniden yayın).
+            if (b != null && i >= 0 && b.items[i].text == n.text && b.items[i].sig == n.sig) return false
             val pair = b != null && now - b.at in 0..PAIR_MS
             if (b == null) b = Bucket(pkg) else list.remove(b)
             if (i >= 0) b.items.removeAt(i)
             b.items.add(n)
             while (b.items.size > KEEP_PER_APP) b.items.removeAt(0)
-            if (!pair || b.count == 0) b.count++
+            b.counts[n.id] = (b.counts[n.id] ?: 0) + (if (!pair || b.counts.isEmpty()) 1 else 0)
+            while (b.counts.size > KEEP_IDS) b.counts.remove(b.counts.keys.first())
             b.at = now; b.priority = pri
             list.add(b)
             while (list.size > KEEP) list.removeAt(0)
@@ -119,12 +131,13 @@ object CoverNotices {
         return changed
     }
 
-    /** Bildirim telefonda silindi: uygulamanın sayısı bir düşer; son bildirimi de gittiyse satırı kalkar. */
+    /** Bildirim telefonda silindi: uygulamanın sayısı o bildirimin taşıdığı kadar düşer; son bildirimi de gittiyse satırı kalkar. */
     fun remove(id: String) {
         val changed = synchronized(list) {
-            val b = list.firstOrNull { g -> g.items.any { it.id == id } } ?: return
+            val b = list.firstOrNull { g -> g.counts.containsKey(id) || g.items.any { it.id == id } } ?: return
             b.items.removeAll { it.id == id }
-            if (b.items.isEmpty()) list.remove(b) else b.count = (b.count - 1).coerceAtLeast(1)
+            b.counts.remove(id)
+            if (b.items.isEmpty()) list.remove(b)
             true
         }
         if (changed) onChange?.invoke()

@@ -117,8 +117,9 @@ class LedgerTest {
     @Test fun ikiYoldanGelenBildirimDeftereBirKezYazilir() {
         Ledger.setBase(ctx, 9184.50, at = System.currentTimeMillis() - 1000)
         // 1) erişilebilirlik olayı  2) bildirim erişimi (aynı Notification: aynı zaman)
-        BankInbox.handle(ctx, enpara, "Enpara", outRaw, "", "", 7_000L)
-        BankInbox.handle(ctx, enpara, "Enpara", outRaw, outRaw, "", 7_000L, " (bildirim erişimi)")
+        val w = System.currentTimeMillis()   // bildirimin kendi zamanı (eski bildirim işlenmez: güncel olmalı)
+        BankInbox.handle(ctx, enpara, "Enpara", outRaw, "", "", w)
+        BankInbox.handle(ctx, enpara, "Enpara", outRaw, outRaw, "", w, " (bildirim erişimi)")
         val list = Ledger.list(ctx)
         assertEquals(1, list.size)
         val x = list.single()
@@ -129,7 +130,7 @@ class LedgerTest {
         // Süreç yeniden başladı (bellekteki kapı boş): çekmecedeki bildirimin yeniden yayını defterden tanınır
         BankInbox.clear()
         Thread.sleep(5)
-        assertNull(BankInbox.handle(ctx, enpara, "Enpara", "başka", outRaw, "", 7_000L))
+        assertNull(BankInbox.handle(ctx, enpara, "Enpara", "başka", outRaw, "", w))
         assertEquals(1, Ledger.list(ctx).size)
         assertEquals(1, Store.readAll(ctx, Expenses.FILE).size)
         // Bakiye tutuyor: uyarı yok
@@ -140,11 +141,11 @@ class LedgerTest {
 
     @Test fun enparaDisiBankaDeftereYazilmaz() {
         assertTrue(Ledger.list(ctx).isEmpty())   // defter açıldı (eski kayıt alımı bir kez yapıldı)
-        BankInbox.handle(ctx, "com.garanti.cepsubesi", "Banka", cardRaw, "", "", 8_000L)
+        BankInbox.handle(ctx, "com.garanti.cepsubesi", "Banka", cardRaw, "", "", System.currentTimeMillis())
         assertEquals(1, Store.readAll(ctx, Expenses.FILE).size)   // gider yine yakalanır
         assertTrue(Ledger.list(ctx).isEmpty())                     // ama Enpara bakiyesini etkilemez
         // Banka olmayan uygulama hiçbir şey yazmaz
-        BankInbox.handle(ctx, "com.ornek.sohbet", "x", inRaw, "", "", 9_000L)
+        BankInbox.handle(ctx, "com.ornek.sohbet", "x", inRaw, "", "", System.currentTimeMillis())
         assertTrue(Store.readAll(ctx, Expenses.INCOME).isEmpty())
     }
 
@@ -154,7 +155,7 @@ class LedgerTest {
         Ledger.setBase(ctx, 1000.0, at = now - 60_000)
         Store.append(ctx, Store.JOBS, JSONObject().put("accepted", now - 600_000L).put("ended", now - 60_000L)
             .put("status", "tamam").put("passenger", 264.0))
-        val msg = BankInbox.handle(ctx, enpara, "Enpara", inRaw, "", "", 10_000L)
+        val msg = BankInbox.handle(ctx, enpara, "Enpara", inRaw, "", "", now)
         assertNotNull(msg)
         val x = Ledger.list(ctx).single()
         assertTrue(x.incoming); assertEquals(265.0, x.amount, 0.001)
@@ -177,7 +178,7 @@ class LedgerTest {
         assertTrue(Store.readAll(ctx, Expenses.PAYMENTS).isEmpty())
         assertFalse(Store.readAll(ctx, Store.JOBS).single().has("bankPaid"))
         BankInbox.clear()
-        assertNull(BankInbox.handle(ctx, enpara, "Enpara", inRaw, "", "", 10_000L))
+        assertNull(BankInbox.handle(ctx, enpara, "Enpara", inRaw, "", "", now))
         assertTrue(Ledger.list(ctx).isEmpty())
         assertFalse(Ledger.remove(ctx, x.id))
     }
@@ -197,7 +198,7 @@ class LedgerTest {
         assertEquals(c.exp, exp.optLong("t")); assertTrue(Expenses.isBusiness(exp))
         // Karttan yakalanan harcama: kişisel (nete girmez) ama bakiyeden düşer; yön düzeltilirse gider satırı kalkar
         Thread.sleep(3)
-        BankInbox.handle(ctx, enpara, "Enpara", cardRaw, "", "", 11_000L)
+        BankInbox.handle(ctx, enpara, "Enpara", cardRaw, "", "", System.currentTimeMillis())
         val card = Ledger.list(ctx).first { it.auto }
         assertEquals(585.0, Ledger.summary(ctx).balance!!, 0.001)
         assertFalse(Expenses.isBusiness(Store.readAll(ctx, Expenses.FILE).first { it.optLong("t") == card.exp }))
@@ -232,5 +233,91 @@ class LedgerTest {
         assertEquals(1000.0, Ledger.summary(ctx).balance!!, 0.001)
         assertTrue(Ledger.remove(ctx, list.first { it.incoming }.id))
         assertTrue(Store.readAll(ctx, Expenses.INCOME).isEmpty())
+    }
+
+    // ------------------------------------------------------------ 18.12 inceleme düzeltmeleri
+    /** Kaçan hareket elle eklenince fark kapanır; "Düzelt" ikinci kez düşmez. */
+    @Test fun kacanHareketElleEklenirseFarkKapanir() {
+        // Taban 5.000 (t=1000). 100 TL'lik harcamanın bildirimi kaçtı; 5000'de bakiye yazan gelen 200 TL bildirimi geldi
+        val list = listOf(e(1, 5_000, true, 200.0, bal = 5_100.0))
+        val r = Ledger.recon(5_000.0, 1_000, list)!!
+        assertEquals(-100.0, r.diff!!, 0.001)
+        // Farkı kapatan elle hareket (giden 100) bildirimin hemen öncesine yazılır
+        val t = Ledger.manualTime(r, 1_000, false, 100.0, 9_000)
+        assertEquals(4_999L, t)
+        val fixed = list + e(2, t, false, 100.0)
+        assertFalse(Ledger.recon(5_000.0, 1_000, fixed)!!.mismatch)
+        assertEquals(5_100.0, Ledger.balance(5_000.0, 1_000, fixed), 0.001)
+        // Farkın bir kısmını kapatan da öne yazılır; ters yöndeki, farkı aşan ya da fark yokken eklenen "şimdi"de kalır
+        assertEquals(4_999L, Ledger.manualTime(r, 1_000, false, 40.0, 9_000))
+        assertEquals(9_000L, Ledger.manualTime(r, 1_000, true, 100.0, 9_000))
+        assertEquals(9_000L, Ledger.manualTime(r, 1_000, false, 150.0, 9_000))
+        assertEquals(9_000L, Ledger.manualTime(Ledger.recon(5_000.0, 1_000, fixed), 1_000, false, 100.0, 9_000))
+        assertEquals(9_000L, Ledger.manualTime(null, 1_000, false, 100.0, 9_000))
+        // Taban bildirimin hemen öncesindeyse hareket tabandan sonraya düşer (sayılır)
+        assertEquals(5_000L, Ledger.manualTime(Ledger.recon(5_000.0, 4_999, list), 4_999, false, 100.0, 9_000))
+    }
+
+    @Test fun elleDuzeltmedenSonraDuzeltCiftDusmez() {
+        val now = System.currentTimeMillis()
+        Ledger.setBase(ctx, 1000.0, at = now - 60_000)
+        // Bildirim 6.449,50 diyor; defter 1.265: 5.184,50 eksik (kaçan gelen hareket)
+        BankInbox.handle(ctx, enpara, "Enpara", inRaw, "", "", now)
+        assertEquals(5184.50, Ledger.summary(ctx).diff!!, 0.001)
+        val m = Ledger.addManual(ctx, true, 5184.50, "Kaçan havale")!!
+        val notice = Ledger.list(ctx).first { it.auto }
+        assertTrue("elle hareket bildirimin öncesine yazılır", m.t < notice.t)
+        val s = Ledger.summary(ctx)
+        assertNull("uyarı kapandı", s.diff)
+        assertEquals(6449.50, s.balance!!, 0.001)
+        assertFalse("düzeltilecek fark yok", Ledger.reconcile(ctx))
+        assertEquals(6449.50, Ledger.summary(ctx).balance!!, 0.001)
+    }
+
+    @Test fun eskiBildiriminYenidenYayiniIslenmez() {
+        val now = 10_000_000L
+        assertFalse(BankInbox.stale(now - 60_000, now))
+        assertTrue(BankInbox.stale(now - BankInbox.MAX_AGE_MS - 1, now))
+        assertFalse("zamanı olmayan bildirim bilinemez", BankInbox.stale(0L, now))
+        // Hareketin zamanı: bildirimin kendi zamanı (makulse), yoksa işlendiği an
+        assertEquals(now - 60_000, BankInbox.eventTime(now - 60_000, now))
+        assertEquals(now, BankInbox.eventTime(0L, now))
+        assertEquals(now, BankInbox.eventTime(now + 30_000, now))
+        assertEquals(now, BankInbox.eventTime(now + 3_600_000, now))
+        // Çekmecede duran 11 dk'lık bildirim (süreç yeniden başladı, kapı boş): hiçbir şey yazılmaz
+        val t = System.currentTimeMillis()
+        assertNull(BankInbox.handle(ctx, enpara, "Enpara", inRaw, "", "", t - 11 * 60_000))
+        assertTrue(Store.readAll(ctx, Expenses.INCOME).isEmpty())
+        assertTrue(Ledger.list(ctx).isEmpty())
+    }
+
+    @Test fun baskaBankadaSurecYenidenBaslayincaTekKayit() {
+        val w = System.currentTimeMillis()
+        val garanti = "com.garanti.cepsubesi"
+        BankInbox.handle(ctx, garanti, "Banka", cardRaw, "", "", w)
+        assertEquals(1, Store.readAll(ctx, Expenses.FILE).size)
+        // Süreç yeniden başladı: bellekteki kapı ve son bildirim unutuldu; kalıcı anahtar aynı bildirimi tanır
+        BankInbox.clear()
+        assertNull(BankInbox.handle(ctx, garanti, "Banka", cardRaw, "", "", w, " (bildirim erişimi)"))
+        assertEquals(1, Store.readAll(ctx, Expenses.FILE).size)
+    }
+
+    @Test fun ilkErisimBildirimseHareketTekYazilir() {
+        // Defter hiç açılmadan (içe alım yapılmadan) ilk Enpara bildirimi geliyor
+        val now = System.currentTimeMillis()
+        Store.append(ctx, Expenses.INCOME, JSONObject().put("t", now - 5_000).put("amount", 300.0).put("from", ""))
+        BankInbox.handle(ctx, enpara, "Enpara", inRaw, "", "", now)
+        val list = Ledger.list(ctx)
+        assertEquals("eski gelen para + yeni hareket; yeni hareket iki kez yazılmaz", 2, list.size)
+        assertEquals(1, list.count { it.key.isNotEmpty() })
+        assertEquals(1, list.count { kotlin.math.abs(it.amount - 265.0) < 0.001 })
+    }
+
+    @Test fun defterSirasiBildiriminZamaninaGore() {
+        val now = System.currentTimeMillis()
+        Ledger.setBase(ctx, 1000.0, at = now - 600_000)
+        // Bakiyesiz kart harcaması 2 dk önce oldu ama bildirimi şimdi işleniyor: defterde kendi zamanında durur
+        BankInbox.handle(ctx, enpara, "Enpara", cardRaw, "", "", now - 120_000)
+        assertEquals(now - 120_000, Ledger.list(ctx).single().t)
     }
 }
