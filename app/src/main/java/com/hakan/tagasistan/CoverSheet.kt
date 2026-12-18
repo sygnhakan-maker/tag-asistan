@@ -57,8 +57,8 @@ class CoverSheet(
     private fun tv(type: Ui.Type, color: Int = Ui.FG) = g.tv(type, color)
     private val W = LinearLayout.LayoutParams.WRAP_CONTENT
     private val M = LinearLayout.LayoutParams.MATCH_PARENT
-    private val MUTED = Color.argb(184, 255, 255, 255)
-    private val ACC2 = Color.rgb(0xC4, 0xE2, 0xFF)
+    private val MUTED = CoverTheme.SECOND
+    private val ACC2: Int get() = CoverTheme.accent2
     private val SOFT_RED = Color.rgb(0xE8, 0xA3, 0xA3)
 
     var mode = Mode.NONE
@@ -89,12 +89,10 @@ class CoverSheet(
     private val expanded = HashSet<Long>()
     private var lastSendAt = 0L
 
-    private val avatar = tv(Ui.Type.HEADING, ACC2).apply {
-        gravity = Gravity.CENTER
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL; setColor(Ui.withAlpha(Ui.ACCENT, 51)); setStroke(dp(1), Ui.withAlpha(Ui.ACCENT, 102))
-        }
+    private fun avatarBg() = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL; setColor(Ui.withAlpha(CoverTheme.accent, 51)); setStroke(dp(1), Ui.withAlpha(CoverTheme.accent, 102))
     }
+    private val avatar = tv(Ui.Type.HEADING, ACC2).apply { gravity = Gravity.CENTER; background = avatarBg() }
     private val titleTv = tv(Ui.Type.HEADING).apply { textSize = 18f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
     private val subTv = tv(Ui.Type.CAPTION, MUTED).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
     private val callBtn = g.topBtn(Ico.Kind.PHONE, "Yolcuyu ara") { v ->
@@ -175,9 +173,10 @@ class CoverSheet(
             if (id == EditorInfo.IME_ACTION_SEND) { submit(text.toString(), null, "yazıldı"); haptic(v); true } else false
         }
     }
+    private val sendIcon = ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.SEND, ACC2, 2.2f)) }
     private val sendBtn = FrameLayout(ctx).apply {
-        background = g.face(Ui.R_FULL, Ui.ACCENT)
-        addView(ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.SEND, ACC2, 2.2f)) }, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+        background = g.face(Ui.R_FULL, CoverTheme.accent)
+        addView(sendIcon, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
         isClickable = true
         contentDescription = "Gönder"
         setOnClickListener { v -> haptic(v); submit(input.text.toString(), null, "yazıldı") }
@@ -253,7 +252,7 @@ class CoverSheet(
             orientation = LinearLayout.VERTICAL
             val r = dpf(18f); val s = dpf(6f)
             background = GradientDrawable().apply {
-                if (mine) { setColor(Ui.withAlpha(if (failed) Ui.DANGER else Ui.ACCENT, if (failed) 36 else 51)); setStroke(dp(1), Ui.withAlpha(if (failed) Ui.DANGER else Ui.ACCENT, 87)) }
+                if (mine) { setColor(Ui.withAlpha(if (failed) Ui.DANGER else CoverTheme.accent, if (failed) 36 else 51)); setStroke(dp(1), Ui.withAlpha(if (failed) Ui.DANGER else CoverTheme.accent, 87)) }
                 else { setColor(Color.argb(31, 255, 255, 255)); setStroke(dp(1), Color.argb(18, 255, 255, 255)) }
                 cornerRadii = if (mine) floatArrayOf(r, r, r, r, s, s, r, r) else floatArrayOf(r, r, r, r, r, r, s, s)
             }
@@ -308,7 +307,7 @@ class CoverSheet(
 
     private fun separator() = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        fun rule() = View(ctx).apply { setBackgroundColor(Ui.withAlpha(Ui.ACCENT, 89)) }
+        fun rule() = View(ctx).apply { setBackgroundColor(Ui.withAlpha(CoverTheme.accent, 89)) }
         addView(rule(), LinearLayout.LayoutParams(0, dp(1), 1f))
         addView(tv(Ui.Type.NAV, ACC2).apply { text = "YENİ"; letterSpacing = 0.08f; typeface = Ui.TEXT_SEMIBOLD },
             LinearLayout.LayoutParams(W, W).apply { marginStart = dp(8); marginEnd = dp(8) })
@@ -521,6 +520,14 @@ class CoverSheet(
     }
 
     /** Açık paneli kapatır (vazgeçme şeridi açıksa vazgeçilir). */
+    /** v0.9.85: hazır tema değişti; panelin vurgulu parçaları (baş harf, Gönder) yeni renge geçer. Balonlar sonraki çizimde. */
+    fun applyTheme() {
+        avatar.setTextColor(ACC2); avatar.background = avatarBg()
+        sendBtn.background = g.face(Ui.R_FULL, CoverTheme.accent)
+        sendIcon.setImageDrawable(Ico(Ico.Kind.SEND, ACC2, 2.2f))
+        view.invalidate()
+    }
+
     fun close(why: String = "") {
         when (mode) {
             Mode.NONE -> return

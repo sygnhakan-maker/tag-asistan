@@ -175,8 +175,6 @@ class Cover(
         /** Acil (hızlı temizlik) düğmesinin genişliği (dp); boyu Geri ile aynı ([Ui.TOUCH]). */
         private const val QUICK_W_DP = 48
 
-        // Duvar kâğıdı yoksa tam siyah (gece, AMOLED): uygulamanın zemini ile aynı
-        private val BG_SOLID = Ui.BG
         private const val PRESS_GAP_MS = 1200L
         /** [feedback] türleri. */
         const val FB_WORK = 0
@@ -344,6 +342,9 @@ class Cover(
     private val bgImage = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; visibility = View.GONE }
     private val scrim = View(ctx).apply { setBackgroundColor(Color.argb(150, 0, 0, 0)); visibility = View.GONE }
     private var bgKey = "-"
+    /** v0.9.85 hazır tema zemini: normal perde, gizli perde ve zorunlu ekranlar (kod, iptal sebebi) aynı zemini çizer. */
+    private val backdrop = CoverTheme.backdrop(ctx)
+    private var themeKey = ""
     private var hasWallpaper = false
 
     // ------------------------------------------------------------ üst satır
@@ -1159,7 +1160,7 @@ class Cover(
         viewfinder.glow = 0f
         photoWarnTv.visibility = View.GONE
         selfieLayer.visibility = View.GONE
-        root.setBackgroundColor(BG_SOLID)
+        root.background = backdrop
         show(bgImage, hasWallpaper); show(scrim, hasWallpaper)
         content.visibility = View.VISIBLE
     }
@@ -1943,7 +1944,7 @@ class Cover(
             h.post { applyLayout(w, hh) }
         }
     }.apply {
-        setBackgroundColor(BG_SOLID)
+        background = backdrop
         addView(bgImage, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(scrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         addView(glow, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -2022,18 +2023,21 @@ class Cover(
     }
 
     /**
-     * Kullanıcının seçtiği resim (Ayarlar → Perde), yoksa düz koyu zemin.
-     * Resim bir kez çözülür; dosya yolu ya da değişme zamanı değişmedikçe yeniden okunmaz.
+     * Perde zemini (Ayarlar → Perde arka planı): hazır tema ya da, "Kendi resmin" seçiliyse, sürücünün resmi.
+     * Resim bir kez çözülür; dosya yolu ya da değişme zamanı değişmedikçe yeniden okunmaz. Tema değiştiyse vurgulu
+     * parçalar (halka, etkin adım, rozet) yeni renkle yeniden çizilir.
      */
     fun loadBackground() {
+        applyTheme()
         try {
-            val chosen = Prefs(ctx).coverWallpaper
-            val f = if (chosen.isNotBlank()) File(chosen) else File(ctx.filesDir, BG_FILE)
-            val key = if (f.exists()) f.path + "|" + f.lastModified() + "|" + f.length() else ""
+            val f = CoverTheme.activePhoto(ctx)
+            val key = if (f != null) f.path + "|" + f.lastModified() + "|" + f.length() else ""
             if (key == bgKey) return
             bgKey = key
-            val bmp: Bitmap? = if (key.isEmpty()) null else decodeWallpaper(f)
+            val bmp: Bitmap? = if (f == null) null else decodeWallpaper(f)
             hasWallpaper = bmp != null
+            Recorder.log(ctx, "PERDE", "Zemin: " + (if (bmp != null) "sürücünün resmi (üstünde koyu örtü)" else "hazır tema " + CoverTheme.current.name) +
+                " · vurgu ${CoverTheme.current.name}")
             bgImage.setImageBitmap(bmp)
             mix.setWallpaper(bmp)
         } catch (_: Throwable) {
@@ -2041,6 +2045,23 @@ class Cover(
             try { bgImage.setImageBitmap(null) } catch (_: Throwable) {}
         }
         if (!selfieOpen) { show(bgImage, hasWallpaper); show(scrim, hasWallpaper) }
+    }
+
+    /** Ayardaki hazır temayı uygular; değiştiyse üç görünümün vurgulu parçaları yeniden boyanır ve kayda yazılır. */
+    private fun applyTheme() {
+        CoverTheme.load(ctx)
+        val t = CoverTheme.current
+        if (t.key == themeKey) return
+        val first = themeKey.isEmpty()
+        themeKey = t.key
+        if (first && t.key == CoverTheme.DEFAULT) return
+        try {
+            mix.applyTheme(); privacy.applyTheme(); sheets.applyTheme()
+            root.invalidate()
+            lastButtonsSig = "-"; lastSig = ""
+            lastState?.let { render(it) }
+        } catch (_: Throwable) {}
+        Recorder.log(ctx, "PERDE", "Tema uygulandı: ${t.name} (${t.kind}) · vurgu #%06X · normal ve gizli perdede aynı zemin".format(t.acc and 0xFFFFFF))
     }
 
     private fun decodeWallpaper(f: File): Bitmap? = try {

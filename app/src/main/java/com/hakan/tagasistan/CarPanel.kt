@@ -141,14 +141,14 @@ object CarPanel {
 
     private fun wallpaper(ctx: Context): Bitmap? {
         return try {
-            val chosen = Prefs(ctx).coverWallpaper
-            val f = if (chosen.isNotBlank()) File(chosen) else File(ctx.filesDir, Cover.BG_FILE)
-            val key = if (f.exists()) f.path + "|" + f.lastModified() + "|" + f.length() else ""
+            // v0.9.85: yalnız "Kendi resmin" seçiliyken; hazır temada araç ekranı kendi düz zemininde kalır
+            val f = CoverTheme.activePhoto(ctx)
+            val key = if (f != null) f.path + "|" + f.lastModified() + "|" + f.length() else ""
             if (key != wallKey) {
                 wallKey = key
                 wall = if (key.isEmpty()) null else {
                     val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeFile(f.path, o)
+                    BitmapFactory.decodeFile(f!!.path, o)
                     if (o.outWidth <= 0 || o.outHeight <= 0) null else {
                         var n = 1
                         while (maxOf(o.outWidth, o.outHeight) / n > 1440) n *= 2

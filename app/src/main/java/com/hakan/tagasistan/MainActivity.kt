@@ -801,6 +801,39 @@ class MainActivity : Activity() {
         addContentView(s.view, android.view.ViewGroup.LayoutParams(Kit.MATCH, Kit.MATCH))
     }
 
+    private var coverTheme: CoverThemeScreen? = null
+
+    /** v0.9.85 "Perde arka planı" seçim ekranı. */
+    private fun openCoverTheme() {
+        if (coverTheme != null) return
+        val s = CoverThemeScreen(this, onClose = { closeCoverTheme() },
+            onChanged = { MartiAccessibilityService.instance?.applyPrefs() },
+            onPickPhoto = {
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE); type = "image/*"
+                    }, REQ_BG)
+                } catch (_: Exception) { toast("Galeri açılamadı") }
+            },
+            onRemovePhoto = {
+                prefs.coverWallpaper = ""
+                File(filesDir, Cover.WALLPAPER_FILE).delete()
+                File(filesDir, Cover.BG_FILE).delete()
+                Recorder.log(this, "PERDE", "Arka plan resmi kaldırıldı · zemin hazır tema ${CoverTheme.of(prefs.coverTheme).name}")
+                MartiAccessibilityService.instance?.applyPrefs()
+                toast("Perde arka plan resmi kaldırıldı")
+            })
+        coverTheme = s
+        addContentView(s.view, android.view.ViewGroup.LayoutParams(Kit.MATCH, Kit.MATCH))
+    }
+
+    private fun closeCoverTheme() {
+        val s = coverTheme ?: return
+        coverTheme = null
+        (s.view.parent as? android.view.ViewGroup)?.removeView(s.view)
+        showTab(tab)
+    }
+
     private fun closeLedger() {
         val s = ledger ?: return
         ledger = null
@@ -1085,6 +1118,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (ledger != null) closeLedger()
+        else if (coverTheme != null) closeCoverTheme()
         else if (tab == 3 && settingsPage >= 0) { settingsPage = -1; showTab(3) }
         else @Suppress("DEPRECATION") super.onBackPressed()
     }
@@ -1618,20 +1652,14 @@ class MainActivity : Activity() {
                 col.addView(sw("Adımlar = günlük hedefin yüzdesi", prefs.privSteps) { prefs.privSteps = it })
                 col.addView(sw("Antrenman = süren yolculuk (kapalıyken \"Zamanlayıcı\")", prefs.privWorkout) { prefs.privWorkout = it })
             }
-            col.addView(button("Perde arka plan resmi seç", card) {
-                try {
-                    startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE); type = "image/*"
-                    }, REQ_BG)
-                } catch (_: Exception) { toast("Galeri açılamadı") }
-            })
-            col.addView(button("Resmi kaldır", card) {
-                prefs.coverWallpaper = ""
-                File(filesDir, Cover.WALLPAPER_FILE).delete()
-                File(filesDir, Cover.BG_FILE).delete()
-                MartiAccessibilityService.instance?.applyPrefs()
-                toast("Perde arka plan resmi kaldırıldı")
-            })
+            // v0.9.85: on hazır arka plan + kendi resmin tek ekranda
+            col.addView(section("Arka plan"))
+            val bgSel = CoverTheme.selectedKey(prefs.coverTheme, prefs.coverPhoto, CoverTheme.photoFile(this) != null)
+            col.addView(Kit.group(this).apply {
+                addView(Kit.row(this@MainActivity, Ico.Kind.MOON, "Perde arka planı",
+                    "On hazır arka plan ya da kendi resmin. Halka ve etkin adımın rengi temadan gelir.",
+                    value = if (bgSel == CoverTheme.PHOTO) "Kendi resmin" else CoverTheme.of(bgSel).name) { openCoverTheme() })
+            }, Kit.lp().apply { topMargin = dp(8) })
         }
         col.addView(section("Baloncuk"))
         col.addView(sw("Yüzen 'Co-Pilot' baloncuğu (sadece vardiya açıkken)", prefs.bubble) {
@@ -2054,6 +2082,9 @@ class MainActivity : Activity() {
             val err = saveWallpaper(uri)
             runOnUiThread {
                 if (err == null) {
+                    // Yeni seçilen resim zemin olur ("Kendi resmin" kutusu seçili sayılır)
+                    CoverTheme.choose(this, CoverTheme.PHOTO)
+                    coverTheme?.refresh()
                     MartiAccessibilityService.instance?.applyPrefs()
                     toast("Perde arka plan resmi değişti")
                 } else toast("Resim alınamadı: $err")

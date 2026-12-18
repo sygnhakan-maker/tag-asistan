@@ -376,6 +376,10 @@ class Prefs(private val context: Context) {
     var cover: Boolean get() = b("cover", true); set(v) = putB("cover", v)
     /** Perde arka plan resmi: dosyanın tam yolu ("" = resim yok, düz zemin). */
     var coverWallpaper: String get() = str("coverWallpaper", ""); set(v) = putS("coverWallpaper", v)
+    /** v0.9.85 hazır perde arka planı ([CoverTheme.Theme.key]); zemin ve vurgu rengi buradan gelir. */
+    var coverTheme: String get() = str("coverTheme", CoverTheme.DEFAULT); set(v) = putS("coverTheme", v)
+    /** v0.9.85: zemin sürücünün kendi resmi mi (true ve dosya varsa resim; hazır tema seçilince kapanır, dosya durur). */
+    var coverPhoto: Boolean get() = b("coverPhoto", true); set(v) = putB("coverPhoto", v)
     /** Yolcuya bu kadar metre kala Adresteyim'e otomatik bas. */
     var autoArrive: Boolean get() = auto("autoArrive", true); set(v) = putB("autoArrive", v)
     var arriveMeters: Float get() = f("arriveMeters", 150f); set(v) = putF("arriveMeters", v)

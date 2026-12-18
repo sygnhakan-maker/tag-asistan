@@ -595,8 +595,10 @@ class MartiAccessibilityService : AccessibilityService() {
 
     fun applyPrefs() {
         h.post {
+            CoverTheme.load(this)
             cover?.loadBackground()
             bubble?.setTheme(prefs.bubbleTheme)
+            bubble?.refreshAccent()
             refreshCover()
         }
     }

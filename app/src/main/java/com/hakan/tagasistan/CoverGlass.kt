@@ -49,9 +49,13 @@ class CoverGlass(private val ctx: Context) {
         setStroke(dp(1), Color.argb(22, 255, 255, 255))
     }
 
-    /** Kilit ekranı zemini: mor → petrol → gece. */
-    fun backdrop(): Drawable = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-        intArrayOf(Color.rgb(0x3A, 0x35, 0x50), Color.rgb(0x1F, 0x3A, 0x44), Color.rgb(0x15, 0x16, 0x1D)))
+    /** Perde zemini: seçili hazır tema ([CoverTheme]); tema değişince yeniden çizdirmek yeter. */
+    fun backdrop(): Drawable = CoverTheme.backdrop(ctx)
+
+    /** [head] ile kurulan kutu başlığının simgesini yeniden boyar (tema vurgusu değişince). */
+    fun tintHead(head: View, icon: Ico.Kind, color: Int) {
+        ((head as? LinearLayout)?.getChildAt(0) as? ImageView)?.setImageDrawable(Ico(icon, color, 2f))
+    }
 
     fun widget(): LinearLayout = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
@@ -193,7 +197,7 @@ class CoverGlass(private val ctx: Context) {
                 typeface = Ui.TEXT_SEMIBOLD
                 text = if (badge > 9) "9+" else badge.toString(); gravity = Gravity.CENTER; includeFontPadding = false
                 minWidth = dp(20); setPadding(dp(5), 0, dp(5), 0)
-                background = GradientDrawable().apply { setColor(Ui.ACCENT); cornerRadius = dpf(10f) }
+                background = GradientDrawable().apply { setColor(CoverTheme.accent); cornerRadius = dpf(10f) }
                 translationX = dpf(4f)
             }, FrameLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(20), Gravity.TOP or Gravity.END))
         }, LinearLayout.LayoutParams(dp(ROUND_VISUAL), dp(ROUND_VISUAL)))
@@ -234,7 +238,7 @@ class CoverGlass(private val ctx: Context) {
 
     /** Halka: [p] (0..1) kadarı [color] ile dolu. */
     class Ring(ctx: Context) : View(ctx) {
-        var p = 0f; var color = Ui.ACCENT
+        var p = 0f; var color = CoverTheme.accent
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
         private val r = RectF()
         override fun onDraw(c: Canvas) {
@@ -256,7 +260,7 @@ class CoverGlass(private val ctx: Context) {
     class DualRing(ctx: Context) : View(ctx) {
         var p = 0f; private set
         var pace = 0f; private set
-        var color = Ui.ACCENT
+        var color = CoverTheme.accent
         var paceColor = Color.argb(217, 255, 255, 255)
         var label = ""; var value = ""; var sub = ""
         var valueColor = Ui.FG
@@ -372,7 +376,7 @@ class CoverGlass(private val ctx: Context) {
         addView(tile, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(12) })
         val col = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            addView(tv(Ui.Type.CAPTION, Color.argb(170, 255, 255, 255)).apply { text = app; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+            addView(tv(Ui.Type.CAPTION, CoverTheme.SECOND).apply { text = app; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             if (title.isNotBlank()) addView(tv(Ui.Type.STRONG).apply { text = title; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             if (body.isNotBlank()) addView(tv(Ui.Type.LABEL, Color.argb(215, 255, 255, 255)).apply {
                 text = body; maxLines = bodyLines; ellipsize = TextUtils.TruncateAt.END
@@ -398,7 +402,7 @@ class CoverGlass(private val ctx: Context) {
         val rows = plan.priority + plan.rows
         if (hidden) {
             rows.forEachIndexed { i, n ->
-                val v = notice(Ico.Kind.BELL, Ui.ACCENT, appLabel(n.pkg) + " · " + CoverNotices.ago(n.at, now), "",
+                val v = notice(Ico.Kind.BELL, CoverTheme.accent, appLabel(n.pkg) + " · " + CoverNotices.ago(n.at, now), "",
                     if (n.count > 1) "${n.count} yeni bildirim" else "Yeni bildirim", image = appIcon(n.pkg), bodyLines = 1) { CoverNotices.removePkg(n.pkg) }
                 v.contentDescription = "Bildirim: ${appLabel(n.pkg)} · kapatmak için dokun"
                 box.addView(v, lp(top = if (i > 0) 8 else 0))
@@ -415,11 +419,11 @@ class CoverGlass(private val ctx: Context) {
             }
             if (plan.moreCount > 0) {
                 if (rows.isNotEmpty()) group.addView(View(ctx).apply { setBackgroundColor(Color.argb(23, 255, 255, 255)) }, lp(h = dp(1)))
-                group.addView(tv(Ui.Type.LABEL, Ui.MUTED).apply { text = plan.more; gravity = Gravity.CENTER_VERTICAL; maxLines = 1 }, lp(h = dp(40)))
+                group.addView(tv(Ui.Type.LABEL, CoverTheme.SECOND).apply { text = plan.more; gravity = Gravity.CENTER_VERTICAL; maxLines = 1 }, lp(h = dp(40)))
             }
             box.addView(group, lp())
         }
-        if (hidden && plan.moreCount > 0) box.addView(tv(Ui.Type.CAPTION, Color.argb(190, 255, 255, 255)).apply {
+        if (hidden && plan.moreCount > 0) box.addView(tv(Ui.Type.CAPTION, CoverTheme.SECOND).apply {
             text = "+${plan.moreCount} bildirim daha"; gravity = Gravity.CENTER
         }, lp(top = 6))
         if (plan.quietCount > 0) box.addView(LinearLayout(ctx).apply {
@@ -440,7 +444,7 @@ class CoverGlass(private val ctx: Context) {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         val img = if (n.priority) null else appIcon(n.pkg)
         val tile: View = if (img != null) ImageView(ctx).apply { setImageDrawable(img) } else FrameLayout(ctx).apply {
-            background = GradientDrawable().apply { setColor(Ui.withAlpha(if (n.priority) Ui.SUCCESS else Ui.ACCENT, 60)); cornerRadius = dpf(8f) }
+            background = GradientDrawable().apply { setColor(Ui.withAlpha(if (n.priority) Ui.SUCCESS else CoverTheme.accent, 60)); cornerRadius = dpf(8f) }
             addView(ImageView(ctx).apply { setImageDrawable(Ico(if (n.priority) Ico.Kind.CASH else Ico.Kind.BELL, Color.WHITE, 2.2f)) },
                 FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
         }
@@ -449,7 +453,7 @@ class CoverGlass(private val ctx: Context) {
         val name = if (n.priority) listOf("Hesap", n.text).filter { it.isNotBlank() }.joinToString(" · ") else appLabel(n.pkg)
         addView(tv(Ui.Type.STRONG).apply { text = name; maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        addView(tv(Ui.Type.CAPTION, Ui.MUTED).apply { text = CoverNotices.ago(n.at, now); maxLines = 1 },
+        addView(tv(Ui.Type.CAPTION, CoverTheme.SECOND).apply { text = CoverNotices.ago(n.at, now); maxLines = 1 },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
         if (n.count > 1) addView(tv(Ui.Type.FIGURE_M).apply { text = n.count.toString(); textSize = 22f; gravity = Gravity.END; minWidth = dp(26); maxLines = 1 },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })

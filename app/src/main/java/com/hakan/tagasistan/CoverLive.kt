@@ -115,7 +115,7 @@ object CoverLive {
      * Sürekli hareket yalnız etkin adımın nabzıdır; perde görünmezken durur ([onVisibilityAggregated]).
      */
     class StepsView(ctx: Context) : View(ctx) {
-        var accent = Ui.ACCENT
+        var accent = CoverTheme.accent
         private var marks: List<Mark> = List(Step.values().size) { Mark.TODO }
         private var from: List<Mark> = marks
         private var t = 1f          // geçiş 0..1

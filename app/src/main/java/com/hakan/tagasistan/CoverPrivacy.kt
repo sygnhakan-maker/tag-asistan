@@ -113,7 +113,7 @@ class CoverPrivacy(
             paint.strokeWidth = s
             r.set(s, s, width - s, height - s)
             paint.color = Color.argb(50, 255, 255, 255); c.drawArc(r, 0f, 360f, false, paint)
-            paint.color = Color.rgb(0x8C, 0xC3, 0xFC)
+            paint.color = CoverTheme.accent
             if (p > 0f) c.drawArc(r, -90f, 360f * p.coerceIn(0f, 1f), false, paint)
         }
     }
@@ -131,7 +131,7 @@ class CoverPrivacy(
     }
 
     private val portVal = tv(Ui.Type.FIGURE_M, Ui.SUCCESS).apply { maxLines = 1 }
-    private val portSub = tv(Ui.Type.CAPTION, Color.argb(190, 255, 255, 255)).apply { maxLines = 1 }
+    private val portSub = tv(Ui.Type.CAPTION, CoverTheme.SECOND).apply { maxLines = 1 }
     private val spark = Spark(ctx)
     private val portW = widget().apply {
         addView(head(Ico.Kind.CHART, "Portföy", Ui.SUCCESS))
@@ -140,9 +140,10 @@ class CoverPrivacy(
     }
     private val stepsRing = Ring(ctx)
     private val stepsVal = tv(Ui.Type.FIGURE_S).apply { maxLines = 1 }
-    private val stepsSub = tv(Ui.Type.CAPTION, Color.argb(190, 255, 255, 255)).apply { maxLines = 1 }
+    private val stepsSub = tv(Ui.Type.CAPTION, CoverTheme.SECOND).apply { maxLines = 1 }
+    private val stepsHead = head(Ico.Kind.STEPS, "Adımlar", CoverTheme.accent)
     private val stepsW = widget().apply {
-        addView(head(Ico.Kind.STEPS, "Adımlar", Ui.ACCENT))
+        addView(stepsHead)
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             addView(stepsRing, LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(10) })
@@ -183,7 +184,7 @@ class CoverPrivacy(
             }, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(12) })
             val col = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(tv(Ui.Type.CAPTION, Color.argb(170, 255, 255, 255)).apply { text = "$app · şimdi"; maxLines = 1 })
+                addView(tv(Ui.Type.CAPTION, CoverTheme.SECOND).apply { text = "$app · şimdi"; maxLines = 1 })
                 addView(title); addView(body)
             }
             addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -221,7 +222,7 @@ class CoverPrivacy(
     // İş sürerken: antrenman
     private val runBig = tv(Ui.Type.FIGURE_M).apply { maxLines = 1 }
     private val runSub = tv(Ui.Type.LABEL, Color.argb(215, 255, 255, 255)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-    private val runHead = head(Ico.Kind.ROUTE, "Antrenman · sürüyor", Ui.ACCENT)
+    private val runHead = head(Ico.Kind.ROUTE, "Antrenman · sürüyor", CoverTheme.accent)
     /**
      * v0.9.85 canlı durumun kılık değiştirmiş kısa hâli ("Hazırlanıyor 2/4", "Hazır"): adım adı ve yolcu sözü geçmez.
      * Adım takıldıysa kehribar olur ve dokununca yeniden denenir ([Cover.State.liveRetry]).
@@ -313,13 +314,21 @@ class CoverPrivacy(
     }
 
     val view: FrameLayout = FrameLayout(ctx).apply {
-        background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Color.rgb(0x3A, 0x35, 0x50), Color.rgb(0x1F, 0x3A, 0x44), Color.rgb(0x15, 0x16, 0x1D)))
+        background = CoverTheme.backdrop(ctx)   // v0.9.85: normal perdeyle aynı hazır tema
         val m = FrameLayout.LayoutParams.MATCH_PARENT
         addView(frame, FrameLayout.LayoutParams(m, m))
         addView(sheet, FrameLayout.LayoutParams(m, m))
         isClickable = true   // altındaki klasik perdeye dokunuş geçmesin
         visibility = View.GONE
+    }
+
+    /** v0.9.85: hazır tema değişti; zemin, Adımlar halkası ve başlık simgeleri yeni vurguyla çizilir. */
+    fun applyTheme() {
+        glassKit.tintHead(stepsHead, Ico.Kind.STEPS, CoverTheme.accent)
+        glassKit.tintHead(runHead, Ico.Kind.ROUTE, CoverTheme.accent)
+        stepsRing.invalidate()
+        lastSig = ""
+        view.invalidate()
     }
 
     init { setInsets(dp(32), 0, 0) }
@@ -483,7 +492,7 @@ class CoverPrivacy(
             common.filter { it !== main }.take(3).forEach { b ->
                 shown += b
                 val unread = b.badge > 0
-                rounds += glassKit.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), if (unread) Ui.ACCENT else null,
+                rounds += glassKit.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), if (unread) CoverTheme.accent else null,
                     desc = b.label + if (unread) " · ${b.badge} yeni" else "", tint = if (unread) Color.rgb(0xC4, 0xE2, 0xFF) else Ui.FG,
                     badge = b.badge) { v -> run(v, actions[b.label + b.color] ?: b) }
             }

@@ -63,7 +63,7 @@ class CoverMix(
     private val tr = Locale("tr", "TR")
     private val W = LinearLayout.LayoutParams.WRAP_CONTENT
     private val SOFT = Color.argb(215, 255, 255, 255)
-    private val DIMW = Color.argb(170, 255, 255, 255)
+    private val DIMW = CoverTheme.SECOND
     private val SOFT_RED = Color.rgb(0xE8, 0xA3, 0xA3)
     /** Perde üstündeki ikincil yazı: gri yerine %82 beyaz (taslak). */
     private val QUIET = Color.argb(209, 255, 255, 255)
@@ -210,7 +210,7 @@ class CoverMix(
         val text = l.flash.ifBlank { l.text }
         if (done) liveQuietTv.text = text else {
             // Yolcu araçtayken vurgu rengi yok: nötr beyaz
-            val acc = if (quiet) Ui.FG else Ui.ACCENT
+            val acc = if (quiet) Ui.FG else CoverTheme.accent
             val c = if (stuck) Ui.WARNING else acc
             liveCard.background = GradientDrawable().apply {
                 setColor(Ui.withAlpha(c, if (stuck) 31 else if (quiet) 20 else 36)); cornerRadius = dpf(22f)
@@ -305,7 +305,8 @@ class CoverMix(
         addView(noteTv, LinearLayout.LayoutParams(0, W, 1f))
     }
     private val extraTv = tv(Ui.Type.LABEL, SOFT).apply { maxLines = 4; ellipsize = TextUtils.TruncateAt.END; setLineSpacing(dpf(2f), 1f) }
-    private val extraW = g.widget().apply { addView(g.head(Ico.Kind.BELL, "Sırada ve aramalar", Ui.ACCENT)); addView(extraTv, lp(top = 6)) }
+    private val extraHead = g.head(Ico.Kind.BELL, "Sırada ve aramalar", CoverTheme.accent)
+    private val extraW = g.widget().apply { addView(extraHead); addView(extraTv, lp(top = 6)) }
 
     private fun capTv(s: String, c: Int = DIMW) = tv(Ui.Type.CAPTION, c).apply { text = s; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
     private fun figTv(s: String, sp: Float, c: Int = Ui.FG) = tv(Ui.Type.FIGURE_M, c).apply { text = s; textSize = sp; maxLines = 1 }
@@ -455,6 +456,13 @@ class CoverMix(
         sheet.setPadding(sidePx + dp(12), topPx + dp(12), sidePx + dp(12), bottomPx + dp(12))
     }
 
+    /** v0.9.85: hazır tema değişti; zemin, halka ve vurgulu parçalar yeni renkle yeniden çizilir. */
+    fun applyTheme() {
+        g.tintHead(extraHead, Ico.Kind.BELL, CoverTheme.accent)
+        lastSig = ""; lastKind = ""; lastDock = "-"
+        view.invalidate()
+    }
+
     /** Sürücünün seçtiği resim varsa geçişli zeminin yerine o gelir (üstünde koyu örtü, yazı okunsun). */
     fun setWallpaper(b: Bitmap?) {
         wallpaper.setImageBitmap(b); show(wallpaper, b != null); show(scrim, b != null)
@@ -508,7 +516,7 @@ class CoverMix(
         show(togoTv, wait && day != null && day.target > 0); show(mini, wait && day != null)
         if (day == null) return
         val hit = day.target > 0 && day.remaining <= 0.0
-        ring.color = when { quiet -> Ui.FG; hit -> Ui.SUCCESS; else -> Ui.ACCENT }
+        ring.color = when { quiet -> Ui.FG; hit -> Ui.SUCCESS; else -> CoverTheme.accent }
         ring.paceColor = if (quiet) Ui.FG else Color.argb(217, 255, 255, 255)
         ring.arcAlpha = if (quiet) 0.6f else 1f
         val net = money(day.net)
@@ -939,7 +947,7 @@ class CoverMix(
         val tone = when (b.color) { Cover.GREEN -> Ui.SUCCESS; Cover.YELLOW -> Ui.WARNING; Cover.RED -> Ui.DANGER; else -> null }
         // Okunmamış mesaj varken düğme hafif vurgu tonunda ve sayı rozetli
         val unread = b.badge > 0
-        return g.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), if (unread) Ui.ACCENT else tone,
+        return g.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), if (unread) CoverTheme.accent else tone,
             desc = b.label + if (unread) " · ${b.badge} yeni" else "", tint = if (unread) Color.rgb(0xC4, 0xE2, 0xFF) else tint, badge = b.badge) { v -> tap(v, b) }
     }
 

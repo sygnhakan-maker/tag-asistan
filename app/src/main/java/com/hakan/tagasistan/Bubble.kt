@@ -63,12 +63,15 @@ class Bubble(
     private val tripleEnabled: () -> Boolean = { false },
 ) {
 
-    enum class Mode(val color: Int) {
+    enum class Mode(private val fixed: Int) {
         IDLE(Ui.FAINT),
         GOOD(Ui.SUCCESS),
         OK(Ui.WARNING),
         BAD(Ui.DANGER),
-        BUSY(Ui.ACCENT),
+        BUSY(0);
+
+        /** İş sürüyor rengi perdenin hazır temasından gelir (v0.9.85); karar renkleri (yeşil / kehribar / kırmızı) sabittir. */
+        val color: Int get() = if (this == BUSY) CoverTheme.accent else fixed
     }
 
     /** Kartta gösterilecek teklif. [countdown]: 1 → 0 dolu çubuk (otomatik kabul yoksa null). */
@@ -143,6 +146,9 @@ class Bubble(
     private val tabCircle = RectF()
 
     /** Temayı uygular (gösterilirken ayardan okunur). */
+    /** v0.9.85: perdenin hazır teması değişti; "iş sürüyor" halkası yeni vurguyla çizilir. */
+    fun refreshAccent() { tab.invalidate(); frame.invalidate() }
+
     fun setTheme(key: String) {
         val t = BubbleSkin.Theme.of(key)
         if (t == skin && card.background is BubbleSkin.Bg) return
@@ -186,7 +192,7 @@ class Bubble(
             val p = progress
             when {
                 decided -> Charts.drawRing(c, rw, rw, ring, rect, 1f, mode.color)
-                p != null -> Charts.drawRing(c, rw, rw, ring, rect, p, if (mode == Mode.BUSY) Ui.ACCENT else Ui.SUCCESS,
+                p != null -> Charts.drawRing(c, rw, rw, ring, rect, p, if (mode == Mode.BUSY) CoverTheme.accent else Ui.SUCCESS,
                     track = Ui.withAlpha(Ui.FG, 40))
                 else -> Charts.drawRing(c, rw, rw, ring, rect, 1f, mode.color)
             }
