@@ -156,6 +156,8 @@ class MainActivity : Activity() {
         super.onResume()
         Finance.addListener(financeChanged)
         h.post(ticker)
+        // v0.9.85: sistem ayarından dönünce Sağlık yeniden denetlenir
+        health?.refresh(); healthAt = 0L
         // Ayardan geri dönüldüyse bekleyen güncellemeyi kur
         if (Updater.pendingApk != null) installPendingUpdate()
         // v0.9.43 hızlı temizlik: hafif temizlikten sonra Co-Pilot'a dönülünce perde / baloncuk geri gelir
@@ -228,6 +230,15 @@ class MainActivity : Activity() {
             visibility = if (prefs.sleeping) View.VISIBLE else View.GONE
         }
         col.addView(sleepNote)
+        // v0.9.85: izin / pil sorunu varsa küçük uyarı; dokununca Sağlık ekranı
+        healthNote = Kit.notice(this, "", Ui.DANGER).apply {
+            visibility = View.GONE
+            isClickable = true; isFocusable = true
+            minHeight = dp(48); gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener { openHealth() }
+        }
+        col.addView(healthNote)
+        healthAt = 0L
 
         // 1) Bugün net: büyük rakam solda, hedef halkası sağda; dokununca günlük rapor
         val hero = Kit.card(this).apply {
@@ -369,11 +380,10 @@ class MainActivity : Activity() {
             .setTitle("Gün bitsin mi?")
             .setMessage("Günün raporu kapanır. Bir sonraki vardiya yeni gün olarak başlar.")
             .setPositiveButton("Günü bitir") { _, _ ->
-                val s = WorkDay.close(this, maxOf(WorkDay.lastShiftEnd(this), WorkDay.start(this)))
-                if (s.isNotBlank()) AlertDialog.Builder(this).setTitle("Gün bitti").setMessage(s)
-                    .setPositiveButton("Tamam", null)
-                    .setNeutralButton("Günlük rapor") { _, _ -> reportKind = 0; showTab(1) }.show()
+                WorkDay.close(this, maxOf(WorkDay.lastShiftEnd(this), WorkDay.start(this)))
                 refreshLive()
+                // v0.9.85: kapanan gün özet ekranında gösterilir (açıksa yenilenir)
+                if (dayEnd != null) dayEnd?.refresh() else openDayEnd()
             }
             .setNegativeButton("Vazgeç", null)
             .show()
@@ -385,7 +395,7 @@ class MainActivity : Activity() {
     private fun rebuildActions(active: Boolean, dayOpen: Boolean) {
         val box = actionBox ?: return
         val cover = canOpenCover()
-        val sig = "$active|$dayOpen|$cover"
+        val sig = "$active|$dayOpen|$cover|${WorkDay.lastEnd(this) > 0L}"
         if (sig == actionSig) return
         actionSig = sig
         box.removeAllViews()
@@ -403,6 +413,9 @@ class MainActivity : Activity() {
             val second = mutableListOf(homeBtn("Martı'yı aç", Ico.Kind.CAR, null) { openMarti() })
             if (dayOpen) second += homeBtn("Günü bitir", Ico.Kind.STOP, Ui.DANGER) { onDayEnd() }
             box.addView(actionRow(*second.toTypedArray()), Kit.lp().apply { topMargin = dp(12) })
+            // v0.9.85: gün sonu özeti vardiya kapalıyken buradan yeniden açılır
+            if (dayOpen || WorkDay.lastEnd(this) > 0L) box.addView(homeBtn("Gün sonu özeti", Ico.Kind.CHART, null) { openDayEnd() },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(Ui.TOUCH.toInt())).apply { topMargin = dp(12) })
         }
     }
 
@@ -465,6 +478,7 @@ class MainActivity : Activity() {
             }
         }
         rebuildActions(active, dayOpen)
+        refreshHealthNote()
         // 18.12 kaydı (v0.9.79 taraması): burada 3 sn'de bir dosyalar okunuyor, vardiya açıkken "vardiya kârı" (brüt − yakıt)
         // net gibi gösteriliyordu; perde ve baloncuk ise günün net'ini. Artık hepsi [Finance] görüntüsünden, tek net tanımıyla.
         val fin = Finance.snapshot(this)
@@ -556,13 +570,8 @@ class MainActivity : Activity() {
         }
         if (KeepAwakeService.running) {
             startService(i.setAction(if (endDay) KeepAwakeService.ACTION_END_DAY else KeepAwakeService.ACTION_STOP))
-            h.postDelayed({
-                val s = KeepAwakeService.lastSummary
-                if (s.isNotBlank()) AlertDialog.Builder(this).setTitle(if (endDay) "Gün bitti" else "Mola · vardiya kapandı").setMessage(s)
-                    .setPositiveButton("Tamam", null)
-                    .setNeutralButton("Günlük rapor") { _, _ -> reportKind = 0; showTab(1) }.show()
-                refreshLive()
-            }, 700)
+            // v0.9.85: vardiya kapanınca metin penceresi yerine gün sonu özeti ekranı (aynı net, tek kart)
+            h.postDelayed({ refreshLive(); openDayEnd() }, 700)
         } else {
             if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
                 android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -792,6 +801,61 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------ Enpara hesap defteri (v0.9.85)
 
     private var ledger: LedgerScreen? = null
+
+    private var dayEnd: DayEndScreen? = null
+    private var health: HealthScreen? = null
+
+    /** v0.9.85 gün sonu özeti: vardiya kapanınca ve ana sayfadaki düğmeden açılır. */
+    private fun openDayEnd() {
+        if (dayEnd != null) { dayEnd?.refresh(); return }
+        val s = DayEndScreen(this, onClose = { closeDayEnd() }, onEndDay = { onDayEnd() },
+            onLedger = { closeDayEnd(); openLedger() },
+            onWeek = { closeDayEnd(); reportKind = 1; showTab(1) })
+        dayEnd = s
+        addContentView(s.view, android.view.ViewGroup.LayoutParams(Kit.MATCH, Kit.MATCH))
+        s.refresh()
+    }
+
+    private fun closeDayEnd() {
+        val s = dayEnd ?: return
+        dayEnd = null
+        (s.view.parent as? android.view.ViewGroup)?.removeView(s.view)
+        showTab(tab)
+    }
+
+    /** v0.9.85 Sağlık ekranı: izin ve sistem ayarı denetimi ([Health]). */
+    private fun openHealth() {
+        if (health != null) return
+        val s = HealthScreen(this) { closeHealth() }
+        health = s
+        addContentView(s.view, android.view.ViewGroup.LayoutParams(Kit.MATCH, Kit.MATCH))
+    }
+
+    private fun closeHealth() {
+        val s = health ?: return
+        health = null
+        (s.view.parent as? android.view.ViewGroup)?.removeView(s.view)
+        healthAt = 0L
+        showTab(tab)
+    }
+
+    private var healthNote: TextView? = null
+    private var healthAt = 0L
+    private val createdAt = System.currentTimeMillis()
+
+    /**
+     * Ana ekrandaki küçük sağlık uyarısı: sorun varsa görünür, dokununca Sağlık açılır. 15 sn'de bir denetlenir;
+     * açılışın ilk saniyelerinde servisler henüz bağlanmamış olabilir, o yüzden beklenir.
+     */
+    private fun refreshHealthNote() {
+        val tv = healthNote ?: return
+        val now = System.currentTimeMillis()
+        if (now - createdAt < 5_000 || now - healthAt < 15_000) return
+        healthAt = now
+        val note = try { Health.homeNote(Health.items(Health.read(this))) } catch (_: Exception) { null }
+        tv.text = note?.let { "$it · dokun" } ?: ""
+        tv.visibility = if (note != null) View.VISIBLE else View.GONE
+    }
 
     /** Hesap defteri ekranını bütün sayfanın üstüne açar (geri: kapanır, alttaki sekme yenilenir). */
     private fun openLedger() {
@@ -1117,7 +1181,9 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (ledger != null) closeLedger()
+        if (health != null) closeHealth()
+        else if (dayEnd != null) closeDayEnd()
+        else if (ledger != null) closeLedger()
         else if (coverTheme != null) closeCoverTheme()
         else if (tab == 3 && settingsPage >= 0) { settingsPage = -1; showTab(3) }
         else @Suppress("DEPRECATION") super.onBackPressed()
@@ -1201,6 +1267,12 @@ class MainActivity : Activity() {
         Kit.row(this, p.icon, p.title, p.summary()) { settingsPage = p.id; showTab(3) }
 
     private fun pageSetup(col: LinearLayout) {
+        // v0.9.85: bütün izinlerin durumu tek ekranda
+        col.addView(Kit.group(this).apply {
+            val n = try { Health.problems(Health.items(Health.read(this@MainActivity))) } catch (_: Exception) { 0 }
+            addView(Kit.row(this@MainActivity, Ico.Kind.SHIELD, "Sağlık", "İzinler, pil kısıtı ve Martı için öneriler",
+                value = if (n > 0) "$n sorun" else "Sorun yok", tone = if (n > 0) Ui.DANGER else Ui.FG) { openHealth() })
+        })
         col.addView(section("Gerekli"))
         col.addView(button("1) Erişilebilirlik: Co-Pilot'u aç", card) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -1936,15 +2008,14 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private var updateForced = false
-
     private fun doUpdate() {
-        if (Tracker.phase != Tracker.Phase.NONE && !updateForced) {
-            // Kurulum asistanı yeniden başlatır: yolculuk ortasında yapılmasın (13.12 16:35'te iş kaydı bozuldu)
-            AlertDialog.Builder(this).setTitle("Süren bir yolculuk var")
-                .setMessage("Güncelleme kurulurken asistan kapanıp açılır. Yolculuk bitince güncellemen daha güvenli.")
-                .setPositiveButton("Sonra", null)
-                .setNegativeButton("Yine de güncelle") { _, _ -> updateForced = true; doUpdate() }.show()
+        // 18.12 kaydı: güncelleme yolcu araçtayken kuruldu, asistan yeniden başladı. İş / teklif sürerken kurulmaz;
+        // "Yine de güncelle" kaldırıldı (13.12 16:35'te de iş kaydı böyle bozulmuştu).
+        UpdateGuard.whyNow(this)?.let { why ->
+            Recorder.log(this, "GÜNCELLEME", "Kurulum istendi ama ertelendi: $why")
+            AlertDialog.Builder(this).setTitle("Güncelleme iş bitince")
+                .setMessage("Kurulum asistanı kapatıp açar. " + UpdateGuard.notice(why))
+                .setPositiveButton("Tamam", null).show()
             return
         }
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
@@ -1961,10 +2032,7 @@ class MainActivity : Activity() {
                 } else if (Updater.isSamsung()) {
                     updateBtn.text = "İndirildi — kurulum bekliyor"
                     askAutoBlocker(f)
-                } else {
-                    updateBtn.text = "Kurulum açılıyor…"
-                    Updater.install(this, f)
-                }
+                } else installOrWait(f)
             }
         }.start()
     }
@@ -1980,10 +2048,7 @@ class MainActivity : Activity() {
                 Updater.openAutoBlocker(this, f)
                 toast("Otomatik Engelleyici'yi kapat")
             }
-            .setNeutralButton("Zaten kapalı, kur") { _, _ ->
-                updateBtn.text = "Kurulum açılıyor…"
-                Updater.install(this, f)
-            }
+            .setNeutralButton("Zaten kapalı, kur") { _, _ -> installOrWait(f) }
             .setNegativeButton("Sonra", null)
             .show()
     }
@@ -2002,9 +2067,23 @@ class MainActivity : Activity() {
         checkUpdate(true)
     }
 
+    /** Kurulum ekranını açar; indirme sürerken iş / teklif başladıysa dosya bekler, iş bitince kurulur. */
+    private fun installOrWait(f: File) {
+        if (Updater.install(this, f)) updateBtn.text = "Kurulum açılıyor…"
+        else {
+            updateBtn.text = "İndirildi — iş bitince kurulacak"
+            toast("Güncelleme indirildi. " + UpdateGuard.notice(UpdateGuard.whyNow(this) ?: "iş sürüyor"))
+        }
+    }
+
+    private var updateWaitToastAt = 0L
+
     private fun installPendingUpdate() {
-        if (Tracker.phase != Tracker.Phase.NONE && !updateForced) {
-            toast("Yolculuk bitince kurulacak (uygulamayı yeniden açman yeter)")
+        val why = UpdateGuard.whyNow(this)
+        if (why != null) {
+            // onResume her dönüşte buraya gelir: söz en çok dakikada bir söylenir
+            val now = System.currentTimeMillis()
+            if (now - updateWaitToastAt > 60_000) { updateWaitToastAt = now; toast("Güncelleme hazır. " + UpdateGuard.notice(why)) }
             return
         }
         if (Updater.installPending(this)) updateBtn.text = "Kurulum açılıyor…"

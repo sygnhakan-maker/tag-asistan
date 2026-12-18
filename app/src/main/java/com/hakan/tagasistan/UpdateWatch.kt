@@ -42,10 +42,29 @@ object UpdateWatch {
     fun onInfo(ctx: Context, info: Updater.Info) {
         val p = Prefs(ctx)
         if (!shouldNotify(info.code, Updater.currentCode(ctx), p.notifiedUpdateCode)) return
+        // 18.12 kaydı: iş / teklif sürerken bildirim gösterilmez; iş bitince [flush] gösterir
+        val why = UpdateGuard.whyNow(ctx)
+        if (why != null) {
+            if (deferred?.code != info.code) Recorder.log(ctx, "GÜNCELLEME", "Yeni sürüm v${info.name} bildirimi ertelendi: $why")
+            deferred = info
+            return
+        }
+        deferred = null
         if (show(ctx, info)) {
             p.notifiedUpdateCode = info.code
             Recorder.log(ctx, "GÜNCELLEME", "Yeni sürüm bildirildi: v${info.name} (${info.code})")
         }
+    }
+
+    /** İş sürerken bulunan, bildirimi ertelenen sürüm. */
+    @Volatile var deferred: Updater.Info? = null
+        private set
+
+    /** Ertelenen bildirim varsa ve iş bittiyse gösterir (vardiya servisi dakikada bir çağırır). */
+    fun flush(ctx: Context) {
+        val info = deferred ?: return
+        if (UpdateGuard.whyNow(ctx) != null) return
+        onInfo(ctx.applicationContext, info)
     }
 
     private fun show(ctx: Context, info: Updater.Info): Boolean = try {

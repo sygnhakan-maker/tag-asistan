@@ -53,13 +53,24 @@ object Updater {
         return null
     }
 
-    fun install(ctx: Context, apk: File) {
+    /**
+     * Kurulum ekranını açar. 18.12 kaydı: iş / teklif sürerken açılmaz ([UpdateGuard]); dosya [pendingApk] olarak
+     * bekler, iş bitince uygulama açıldığında kurulur. Açıldıysa true.
+     */
+    fun install(ctx: Context, apk: File): Boolean {
+        val why = UpdateGuard.whyNow(ctx)
+        if (why != null) {
+            pendingApk = apk
+            Recorder.log(ctx, "GÜNCELLEME", "Kurulum ertelendi: $why")
+            return false
+        }
         val uri = ShareProvider.uriFor(apk)
         val i = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         ctx.startActivity(i)
+        return true
     }
 
     // ------------------------------------------------------------ Samsung Otomatik Engelleyici
@@ -110,8 +121,7 @@ object Updater {
         pendingApk = null
         waitBlockerUntil = 0L
         if (!f.exists()) return false
-        install(ctx, f)
-        return true
+        return install(ctx, f)   // iş sürüyorsa dosya yeniden beklemeye alınır
     }
 
     private fun get(url: String): ByteArray {

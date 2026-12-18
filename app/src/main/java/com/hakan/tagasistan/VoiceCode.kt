@@ -97,7 +97,8 @@ class VoiceCode(private val ctx: Context, private val onState: (String) -> Unit)
                 listening = false
                 val alts = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
                 val code = CodeWords.code(alts)
-                Recorder.log(ctx, "KOD", "Duyulan: ${alts.take(3).joinToString(" / ")} → ${code ?: "4 hane yok"}")
+                // 18.12 kaydı: duyulan söz (araç içi konuşma) kayda yazılmaz; yalnız kod bulundu mu
+                Recorder.log(ctx, "KOD", VoiceLog.line(code, alts.size))
                 destroy()
                 hardErrors = 0
                 if (code != null) {

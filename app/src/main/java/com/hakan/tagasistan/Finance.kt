@@ -167,6 +167,46 @@ object Finance {
             dayOf(today, target, hours).copy(balance = account?.balance), l.pendingFrom > 0L, jobs, account)
     }
 
+    /**
+     * Gün sonu özetinin verisi ([DayEnd], [DayEndScreen]). [day]: günün özeti (aynı net tanımı, bakiye dahil);
+     * [totals]: düşülenlerin dökümü; [from]–[to]: günün başı ve son vardiyanın bitişi (vardiya açıksa şimdi);
+     * [jobs]: günün işleri (kabul anı, işin neti; iptaller yok); [open]: gün hâlâ açık (kapatılabilir).
+     */
+    class End(
+        val day: Day, val totals: Earnings.Totals, val from: Long, val to: Long,
+        val jobs: List<Pair<Long, Double>>, val open: Boolean, val shiftOn: Boolean,
+    )
+
+    /**
+     * Gün sonu özetini hesaplar: gün açıksa o gün, kapalıysa SON KAPATILAN gün (kapanıştan sonra girilen gider
+     * "sıradaki gün"e yazılır; özet yine kapanan günü gösterir). Dosya okur: arka planda çağrılır.
+     */
+    fun dayEnd(ctx: Context, now: Long = System.currentTimeMillis()): End {
+        val l = Reports.load(ctx)
+        val title = "Gün sonu özeti"
+        val s = WorkDay.start(ctx)
+        val ls = WorkDay.lastStart(ctx); val le = WorkDay.lastEnd(ctx)
+        val shiftOn = Tracker.shiftActive
+        val t: Earnings.Totals; val from: Long; val to: Long
+        when {
+            s > 0L -> {
+                t = l.workDay(title, Earnings.Span(s, Long.MAX_VALUE, WorkDay.expFrom(ctx)))
+                from = s; to = if (shiftOn) now else maxOf(WorkDay.lastShiftEnd(ctx), s)
+            }
+            ls > 0L && le >= ls -> {
+                t = l.workDay(title, Earnings.Span(ls, le, WorkDay.lastExpFrom(ctx)))
+                from = ls; to = le
+            }
+            else -> { t = Reports.today(ctx, l); from = t.from; to = now }
+        }
+        val upTo = if (s > 0L) Long.MAX_VALUE else to
+        val jobs = Reports.rawJobs(ctx).filter { it.optLong("accepted") in from..upTo && it.optString("status") != "iptal" }
+            .map { o -> o.optLong("accepted") to o.optDouble("net", Double.NaN).let { n -> if (n.isNaN()) o.optDouble("passenger", 0.0) else n } }
+        val target = Prefs(ctx).effectiveDailyTarget.toDouble().coerceAtLeast(0.0)
+        val balance = try { Ledger.summary(ctx, now).balance } catch (_: Exception) { null }
+        return End(dayOf(t, target, hours).copy(balance = balance), t, from, to, jobs, s > 0L, shiftOn)
+    }
+
     /** Testler ve sıfırlama için: bellekteki görüntüyü unutur. */
     fun clear() { snap = null; hoursAt = -1L; autoTargetTried = false }
 }

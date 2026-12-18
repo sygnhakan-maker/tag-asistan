@@ -185,6 +185,32 @@ object CleanVerdict {
         else if (clearable) parts += "silinebilir bildirim"
         if (recents != null && !recents.clean) parts += "son uygulamalar ${RecentsRead.describe(recents)}"
         if (recents == null) parts += "son uygulamalar okunamadı"
-        return if (parts.isEmpty()) "tamamen temiz" else "kalan: ${parts.joinToString("; ")}"
+        return if (parts.isEmpty()) CLEAN else "kalan: ${parts.joinToString("; ")}"
+    }
+
+    const val CLEAN = "tamamen temiz"
+    const val PARTIAL = "kısmen temiz"
+
+    /** Basıldı ama sonucu görülemedi (düğme kapanmadı) ya da süre kalmadığı için hiç denenmedi. */
+    fun unverified(r: ForceStop.Result): Boolean = r == ForceStop.Result.STOPPED_UNVERIFIED || r == ForceStop.Result.NO_TIME
+
+    /**
+     * 18.12 kaydı: "Durmaya zorla: Martı — doğrulanamadı" iken satır "bütün adımlar tamam · tamamen temiz" bitiyordu.
+     * "Temizlik bitti" satırının sonu: [failed] olmayan adımlar, [unverified] sonucu doğrulanamayanlar, [finalLine] son
+     * kontrolün sözü ([line]; yapılmadıysa null). Olmayan ya da doğrulanamayan adım varken son kontrol temiz dese de
+     * sonuç "kısmen temiz"dir; "bütün adımlar tamam" yalnız ikisi de boşken yazılır.
+     */
+    fun overall(finalLine: String?, failed: List<String>, unverified: List<String>): String {
+        val steps = when {
+            failed.isEmpty() && unverified.isEmpty() -> " · bütün adımlar tamam"
+            else -> (if (failed.isEmpty()) "" else " · olmayanlar: ${failed.joinToString("; ")}") +
+                (if (unverified.isEmpty()) "" else " · doğrulanamayanlar: ${unverified.joinToString("; ")}")
+        }
+        val verdict = when {
+            finalLine == null -> "son kontrol yapılmadı"
+            finalLine == CLEAN && (failed.isNotEmpty() || unverified.isNotEmpty()) -> PARTIAL
+            else -> finalLine
+        }
+        return "$steps · $verdict"
     }
 }

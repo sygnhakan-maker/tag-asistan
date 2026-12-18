@@ -6980,6 +6980,8 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Temizliğin kendi adımı bir uygulamayı öne alıyor (uyku engeline takılmaz). */
     private var cleanLaunch = false
     private val cleanNotes = ArrayList<String>()
+    /** Yapıldı ama sonucu görülemeyen adımlar ([CleanVerdict.overall]: varsa sonuç "kısmen temiz"). */
+    private val cleanUnverified = ArrayList<String>()
 
     private fun cleanLog(s: String) = Recorder.log(this, "TEMİZLİK", s)
 
@@ -7248,6 +7250,7 @@ class MartiAccessibilityService : AccessibilityService() {
         cleanT0 = System.currentTimeMillis()
         cleaning = true
         cleanNotes.clear()
+        cleanUnverified.clear()
         cleanVerdict = null
         cleanBusySeen = false
         cleanRecentsOkAt = 0L
@@ -7635,6 +7638,8 @@ class MartiAccessibilityService : AccessibilityService() {
                 if (r == ForceStop.Result.NO_BUTTON || r == ForceStop.Result.NO_CONFIRM || r == ForceStop.Result.NOT_OPENED) {
                     cleanNotes += "$name durdurulamadı"
                 }
+                // 18.12 kaydı: "Durmaya zorla: Martı — doğrulanamadı" iken sonuç "tamamen temiz" yazıldı
+                if (CleanVerdict.unverified(r)) cleanUnverified += "$name durdu mu doğrulanamadı"
                 step(i + 1)
             }
             if (System.currentTimeMillis() - cleanT0 > ForceStop.BUDGET_MS) { done(ForceStop.Result.NO_TIME, -1); return }
@@ -7820,8 +7825,7 @@ class MartiAccessibilityService : AccessibilityService() {
         vibrate(60)
         val sec = (System.currentTimeMillis() - cleanT0) / 100 / 10.0
         // 16.12 kaydı: son kontrolün sonucu ("tamamen temiz" / "kalan: …") da yazılır
-        cleanLog("Temizlik bitti: $sec sn" + (if (cleanNotes.isEmpty()) " · bütün adımlar tamam" else " · olmayanlar: ${cleanNotes.joinToString("; ")}") +
-            " · ${cleanVerdict ?: "son kontrol yapılmadı"}" +
+        cleanLog("Temizlik bitti: $sec sn" + CleanVerdict.overall(cleanVerdict, cleanNotes, cleanUnverified) +
             " · asistan uykuda (vardiya başlatılınca döner)")
         noNotifAccessWarn()
         h.post { refreshCover() }
@@ -7925,4 +7929,7 @@ class MartiAccessibilityService : AccessibilityService() {
         const val MARTI_MISSING = "Martı bulunamadı: Güvenli Klasör'de ya da devre dışı olabilir"
         @Volatile var instance: MartiAccessibilityService? = null
     }
+
+    /** 18.12 kaydı ([UpdateGuard]): teklif ekranda ya da kabul / ret bekliyor; bu sırada güncelleme bildirilmez, kurulmaz. */
+    fun offerOpenForUpdate(): Boolean = offerVisible || pendingAccept != null || pendingReject != null
 }

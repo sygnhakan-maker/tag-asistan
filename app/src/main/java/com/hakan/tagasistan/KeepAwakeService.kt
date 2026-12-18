@@ -34,6 +34,8 @@ class KeepAwakeService : Service(), LocationListener {
         override fun run() {
             Tracker.tick(this@KeepAwakeService)
             checkLocationType(appOpened = false)
+            // 18.12 kaydı: iş sürerken ertelenen "Yeni sürüm var" bildirimi iş bitince gösterilir
+            try { UpdateWatch.flush(this@KeepAwakeService) } catch (_: Exception) {}
             updateNotification()
             h.postDelayed(this, 60_000)
         }
@@ -194,26 +196,49 @@ class KeepAwakeService : Service(), LocationListener {
             .build()
     }
 
+    private fun hasBackgroundLocation() = Build.VERSION.SDK_INT >= 29 &&
+        checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** Uygulama şu an ekranda mı (Android 14+ konum türünde ön plan servisi yalnız o zaman başlatılabilir). */
+    private fun appVisible(): Boolean = try {
+        val st = android.app.ActivityManager.RunningAppProcessInfo()
+        android.app.ActivityManager.getMyMemoryState(st)
+        st.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    } catch (_: Exception) { false }
+
+    /** Konum türü istenmeden başlandı: bayrak tutulur, [checkLocationType] koşul sağlanınca yükseltir. */
+    private fun markLocationMissing() {
+        if (locationTypeMissing) return
+        locationTypeMissing = true
+        missingSince = System.currentTimeMillis()
+        lastRetryAt = missingSince
+        silentLogged = false
+        CarNotify.post(this, CarNotify.ID_JOB, FgsLocation.CARD, important = true)
+    }
+
     private fun startForegroundCompat() {
         val n = buildNotification()
         if (Build.VERSION.SDK_INT >= 34) {
-            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            if (hasLocation()) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            // 18.12 kaydı ("Konumlu başlatılamadı: Starting FGS with type location"): izin ya da ön plan koşulu yokken
+            // konum türü hiç istenmez ([FgsStart]); servis türsüz başlar, koşul sağlanınca yükseltilir.
+            val fine = hasLocation()
+            if (!FgsStart.withLocation(fine, hasBackgroundLocation(), appVisible(), MartiAccessibilityService.instance != null)) {
+                startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                if (FgsStart.upgradeLater(fine, startedWithLocation = false)) {
+                    if (!locationTypeMissing) Recorder.log(this, "VARDİYA", FgsStart.LOG_DEFERRED)
+                    markLocationMissing()
+                }
+                return
+            }
             try {
-                startForeground(ID, n, type)
+                startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
                 locationTypeMissing = false
             } catch (e: Exception) {
-                // Arka planda yeniden başlatılırken konum türüne izin verilmeyebilir
+                // Koşul sağlanmış göründüğü hâlde sistem izin vermedi: türsüz sürdür, sonra yeniden dene
                 Recorder.log(this, "VARDİYA", "Konumlu başlatılamadı: ${e.message}")
                 startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
                 // 17.12 kaydı: tür kaybı bir daha istenmiyordu. Bayrak tutulur, [checkLocationType] yeniden dener
-                if (hasLocation() && !locationTypeMissing) {
-                    locationTypeMissing = true
-                    missingSince = System.currentTimeMillis()
-                    lastRetryAt = missingSince
-                    silentLogged = false
-                    CarNotify.post(this, CarNotify.ID_JOB, FgsLocation.CARD, important = true)
-                }
+                markLocationMissing()
             }
         } else {
             startForeground(ID, n)
@@ -232,6 +257,9 @@ class KeepAwakeService : Service(), LocationListener {
             Recorder.log(this, "VARDİYA", "GPS gelmiyor: konum türü yok, ${(now - maxOf(lastFixAt, missingSince)) / 1000} sn'dir konum gelmedi")
         }
         if (!FgsLocation.shouldRetry(locationTypeMissing, hasLocation(), lastRetryAt, appOpened, now)) return
+        // 18.12 kaydı: koşul (uygulama görünür ya da "her zaman" izni) yokken sistem yine reddeder; boşuna istenmez
+        if (!FgsStart.withLocation(hasLocation(), hasBackgroundLocation(), appOpened || appVisible(),
+                MartiAccessibilityService.instance != null)) return
         lastRetryAt = now
         try {
             startForeground(ID, buildNotification(),
