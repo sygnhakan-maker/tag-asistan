@@ -76,6 +76,28 @@ object Ui {
         const val SLIDE = 200L     // reddedince kartın yana kayışı
         fun ease(): android.view.animation.Interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
         fun exit(): android.view.animation.Interpolator = android.view.animation.PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
+
+        /** Sistemde "animasyonları kaldır" açıksa (animatör süre ölçeği 0) false: sürekli hareket başlatılmaz, durum sabit çizilir. */
+        fun enabled(): Boolean = try { android.animation.ValueAnimator.areAnimatorsEnabled() } catch (_: Throwable) { true }
+
+        /** Basış ölçeği (v0.9.85 düğme ailesi): basılıyken %93'e iner, bırakınca yerine döner. */
+        const val PRESS_SCALE = 0.93f
+
+        /**
+         * [v] basılıyken [PRESS_SCALE]'e küçülür. Basılı hali üst görünümden alan parçada da çalışır
+         * (isDuplicateParentStateEnabled). Süre ölçeği 0 ise geçiş anında olur.
+         */
+        fun pressScale(v: android.view.View, pressed: Float = PRESS_SCALE) {
+            fun to(scale: Float, ms: Long) = android.animation.AnimatorSet().apply {
+                playTogether(android.animation.ObjectAnimator.ofFloat(v, android.view.View.SCALE_X, scale),
+                    android.animation.ObjectAnimator.ofFloat(v, android.view.View.SCALE_Y, scale))
+                duration = ms; interpolator = ease()
+            }
+            v.stateListAnimator = android.animation.StateListAnimator().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), to(pressed, 90L))
+                addState(intArrayOf(), to(1f, FAST))
+            }
+        }
     }
 
     // ── Yazı tipleri ───────────────────────────────────────────────────────────────────────────

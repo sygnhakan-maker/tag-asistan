@@ -240,7 +240,24 @@ class CoverPrivacy(
 
     // Asıl eylem (tam genişlik) ve yuvarlak kısayollar
     private val primaryBox = FrameLayout(ctx)
-    private val roundRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+    private val roundRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; clipChildren = false }
+
+    // v0.9.85 durum söyleyen düğmeler: normal perdeyle aynı adım durumu, sözleri kılık değiştirmiş ("Sürüyor…", "Tamam", "Yenile")
+    private val btnStates = CoverLive.Buttons()
+    private val stateBtns = ArrayList<CoverGlass.StateBtn>()
+    internal val stateBtnsForTest: List<CoverGlass.StateBtn> get() = stateBtns
+    private fun track(v: View): View {
+        CoverGlass.stateOf(v)?.takeIf { it.step != null }?.let { h ->
+            stateBtns += h
+            h.show(btnStates.of(h.step), System.currentTimeMillis())
+        }
+        return v
+    }
+    private fun tapState(v: View, b: Cover.Btn) {
+        val retry = prepRetry
+        if (b.step != null && retry != null && CoverGlass.stateOf(v)?.state == CoverLive.BtnState.STUCK) { run(v, retry); return }
+        run(v, actions[b.label + b.color] ?: b)
+    }
 
     private val col = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
@@ -471,30 +488,29 @@ class CoverPrivacy(
 
         // Eylemler: teklifte alarmın içinde; değilse asıl eylem + yuvarlak kısayollar (en çok 3) + Göster + Diğer
         primaryBox.removeAllViews(); roundRow.removeAllViews()
+        stateBtns.clear()
+        btnStates.update(if (running) s.live else null, now).forEach { (step, st) ->
+            if (st != CoverLive.BtnState.IDLE) Recorder.log(ctx, "PERDE", "Düğme durumu (gizli): ${step.label} → " + CoverLive.btnLabel(step, st, step.label, disguise = true))
+        }
         val shown = ArrayList<Cover.Btn>()
         val rounds = ArrayList<View>()
         if (!offer) {
             val all = s.shortcuts + s.cardButtons
             val common = all.filterNot { isRare(it) || it.tucked }
             val main = common.firstOrNull { it.color == Cover.GREEN } ?: if (s.idle) common.firstOrNull { it.color == Cover.YELLOW } else null
-            if (main != null) primaryBox.addView(TextView(ctx).apply {
-                val c = if (main.color == Cover.YELLOW) Ui.WARNING else Ui.SUCCESS
-                Ui.style(this, Ui.Type.BUTTON, if (s.idle) Ui.FG else Ui.ON_PRIMARY)
-                text = when { s.idle && main.color == Cover.YELLOW -> "Mola"; s.idle -> "Odak aç"; else -> main.label }
-                textSize = 19f; gravity = Gravity.CENTER
-                background = if (s.idle) glassKit.faceLine(c) else glassKit.faceFill(c)
-                contentDescription = main.label
-                isClickable = true
-                setOnClickListener { v -> run(v, actions[main.label + main.color] ?: main) }
-            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(CoverGlass.MAIN_H)))
+            if (main != null) primaryBox.addView(track(glassKit.mainBtn(
+                when { s.idle && main.color == Cover.YELLOW -> "Mola"; s.idle -> "Odak aç"; else -> main.label }, null,
+                if (main.color == Cover.YELLOW) Ui.WARNING else Ui.SUCCESS, filled = !s.idle, desc = main.label,
+                step = main.step, disguise = true) { v -> tapState(v, main) }),
+                FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(CoverGlass.MAIN_H)))
             show(primaryBox, main != null)
             if (main != null) shown += main
             common.filter { it !== main }.take(3).forEach { b ->
                 shown += b
                 val unread = b.badge > 0
-                rounds += glassKit.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), if (unread) CoverTheme.accent else null,
+                rounds += track(glassKit.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), if (unread) CoverTheme.accent else null,
                     desc = b.label + if (unread) " · ${b.badge} yeni" else "", tint = if (unread) Color.rgb(0xC4, 0xE2, 0xFF) else Ui.FG,
-                    badge = b.badge) { v -> run(v, actions[b.label + b.color] ?: b) }
+                    badge = b.badge, step = b.step, disguise = true) { v -> tapState(v, b) })
             }
             // v0.9.85: normal moda dönüşün TEK yolu (seçim kalıcı)
             rounds += glassKit.roundBtn(Ico.Kind.UNLOCK, "Göster", desc = "Perdeyi göster") { onShow() }

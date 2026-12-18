@@ -25,6 +25,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -103,11 +105,12 @@ class Bubble(
     private val density = ctx.resources.displayMetrics.density
     private fun dp(v: Float) = (v * density).toInt()
     private fun dpf(v: Float) = v * density
-    private val size = dp(64f)
-    private val margin = dp(6f)
+    /** v0.9.85: gövde 80 dp; pencere, halkanın ışığı kesilmesin diye her yandan [BubbleFace.GLOW_PAD_DP] kadar büyük. */
+    private val size = dp(BubbleFace.SIZE_DP + 2 * BubbleFace.GLOW_PAD_DP)
+    private val margin = dp(2f)
     private val cardW = dp(296f)
     private val cardR = dpf(Ui.R_CARD)
-    private val tabInset = dpf(4f)
+    private val tabInset = dpf(BubbleFace.GLOW_PAD_DP)
     private var shown = false
     private var left = false
     private var expanded = false
@@ -141,8 +144,50 @@ class Bubble(
     private val ease = Ui.Motion.ease()
     /** v0.9.52 zemin teması (Ayarlar → Perde ve baloncuk). */
     private var skin = BubbleSkin.Theme.KARBON
-    /** Sekmede halkanın içinde günün neti (gizlilik görünümünde gösterilmez; boşsa "Co-Pilot"). */
+    /** Sekmede halkanın içinde günün neti (büyük) ve brütü; ikisi de boşsa "Co-Pilot". v0.9.85: her modda görünür. */
     private var netText = ""
+    private var grossText = ""
+
+    // ---- v0.9.85 neon nefes: ilerleme yayının iki geniş, saydam kopyası 3,6 sn'de bir parlayıp söner (bulanıklık yok).
+    // Yalnız sekme ekrandayken, ekran açıkken, beklerken ve sistem animasyonları açıkken çalışır.
+    private var breath: ValueAnimator? = null
+    /** Nefesin düzeyi 0..1; dururken orta değer (ışık sabit kalır). */
+    private var breathLevel = BubbleFace.REST
+    private var breathStep = -1
+    private var tabSeen = false
+    private var screenOn = true
+    private var breathWhy = ""
+    private val power by lazy { ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager }
+
+    private fun syncBreath() {
+        val why = BubbleFace.stillReason(shown = shown, seen = tabSeen, screenOn = screenOn, expanded = expanded || expandedLayout,
+            decided = isDecided(), busy = mode == Mode.BUSY, progress = progress, animations = Ui.Motion.enabled())
+        if (why == null) {
+            if (breath != null) return
+            breathStep = -1
+            breath = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = BubbleFace.BREATH_MS; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
+                addUpdateListener {
+                    breathLevel = BubbleFace.breath(it.animatedValue as Float)
+                    // Yavaş bir alfa değişimi: her karede değil, yalnız görünür bir adım değişince yeniden çizilir (pil)
+                    val q = (breathLevel * BubbleFace.STEPS).toInt()
+                    if (q != breathStep) { breathStep = q; tab.invalidate() }
+                }
+                start()
+            }
+            if (breathWhy != "nefes") { breathWhy = "nefes"; Recorder.log(ctx, TAG, "Baloncuk halkası nefes alıyor (hedef %${((progress ?: 0f) * 100).toInt()})") }
+        } else {
+            val was = breath != null
+            breath?.cancel(); breath = null
+            breathLevel = BubbleFace.REST
+            if (was) tab.invalidate()
+            if (was && breathWhy != why) { breathWhy = why; Recorder.log(ctx, TAG, "Baloncuk halkası durdu: $why") }
+            else if (!was) breathWhy = why
+        }
+    }
+
+    /** Çizim testleri için: nefes animasyonu çalışıyor mu. */
+    internal val breathingForTest: Boolean get() = breath?.isRunning == true
     private val tabCircle = RectF()
 
     /** Temayı uygular (gösterilirken ayardan okunur). */
@@ -157,11 +202,20 @@ class Bubble(
         tab.invalidate(); frame.invalidate()
     }
 
-    /** Sekmede gösterilecek kısa tutar ("₺1.240"); boş: "Co-Pilot". */
-    fun setNet(text: String) {
-        if (text == netText) return
-        netText = text
+    /**
+     * Günün rakamları ([Finance.Day]): büyük rakam net, altında brüt ("1.385 brüt"); ₺ ve yüzde yazılmaz, yüzdeyi halka
+     * söyler. [progress] günlük hedefe ilerleme (0..1; hedef yoksa null).
+     */
+    fun setDay(net: Double, gross: Double, progress: Float?) {
+        val n = BubbleFace.figure(net); val g = BubbleFace.figure(gross)
+        val p = progress?.coerceIn(0f, 1f)
+        if (n == netText && g == grossText && p == this.progress) return
+        val changed = n != netText || g != grossText
+        netText = n; grossText = g; this.progress = p
+        tab.contentDescription = "Co-Pilot · bugün net $n, brüt $g" + (p?.let { " · hedefin yüzde ${(it * 100).toInt()}" } ?: "")
+        if (changed) Recorder.log(ctx, TAG, "Baloncuk rakamı: net $n · brüt $g" + (p?.let { " · hedef %${(it * 100).toInt()}" } ?: ""))
         tab.invalidate()
+        syncBreath()
     }
 
     // ------------------------------------------------------------ sekme
@@ -172,58 +226,100 @@ class Bubble(
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER; color = Ui.FG
             typeface = Ui.Type.NAV.face; textSize = 11f * density; letterSpacing = 0.02f
+            fontFeatureSettings = Ui.TABULAR
             setShadowLayer(3f, 0f, 1f, Color.BLACK)
         }
+        private val unit = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Ui.MUTED; setShadowLayer(3f, 0f, 1f, Color.BLACK)
+        }
         private val rect = RectF()
+
+        private fun arc(c: Canvas, widthDp: Float, color: Int, alpha: Int, sweep: Float) {
+            if (alpha <= 0 || sweep <= 0.5f) return
+            ring.strokeWidth = widthDp * density
+            ring.color = Ui.withAlpha(color, alpha.coerceIn(0, 255))
+            c.drawArc(rect, -90f, sweep, false, ring)
+        }
 
         override fun onDraw(c: Canvas) {
             val w = width.toFloat(); val h = height.toFloat()
             val inset = tabInset
             val decided = isDecided()
             tabCircle.set(inset, inset, w - inset, h - inset)
-            BubbleSkin.draw(c, tabCircle, tabCircle.width() / 2, skin, density, 240)
+            BubbleSkin.draw(c, tabCircle, tabCircle.width() / 2, skin, density, 245)
             if (decided) {
                 fill.color = Ui.withAlpha(mode.color, 70)
                 c.drawCircle(w / 2, h / 2, w / 2 - inset, fill)
             }
-            ring.strokeWidth = (if (decided) 4f else 3.5f) * density
-            c.save(); c.translate(inset - ring.strokeWidth / 2, inset - ring.strokeWidth / 2)
-            val rw = w - 2 * inset + ring.strokeWidth
-            val p = progress
-            when {
-                decided -> Charts.drawRing(c, rw, rw, ring, rect, 1f, mode.color)
-                p != null -> Charts.drawRing(c, rw, rw, ring, rect, p, if (mode == Mode.BUSY) CoverTheme.accent else Ui.SUCCESS,
-                    track = Ui.withAlpha(Ui.FG, 40))
-                else -> Charts.drawRing(c, rw, rw, ring, rect, 1f, mode.color)
+            // Halka gövdenin kenarının hemen içinde (4 dp); ışık kopyaları gövdenin dışına, pencere payına taşar
+            val half = BubbleFace.RING_DP / 2f * density
+            rect.set(tabCircle); rect.inset(half + 0.5f * density, half + 0.5f * density)
+            ring.strokeWidth = BubbleFace.RING_DP * density
+            ring.color = Color.argb(36, 255, 255, 255)
+            c.drawArc(rect, 0f, 360f, false, ring)
+            val look = BubbleFace.look(decided, mode == Mode.BUSY, progress, mode.color, CoverTheme.accent, CoverTheme.accent2, Ui.SUCCESS)
+            val sweep = 360f * look.sweep
+            if (look.glow) {
+                arc(c, BubbleFace.GLOW_OUT_DP, look.glowColor, BubbleFace.glowAlpha(breathLevel, outer = true), sweep)
+                arc(c, BubbleFace.GLOW_IN_DP, look.glowColor, BubbleFace.glowAlpha(breathLevel, outer = false), sweep)
             }
-            c.restore()
+            arc(c, BubbleFace.RING_DP, look.color, look.alpha, sweep)
             if (decided) {
                 val kind = when (mode) { Mode.GOOD -> Ico.Kind.CHECK; Mode.OK -> Ico.Kind.ALERT; else -> Ico.Kind.CLOSE }
-                val s = (26 * density).toInt()
+                val s = (30 * density).toInt()
                 val d = Ico(kind, Ui.FG, 2.8f)
                 d.setBounds(((w - s) / 2).toInt(), ((h - s) / 2).toInt(), ((w + s) / 2).toInt(), ((h + s) / 2).toInt())
                 d.draw(c)
             } else if (netText.isNotBlank()) {
-                // Günün neti büyük, altında hedefin yüzdesi (hedef varsa)
-                val p0 = progress
-                text.typeface = Ui.Type.FIGURE_S.face
-                text.textSize = (if (netText.length > 6) 12f else 13.5f) * density
-                val big = if (p0 != null) h / 2 - dpf(1f) else h / 2 - (text.descent() + text.ascent()) / 2
-                c.drawText(netText, w / 2, big, text)
-                if (p0 != null) {
-                    text.typeface = Ui.Type.NAV.face; text.textSize = 10f * density
-                    val col = text.color; text.color = Ui.MUTED
-                    c.drawText("%${(p0 * 100).toInt()}", w / 2, h / 2 + dpf(11f), text)
-                    text.color = col
+                // Büyük rakam net, altında brüt. Uzun tutar küçülür ama 20 dp'lik yerini korur (eldivenle bakışta okunur).
+                text.typeface = Ui.FIG_SEMIBOLD; text.letterSpacing = 0f
+                text.textSize = 20f * density
+                text.textSize = BubbleFace.fit(text.measureText(netText), 60f * density, 20f * density, 15f * density)
+                text.color = Ui.FG
+                c.drawText(netText, w / 2, h / 2 + dpf(1.5f), text)
+                if (grossText.isNotBlank()) {
+                    text.typeface = Ui.FIG_MEDIUM
+                    unit.typeface = Ui.TEXT_REGULAR
+                    var num = 12.5f * density; var lab = 11f * density
+                    text.textSize = num; unit.textSize = lab
+                    val gap = dpf(3f)
+                    val k = BubbleFace.fit(text.measureText(grossText) + gap + unit.measureText("brüt"), 56f * density, 1f, 0.8f)
+                    num *= k; lab *= k
+                    text.textSize = num; unit.textSize = lab
+                    val nw = text.measureText(grossText); val uw = unit.measureText("brüt")
+                    val x0 = w / 2 - (nw + gap + uw) / 2
+                    val y = h / 2 + dpf(17f)
+                    text.color = Color.argb(209, 255, 255, 255)
+                    c.drawText(grossText, x0 + nw / 2, y, text)
+                    c.drawText("brüt", x0 + nw + gap, y, unit)
+                    text.color = Ui.FG
                 }
-                text.typeface = Ui.Type.NAV.face; text.textSize = 11f * density
             } else {
+                text.typeface = Ui.Type.NAV.face; text.textSize = 12.5f * density; text.letterSpacing = 0.02f
                 val y = h / 2 - (text.descent() + text.ascent()) / 2
                 c.drawText("Co-Pilot", w / 2, y, text)
             }
         }
+
+        override fun onVisibilityAggregated(isVisible: Boolean) {
+            super.onVisibilityAggregated(isVisible)
+            tabSeen = isVisible
+            if (isVisible) screenOn = try { power?.isInteractive != false } catch (_: Throwable) { true }
+            syncBreath()
+        }
+
+        override fun onScreenStateChanged(screenState: Int) {
+            super.onScreenStateChanged(screenState)
+            screenOn = screenState == View.SCREEN_STATE_ON
+            syncBreath()
+        }
+
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            tabSeen = false
+            syncBreath()
+        }
     }.apply {
-        elevation = 8 * density
         contentDescription = "Co-Pilot"
     }
 
@@ -340,7 +436,7 @@ class Bubble(
             val r = lerp(from.width() / 2f, cardR, t)
             BubbleSkin.draw(c, shapeRect, r, skin, density, lerp(240f, 255f, t).toInt())
             // Sekmenin halkası şekilde sönerek kalır: göz dairenin karta dönüştüğünü izler
-            edgePaint.strokeWidth = dpf(lerp(3.5f, 1f, t))
+            edgePaint.strokeWidth = dpf(lerp(BubbleFace.RING_DP, 1f, t))
             edgePaint.color = Ui.withAlpha(if (isDecided()) mode.color else Ui.FG, (200 * (1f - t)).toInt().coerceAtLeast(18))
             c.drawRoundRect(shapeRect, r, r, edgePaint)
         }
@@ -567,6 +663,7 @@ class Bubble(
         } catch (e: Exception) {
             Recorder.log(ctx, TAG, "Baloncuk gösterilemedi: ${e.javaClass.simpleName} ${e.message}")
         }
+        syncBreath()
     }
 
     fun hide() {
@@ -574,6 +671,7 @@ class Bubble(
         settle()
         try { wm.removeViewImmediate(frame) } catch (_: Exception) {}
         shown = false
+        syncBreath()
     }
 
     /** Teklifi kartta gösterir (açıksa yalnız yazıları yeniler). */
@@ -620,6 +718,7 @@ class Bubble(
         cardH = measureCard()
         edgeKey = ""
         place()
+        syncBreath()
         if (!shown) {
             // Pencere yok (perde açık, vardiya kapalı ya da ekleme başarısız): kart hazır bekler
             Recorder.log(ctx, TAG, "İş kartı açılamadı: baloncuk penceresi ekranda değil")
@@ -724,6 +823,7 @@ class Bubble(
         tab.alpha = 1f
         setCountdown(null)
         place()
+        syncBreath()
         if (was) Recorder.log(ctx, TAG, "İş kartı kapandı (${closeReason.ifEmpty { "teklif kalktı" }}) · " +
             "${(System.currentTimeMillis() - openedAt) / 100 / 10.0} sn açık kaldı")
         closeReason = ""
@@ -843,6 +943,7 @@ class Bubble(
         val was = this.mode
         this.mode = mode
         tab.invalidate()
+        syncBreath()
         if (isDecided() && was != mode && shown && !expanded) {
             tab.animate().cancel()
             tab.scaleX = 1f; tab.scaleY = 1f
@@ -857,5 +958,79 @@ class Bubble(
         if (p == progress) return
         progress = p?.coerceIn(0f, 1f)
         tab.invalidate()
+        syncBreath()
     }
+}
+
+/**
+ * v0.9.85 baloncuğun yüzü: ölçüler, rakam yazımı ve halkanın hali. Saf hesap; çizim [Bubble]'da.
+ *
+ * 18.12 kaydı: sürücü baloncukta günün brüt ve net kazancını, daha büyük ve belirgin bir baloncuk ve "neon gibi, nefes
+ * alıp veren" bir halka istedi. Bulanıklık (BlurMaskFilter) pahalı olduğu için ışık, aynı yayın üst üste çizilen iki
+ * geniş ve saydam kopyasıdır; yalnız saydamlıkları değişir.
+ */
+object BubbleFace {
+    /** Gövdenin çapı ve ışığın taşması için pencerenin her yandaki payı (dp). */
+    const val SIZE_DP = 80f
+    const val GLOW_PAD_DP = 6f
+    const val RING_DP = 4f
+    const val GLOW_IN_DP = 9f
+    const val GLOW_OUT_DP = 16f
+    /** Bir nefes (sön → parla → sön). */
+    const val BREATH_MS = 3_600L
+    /** Dururken ışığın düzeyi (0..1). */
+    const val REST = 0.5f
+    /** Bir nefeste kaç ayrı parlaklık adımı çizilir (her kare değil). */
+    const val STEPS = 40
+
+    private val tr = java.util.Locale("tr", "TR")
+
+    /** "1.020": binlik ayraçlı, ₺ işaretsiz; eksi tutar "−45". */
+    fun figure(v: Double): String {
+        val n = v.roundToInt()
+        return (if (n < 0) "−" else "") + String.format(tr, "%,d", kotlin.math.abs(n))
+    }
+
+    /** Döngünün yeri (0..1) → nefes düzeyi (0..1): başta ve sonda sönük, ortada en parlak; yumuşak geçiş. */
+    fun breath(phase: Float): Float = ((1.0 - cos(2.0 * Math.PI * phase)) / 2.0).toFloat().coerceIn(0f, 1f)
+
+    /** Işık kopyasının saydamlığı (0..255). İç kopya %18 ↔ %50, dış kopya %5 ↔ %24. */
+    fun glowAlpha(level: Float, outer: Boolean): Int {
+        val l = level.coerceIn(0f, 1f)
+        val a = if (outer) 0.05f + (0.24f - 0.05f) * l else 0.18f + (0.50f - 0.18f) * l
+        return (a * 255).roundToInt()
+    }
+
+    /** Halkanın çizimi: [sweep] 0..1, [glow] ışık kopyaları çizilsin mi, [alpha] asıl yayın saydamlığı. */
+    data class Look(val sweep: Float, val color: Int, val alpha: Int, val glow: Boolean, val glowColor: Int)
+
+    /**
+     * Karar anında (kârlı / makul / zarar) halka dolu ve karar renginde. Beklerken ilerleme yayı tema vurgusunda ve ışıklı;
+     * hedef dolunca yeşil. İş sürerken ([busy]) ışık yok ve yay solar: baloncuk dikkat çekmez. Hedef yoksa yalnız iz.
+     */
+    fun look(decided: Boolean, busy: Boolean, progress: Float?, decidedColor: Int, accent: Int, accent2: Int, success: Int): Look {
+        if (decided) return Look(1f, decidedColor, 255, false, decidedColor)
+        val p = progress?.coerceIn(0f, 1f) ?: return Look(0f, accent2, 0, false, accent)
+        val full = p >= 1f
+        val main = if (full) success else accent2
+        val halo = if (full) success else accent
+        return if (busy) Look(p, main, 115, false, halo) else Look(p, main, 255, p > 0f, halo)
+    }
+
+    /** Nefes neden duruyor; null: nefes alır. Kayda da bu söz yazılır. */
+    fun stillReason(shown: Boolean, seen: Boolean, screenOn: Boolean, expanded: Boolean, decided: Boolean, busy: Boolean,
+                    progress: Float?, animations: Boolean): String? = when {
+        !shown || !seen -> "baloncuk ekranda değil"
+        !screenOn -> "ekran kapalı"
+        expanded -> "iş kartı açık"
+        decided -> "teklif kararı gösteriliyor"
+        busy -> "iş sürüyor"
+        progress == null || progress <= 0f -> "ilerleme yok"
+        !animations -> "sistem animasyonları kapalı"
+        else -> null
+    }
+
+    /** Yazı [max] genişliğe sığmıyorsa oranla küçülür, [min] altına inmez. */
+    fun fit(width: Float, max: Float, size: Float, min: Float): Float =
+        if (width <= max || width <= 0f) size else (size * max / width).coerceAtLeast(min)
 }

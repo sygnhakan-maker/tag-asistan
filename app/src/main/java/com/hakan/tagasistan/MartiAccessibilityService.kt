@@ -6398,10 +6398,12 @@ class MartiAccessibilityService : AccessibilityService() {
                 },
                 // v0.9.85 sıra: Tarif, Mesaj (+ perdenin Gizle ve Diğer'i). Ara mesaj panelinin başlığına taşındı, "Diğer"de de durur.
                 shortcuts = listOf(
-                    Cover.Btn("Yol tarifi", Ico.Kind.NAV) { askRoute() },
+                    Cover.Btn("Yol tarifi", Ico.Kind.NAV, step = CoverLive.Step.MAP) { askRoute() },
                     msgBtn(),
-                    Cover.Btn(if (arrived) "Kod" else "Adresteyim", Ico.Kind.KEYPAD, Cover.GREEN) { onCodeButton() },
-                    Cover.Btn("Ara", Ico.Kind.PHONE, tucked = true) { startCallNow() },
+                    Cover.Btn(if (arrived) "Kod" else "Adresteyim", Ico.Kind.KEYPAD, Cover.GREEN,
+                        // Adresteyim bitince düğme "Kod" olur; adımı taşımaya devam eder ki "Bildirildi" onayı görünsün
+                        step = CoverLive.Step.ARRIVE) { onCodeButton() },
+                    Cover.Btn("Ara", Ico.Kind.PHONE, tucked = true, step = CoverLive.Step.CALL) { startCallNow() },
                     mapsBtn.copy(tucked = true), qrBtn(tucked = true),
                 ),
                 today = today, extra = extra,
@@ -6423,13 +6425,13 @@ class MartiAccessibilityService : AccessibilityService() {
                 note = flowNote.ifBlank { if (routeOwner.manual) "Rota sende" else "" },
                 chat = chat,
                 shortcuts = listOf(
-                    Cover.Btn("Yol tarifi", Ico.Kind.NAV) { askRoute() },
+                    Cover.Btn("Yol tarifi", Ico.Kind.NAV, step = CoverLive.Step.MAP) { askRoute() },
                     // Çok durakta Bitir yoktur: sıradaki durağa varışı sürücü buradan onaylar
                     if (job.stop > 0) Cover.Btn("${job.stop}. durak", Ico.Kind.CHECK, Cover.GREEN) { startStopArrive() }
                     else Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) { startFinish() },
                     // Yolcu araçtayken Mesaj yalnız okunmamış varsa sıraya çıkar (taslak 3: sessiz görünüm); yoksa "Diğer"de
                     msgBtn(tucked = panelChat.unread() == 0),
-                    Cover.Btn("Ara", Ico.Kind.PHONE, tucked = true) { startCallNow() },
+                    Cover.Btn("Ara", Ico.Kind.PHONE, tucked = true, step = CoverLive.Step.CALL) { startCallNow() },
                     mapsBtn.copy(tucked = true), qrBtn(tucked = true),
                 ),
                 today = today, extra = extra,
@@ -6525,8 +6527,8 @@ class MartiAccessibilityService : AccessibilityService() {
             cover?.week = f.week
             cover?.target = f.target
             cover?.weekDays = f.weekDays
-            bubble?.setProgress(f.day.progress)
-            bubble?.setNet(if (prefs.coverStyle == "gizli") "" else Earnings.money(d.net))
+            // v0.9.85: net ve brüt her modda (Gizli dahil) baloncukta; kaynak günün özeti ([Finance.Day])
+            bubble?.setDay(f.day.net, f.day.gross, f.day.progress)
             todayCache = "Bugün ${Earnings.money(d.net)} net · ${d.jobsDone} iş"
         }
         return todayCache

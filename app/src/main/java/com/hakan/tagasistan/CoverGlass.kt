@@ -29,6 +29,11 @@ class CoverGlass(private val ctx: Context) {
         const val TOP_VISUAL = 42; const val TOP_TOUCH = 56; const val TOP_BAR = 44; const val TOP_OUT = 7
         const val ROUND_VISUAL = 52; const val ROUND_COL = 56
         const val MAIN_H = 64; const val MAIN_R = 20f
+        /** Tam genişlikteki ana düğmenin basış ölçeği: %93 bu genişlikte fazla oynar (yuvarlak düğmeler %93). */
+        const val MAIN_PRESS = 0.97f
+
+        /** Düğmenin durum katmanı ([roundBtn], [mainBtn] ve perdelerin kendi kurduğu ana düğmeler kökte taşır). */
+        fun stateOf(v: View?): StateBtn? = v?.tag as? StateBtn
     }
 
     private val d = ctx.resources.displayMetrics.density
@@ -146,6 +151,7 @@ class CoverGlass(private val ctx: Context) {
         addView(FrameLayout(ctx).apply {
             background = face(Ui.R_FULL, tone)
             isDuplicateParentStateEnabled = true
+            Ui.Motion.pressScale(this)
             addView(ImageView(ctx).apply { setImageDrawable(Ico(icon, tint, 2.1f)) }, FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER))
         }, FrameLayout.LayoutParams(dp(TOP_VISUAL), dp(TOP_VISUAL), Gravity.CENTER))
         minimumWidth = dp(TOP_TOUCH); minimumHeight = dp(TOP_TOUCH)
@@ -178,19 +184,23 @@ class CoverGlass(private val ctx: Context) {
      * (sıraya eşit paylaştırılınca 64 dp'yi geçer). [tone] verilirse etkin / önemli düğmenin hafif vurgusu.
      */
     fun roundBtn(icon: Ico.Kind, label: String, tone: Int? = null, desc: String = label, tint: Int = Ui.FG,
-                 badge: Int = 0, onTap: (View) -> Unit) = LinearLayout(ctx).apply {
+                 badge: Int = 0, step: CoverLive.Step? = null, disguise: Boolean = false, onTap: (View) -> Unit) = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
         minimumWidth = dp(ROUND_COL)
         clipChildren = false; clipToPadding = false
+        val iconView = ImageView(ctx).apply { setImageDrawable(Ico(icon, tint, 2.1f)) }
+        val fx = Fx(ctx).apply { round = true }
+        val circle = FrameLayout(ctx).apply {
+            background = face(Ui.R_FULL, tone)
+            isDuplicateParentStateEnabled = true
+            Ui.Motion.pressScale(this)   // basış: %93 + dalga
+            addView(iconView, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            addView(fx, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
         // v0.9.85 sayı rozeti (okunmamış mesaj): dairenin sağ üst köşesinde, 20 dp, vurgu renginde
         addView(FrameLayout(ctx).apply {
             clipChildren = false
-            addView(FrameLayout(ctx).apply {
-                background = face(Ui.R_FULL, tone)
-                isDuplicateParentStateEnabled = true
-                addView(ImageView(ctx).apply { setImageDrawable(Ico(icon, tint, 2.1f)) },
-                    FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
-            }, FrameLayout.LayoutParams(dp(ROUND_VISUAL), dp(ROUND_VISUAL)))
+            addView(circle, FrameLayout.LayoutParams(dp(ROUND_VISUAL), dp(ROUND_VISUAL)))
             isDuplicateParentStateEnabled = true
             if (badge > 0) addView(TextView(ctx).apply {
                 Ui.style(this, Ui.Type.NAV, Ui.ON_PRIMARY)
@@ -201,11 +211,226 @@ class CoverGlass(private val ctx: Context) {
                 translationX = dpf(4f)
             }, FrameLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(20), Gravity.TOP or Gravity.END))
         }, LinearLayout.LayoutParams(dp(ROUND_VISUAL), dp(ROUND_VISUAL)))
-        addView(tv(Ui.Type.NAV, Color.argb(210, 255, 255, 255)).apply { text = label; gravity = Gravity.CENTER; maxLines = 1 },
-            lp(LinearLayout.LayoutParams.WRAP_CONTENT, top = 4))
+        val labelTv = tv(Ui.Type.NAV, Color.argb(210, 255, 255, 255)).apply { text = label; gravity = Gravity.CENTER; maxLines = 1 }
+        addView(labelTv, lp(LinearLayout.LayoutParams.WRAP_CONTENT, top = 4))
         isClickable = true
         contentDescription = desc
         setOnClickListener { v -> onTap(v) }
+        tag = StateBtn(this, circle, iconView, labelTv, fx, step, disguise, true,
+            StateBtn.Base({ face(Ui.R_FULL, tone) }, icon, tint, labelTv.currentTextColor, label, desc), this@CoverGlass)
+    }
+
+    /**
+     * Ana düğme (64 dp, tam genişlik): [filled] dolu yeşil yüz ve koyu yazı, değilse çerçeveli cam. Durum katmanı ve basış
+     * ölçeği hazır gelir; [step] verilirse düğme o adımın halini gösterir ([StateBtn]).
+     */
+    fun mainBtn(label: String, icon: Ico.Kind?, tone: Int?, filled: Boolean, desc: String = label,
+                step: CoverLive.Step? = null, disguise: Boolean = false, onTap: (View) -> Unit): FrameLayout = FrameLayout(ctx).apply {
+        val ink = if (filled) Ui.ON_PRIMARY else Ui.FG
+        val bg: () -> Drawable = { if (filled && tone != null) faceFill(tone) else faceLine(tone) }
+        background = bg()
+        val iconView = ImageView(ctx).apply { icon?.let { setImageDrawable(Ico(it, ink, 2.6f)) }; visibility = if (icon != null) View.VISIBLE else View.GONE }
+        val labelTv = TextView(ctx).apply { Ui.style(this, Ui.Type.BUTTON, ink); text = label; textSize = 19f; maxLines = 1; gravity = Gravity.CENTER }
+        val fx = Fx(ctx).apply { round = false; radius = dpf(MAIN_R) }
+        addView(fx, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            addView(iconView, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
+            addView(labelTv)
+        }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        Ui.Motion.pressScale(this, MAIN_PRESS)
+        contentDescription = desc
+        isClickable = true
+        setOnClickListener { v -> onTap(v) }
+        tag = StateBtn(this, this, iconView, labelTv, fx, step, disguise, false, StateBtn.Base(bg, icon, ink, ink, label, desc), this@CoverGlass)
+    }
+
+    /**
+     * v0.9.85 düğmenin durum katmanı: yalnız çizer, dokunuş almaz.
+     *  - sürüyor, yuvarlak düğme: kenarda dönen yay (1,1 sn'de bir tur);
+     *  - sürüyor, ana düğme: soldan ilerleyen dolgu; yeri adımın başladığı andan ölçülür ([CoverLive.fill]),
+     *    takılma sınırında dolar;
+     *  - bitti: bir kez atan onay nabzı ([Ui.Motion.PULSE]);
+     *  - takıldı ya da hazır: hareket yok.
+     * Görünmezken ve sistem animasyonları kapalıyken animasyon çalışmaz; hal sabit çizilir.
+     */
+    class Fx(ctx: Context) : View(ctx) {
+        var round = true
+        var radius = 0f
+        var accent = CoverTheme.accent
+        private var state = CoverLive.BtnState.IDLE
+        private var since = 0L
+        private var seen = false
+        private var spin: android.animation.ValueAnimator? = null
+        private var beat: android.animation.ValueAnimator? = null
+        private var pulse = -1f
+        private var lastPx = -1
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val r = RectF()
+        private val clip = Path()
+
+        /** Sürekli hareket şu an çalışıyor mu (test ve kayıt için). */
+        val moving: Boolean get() = spin?.isRunning == true
+
+        init { isClickable = false; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+        fun set(state: CoverLive.BtnState, since: Long, beatNow: Boolean) {
+            val was = this.state
+            this.state = state; this.since = since
+            if (state != CoverLive.BtnState.DONE) { beat?.cancel(); beat = null; pulse = -1f }
+            else if (beatNow && was != CoverLive.BtnState.DONE || beatNow && beat == null && pulse < 0f) play()
+            sync()
+            invalidate()
+        }
+
+        private fun play() {
+            beat?.cancel()
+            if (!Ui.Motion.enabled() || !seen) { pulse = -1f; return }
+            beat = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = Ui.Motion.PULSE; interpolator = Ui.Motion.ease()
+                addUpdateListener { pulse = it.animatedValue as Float; invalidate() }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(a: android.animation.Animator) { pulse = -1f; invalidate() }
+                })
+                start()
+            }
+        }
+
+        private fun sync() {
+            val want = seen && state == CoverLive.BtnState.BUSY && Ui.Motion.enabled()
+            if (want && spin == null) spin = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = SPIN_MS; repeatCount = android.animation.ValueAnimator.INFINITE
+                interpolator = android.view.animation.LinearInterpolator()
+                addUpdateListener {
+                    if (round) invalidate()
+                    else {
+                        // Dolgu yavaş ilerler: yalnız bir piksel ilerleyince yeniden çizilir
+                        val px = (width * CoverLive.fill(since, System.currentTimeMillis())).toInt()
+                        if (px != lastPx) { lastPx = px; invalidate() }
+                    }
+                }
+                start()
+            } else if (!want && spin != null) { spin?.cancel(); spin = null }
+        }
+
+        override fun onVisibilityAggregated(isVisible: Boolean) {
+            super.onVisibilityAggregated(isVisible)
+            seen = isVisible
+            if (!isVisible) { beat?.cancel(); beat = null; pulse = -1f }
+            sync()
+        }
+
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            seen = false; beat?.cancel(); beat = null; pulse = -1f; sync()
+        }
+
+        override fun onDraw(c: Canvas) {
+            val d = resources.displayMetrics.density
+            val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            if (state == CoverLive.BtnState.BUSY) {
+                if (round) {
+                    val sw = 3f * d
+                    paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.ROUND; paint.strokeWidth = sw
+                    paint.color = accent
+                    r.set(sw / 2, sw / 2, w - sw / 2, h - sw / 2)
+                    // Açı saatten gelir: düğme yeniden kurulsa da yay kaldığı yerden döner
+                    val turn = if (spin != null) (android.os.SystemClock.uptimeMillis() % SPIN_MS) / SPIN_MS.toFloat() else 0f
+                    c.drawArc(r, -90f + 360f * turn, 90f, false, paint)
+                } else {
+                    val f = CoverLive.fill(since, System.currentTimeMillis())
+                    if (f > 0f) {
+                        clip.reset(); r.set(0f, 0f, w, h); clip.addRoundRect(r, radius, radius, Path.Direction.CW)
+                        val save = c.save(); c.clipPath(clip)
+                        paint.style = Paint.Style.FILL; paint.color = Ui.withAlpha(Ui.SUCCESS, 87)
+                        c.drawRect(0f, 0f, w * f, h, paint)
+                        c.restoreToCount(save)
+                    }
+                }
+            }
+            val p = pulse
+            if (p >= 0f) {
+                // Onay nabzı: kenardan içeri doğru incelip sönen yeşil çizgi
+                val bump = kotlin.math.sin(Math.PI * p).toFloat()
+                val sw = (1.5f + 5f * bump) * d
+                paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.BUTT; paint.strokeWidth = sw
+                paint.color = Ui.withAlpha(if (round) Ui.SUCCESS else Color.WHITE, (230 * bump).toInt().coerceIn(0, 255))
+                r.set(sw / 2, sw / 2, w - sw / 2, h - sw / 2)
+                val rad = if (round) h / 2f else (radius - sw / 2).coerceAtLeast(0f)
+                c.drawRoundRect(r, rad, rad, paint)
+            }
+        }
+
+        companion object { const val SPIN_MS = 1_100L }
+    }
+
+    /**
+     * v0.9.85 durum söyleyen düğme: aynı düğme hazır / sürüyor / bitti / takıldı hallerini hem görüntüyle hem yazıyla
+     * söyler (Ara → Aranıyor… → Arandı; takılınca kehribar "Yeniden dene"). Hal, canlı durum satırıyla aynı adım
+     * durumundan gelir ([CoverLive.Buttons]). Düğmenin kökünde `tag` olarak durur ([CoverGlass.stateOf]).
+     */
+    class StateBtn(val root: View, private val face: View, private val icon: ImageView, private val label: TextView, val fx: Fx,
+                   val step: CoverLive.Step?, private val disguise: Boolean, private val round: Boolean,
+                   private val base: Base, private val g: CoverGlass) {
+        /** Düğmenin hazır hali: yüz, simge, simge rengi, yazı rengi, yazı, ekran okuyucu sözü. */
+        class Base(val bg: () -> Drawable, val icon: Ico.Kind?, val tint: Int, val ink: Int, val label: String, val desc: String)
+
+        var state = CoverLive.BtnState.IDLE; private set
+        private val revert = Runnable { show(CoverLive.BtnLook(CoverLive.BtnState.IDLE), System.currentTimeMillis()) }
+        private val stroke = if (round) 2.1f else 2.6f
+        // Görünümün kendi sırası pencereye bağlanana dek bekletir; geri dönüş ana iş parçacığının sırasından verilir
+        private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+        /** Düğmede şu an yazan söz (test için). */
+        val text: String get() = label.text.toString()
+
+        fun show(look: CoverLive.BtnLook, now: Long) {
+            val st = if (step == null) CoverLive.BtnState.IDLE else look.state
+            main.removeCallbacks(revert)
+            // Başarı kısa süre görünür; perde yeniden çizilmese de düğme kendiliğinden eski haline döner
+            if (st == CoverLive.BtnState.DONE) {
+                val left = CoverLive.DONE_MS - (now - look.since)
+                if (left <= 0L) { show(CoverLive.BtnLook(CoverLive.BtnState.IDLE), now); return }
+                main.postDelayed(revert, left)
+            }
+            val fresh = st == CoverLive.BtnState.DONE && now - look.since < Ui.Motion.PULSE
+            fx.set(st, look.since, fresh)
+            if (st == state) return
+            state = st
+            val s = step
+            label.text = if (s == null) base.label else CoverLive.btnLabel(s, st, base.label, disguise)
+            root.contentDescription = if (st == CoverLive.BtnState.IDLE || s == null) base.desc
+                else base.desc + " · " + CoverLive.btnLabel(s, st, base.label, disguise).trimEnd('…')
+            icon.alpha = 1f
+            when (st) {
+                CoverLive.BtnState.IDLE -> {
+                    face.background = base.bg()
+                    setIcon(base.icon, base.tint); label.setTextColor(base.ink)
+                }
+                CoverLive.BtnState.BUSY -> {
+                    face.background = if (round) base.bg() else g.faceLine(Ui.SUCCESS)
+                    if (round) { setIcon(base.icon, base.tint); icon.alpha = 0.55f } else setIcon(null, 0)
+                    label.setTextColor(Ui.FG)
+                }
+                CoverLive.BtnState.DONE -> {
+                    face.background = if (round) g.face(Ui.R_FULL, Ui.SUCCESS) else g.faceFill(Ui.SUCCESS)
+                    setIcon(Ico.Kind.CHECK, if (round) Ui.SUCCESS else Ui.ON_PRIMARY)
+                    label.setTextColor(if (round) Ui.FG else Ui.ON_PRIMARY)
+                }
+                CoverLive.BtnState.STUCK -> {
+                    face.background = if (round) g.face(Ui.R_FULL, Ui.WARNING) else g.faceLine(Ui.WARNING)
+                    setIcon(Ico.Kind.RETRY, Ui.WARNING)
+                    label.setTextColor(if (round) Ui.WARNING else Ui.FG)
+                }
+            }
+        }
+
+        private fun setIcon(kind: Ico.Kind?, color: Int) {
+            if (kind == null) { icon.visibility = View.GONE; return }
+            icon.visibility = View.VISIBLE
+            icon.setImageDrawable(Ico(kind, color, stroke))
+        }
     }
 
     fun pair(a: View, b: View, gapDp: Int = 10) = LinearLayout(ctx).apply {

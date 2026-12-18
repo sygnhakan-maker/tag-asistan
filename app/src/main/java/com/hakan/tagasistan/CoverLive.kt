@@ -18,11 +18,13 @@ import android.view.animation.LinearInterpolator
  * Buradaki hesap saftır ([of]); veriyi servis iş sırasından ([JobQueue]) verir, perdeler yalnız çizer.
  */
 object CoverLive {
-    enum class Step(val label: String, val doing: String, val failed: String, val icon: Ico.Kind) {
-        MSG("Mesaj", "Yolcuya yazılıyor…", "Mesaj gönderilemedi", Ico.Kind.CHAT),
-        CALL("Arama", "Yolcu aranıyor…", "Arama başlamadı", Ico.Kind.PHONE),
-        MAP("Harita", "Harita açılıyor…", "Harita açılmadı", Ico.Kind.NAV),
-        ARRIVE("Adresteyim", "Adresteyim bildiriliyor…", "Adresteyim bildirilemedi", Ico.Kind.PIN),
+    /** [busy] / [ok]: adımın düğmesinde sürerken ve bitince yazan kısa söz ("Aranıyor…" → "Arandı"). */
+    enum class Step(val label: String, val doing: String, val failed: String, val icon: Ico.Kind,
+                    val busy: String, val ok: String) {
+        MSG("Mesaj", "Yolcuya yazılıyor…", "Mesaj gönderilemedi", Ico.Kind.CHAT, "Yazılıyor…", "Yazıldı"),
+        CALL("Arama", "Yolcu aranıyor…", "Arama başlamadı", Ico.Kind.PHONE, "Aranıyor…", "Arandı"),
+        MAP("Harita", "Harita açılıyor…", "Harita açılmadı", Ico.Kind.NAV, "Açılıyor…", "Açıldı"),
+        ARRIVE("Adresteyim", "Adresteyim bildiriliyor…", "Adresteyim bildirilemedi", Ico.Kind.PIN, "Bildiriliyor…", "Bildirildi"),
     }
 
     enum class Mark { TODO, ACTIVE, DONE, STUCK }
@@ -105,6 +107,72 @@ object CoverLive {
     fun describe(l: Line): String = when (l.kind) {
         Kind.DONE -> l.text
         else -> "${l.text} · ${l.count}"
+    }
+
+    // ------------------------------------------------------------ düğme durumu (v0.9.85)
+
+    /** Bir adımın perdedeki düğmesinin hali: hazır · işlem sürüyor · az önce bitti (onay nabzı) · takıldı. */
+    enum class BtnState { IDLE, BUSY, DONE, STUCK }
+
+    /** Başarı ("Arandı") düğmede bu kadar kalır, sonra düğme eski haline döner. */
+    const val DONE_MS = 1_600L
+    const val RETRY_LABEL = "Yeniden dene"
+
+    /** [since]: halin başladığı an (dolgunun ve nabzın zamanı buradan ölçülür). */
+    data class BtnLook(val state: BtnState, val since: Long = 0L)
+
+    /** Düğmede yazacak söz. [disguise]: gizli perde; adım adı geçmez. */
+    fun btnLabel(step: Step, state: BtnState, base: String, disguise: Boolean = false): String = when (state) {
+        BtnState.IDLE -> base
+        BtnState.BUSY -> if (disguise) "Sürüyor…" else step.busy
+        BtnState.DONE -> if (disguise) "Tamam" else step.ok
+        BtnState.STUCK -> if (disguise) "Yenile" else RETRY_LABEL
+    }
+
+    /** Ana düğmedeki dolgunun yeri (0..1): adım başladığından beri geçen sürenin takılma sınırına oranı, sonu yavaşlar. */
+    fun fill(since: Long, now: Long): Float {
+        if (since <= 0L) return 0f
+        val x = ((now - since).toFloat() / STUCK_MS).coerceIn(0f, 1f)
+        return 1f - (1f - x) * (1f - x)
+    }
+
+    /**
+     * Durum satırındaki adım işaretlerinden ([Line.marks]) düğme hallerini çıkarır; tek kaynak aynı adım durumudur.
+     * Etkin adım BUSY, takılan STUCK; etkin ya da takılı adım bitmişe dönerse [DONE_MS] boyunca DONE. Adım bitmeden
+     * bırakıldıysa (sıradan düştü) düğme sessizce eski haline döner. Saf; zamanı çağıran verir.
+     */
+    class Buttons {
+        private val looks = HashMap<Step, BtnLook>()
+        private val last = HashMap<Step, Mark>()
+
+        /** Yeni satırı işler; hali değişen adımları döndürür (kayıt için). */
+        fun update(line: Line?, now: Long): List<Pair<Step, BtnState>> {
+            val changed = ArrayList<Pair<Step, BtnState>>()
+            val all = Step.values()
+            for ((i, step) in all.withIndex()) {
+                val mark = line?.marks?.getOrNull(i) ?: Mark.TODO
+                val was = last[step] ?: Mark.TODO
+                val old = looks[step] ?: BtnLook(BtnState.IDLE)
+                val next = when (mark) {
+                    Mark.ACTIVE -> if (old.state == BtnState.BUSY) old else BtnLook(BtnState.BUSY, now)
+                    Mark.STUCK -> if (old.state == BtnState.STUCK) old else BtnLook(BtnState.STUCK, now)
+                    Mark.DONE -> when {
+                        was == Mark.ACTIVE || was == Mark.STUCK -> BtnLook(BtnState.DONE, now)
+                        old.state == BtnState.DONE && now - old.since < DONE_MS -> old
+                        else -> BtnLook(BtnState.IDLE)
+                    }
+                    Mark.TODO -> BtnLook(BtnState.IDLE)
+                }
+                last[step] = mark
+                if (next.state != old.state) changed += step to next.state
+                looks[step] = next
+            }
+            return changed
+        }
+
+        fun of(step: Step?): BtnLook = step?.let { looks[it] } ?: BtnLook(BtnState.IDLE)
+
+        fun clear() { looks.clear(); last.clear() }
     }
 
     // ------------------------------------------------------------ çizim: ikonlu adım noktaları

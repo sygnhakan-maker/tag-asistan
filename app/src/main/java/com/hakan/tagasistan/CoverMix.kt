@@ -353,7 +353,7 @@ class CoverMix(
         visibility = View.GONE
     }
     private val primaryBox = FrameLayout(ctx)
-    private val roundRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+    private val roundRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; clipChildren = false }
     private var countBar: View? = null
 
     private val body = LinearLayout(ctx).apply {
@@ -721,6 +721,7 @@ class CoverMix(
             s.shortcuts.map { it.label + it.color + "/" + it.badge + it.tucked }).joinToString("|")
         if (dockSig != lastDock) { lastDock = dockSig; buildDock(s, offer) }
         else actions = (s.shortcuts + s.cardButtons).associateBy { it.label + it.color }
+        syncBtnStates(s, now)
     }
 
     // ------------------------------------------------------------ iptal sebebi
@@ -903,27 +904,64 @@ class CoverMix(
 
     /** Düğmeler yeniden kurulmadan durum yenilenirse (aynı yazı, yeni eylem nesnesi) güncel eylem buradan bulunur. */
     private var actions: Map<String, Cover.Btn> = emptyMap()
-    private fun tap(v: View, b: Cover.Btn) = run(v, actions[b.label + b.color] ?: b)
+    private fun tap(v: View, b: Cover.Btn) {
+        // Takılan adımın düğmesi "Yeniden dene"dir: durum satırındaki düğmeyle aynı işi yapar
+        val retry = liveRetryBtn
+        if (b.step != null && retry != null && CoverGlass.stateOf(v)?.state == CoverLive.BtnState.STUCK) { run(v, retry); return }
+        run(v, actions[b.label + b.color] ?: b)
+    }
+
+    // v0.9.85 durum söyleyen düğmeler: hal, canlı durum satırıyla aynı adım durumundan gelir ([CoverLive.Buttons])
+    private val btnStates = CoverLive.Buttons()
+    private val stateBtns = ArrayList<CoverGlass.StateBtn>()
+    private fun track(v: View): View {
+        CoverGlass.stateOf(v)?.takeIf { it.step != null }?.let { h ->
+            stateBtns += h
+            h.show(btnStates.of(h.step), System.currentTimeMillis())
+        }
+        return v
+    }
+    internal val stateBtnsForTest: List<CoverGlass.StateBtn> get() = stateBtns
+
+    private fun syncBtnStates(s: Cover.State, now: Long) {
+        btnStates.update(s.live, now).forEach { (step, st) ->
+            if (st != CoverLive.BtnState.IDLE) Recorder.log(ctx, "PERDE", "Düğme durumu: ${step.label} → " + CoverLive.btnLabel(step, st, step.label))
+        }
+        stateBtns.forEach { it.show(btnStates.of(it.step), now) }
+    }
 
     private fun bigBtn(b: Cover.Btn, solid: Boolean, withCount: Boolean, local: (() -> Unit)? = null, before: (() -> Unit)? = null): View {
         val c = when (b.color) { Cover.YELLOW -> Ui.WARNING; Cover.GREEN -> Ui.SUCCESS; Cover.RED -> Ui.DANGER; else -> Ui.FG }
         val filled = solid && b.color == Cover.GREEN
         val ink = if (filled) Ui.ON_PRIMARY else Ui.FG
+        val iconTint = if (filled) ink else Cover.softTone(b.color).takeIf { b.color != Cover.GRAY && b.color != 0 } ?: ink
+        val iconView = ImageView(ctx).apply {
+            b.icon?.let { setImageDrawable(Ico(it, iconTint, 2.6f)) }
+            visibility = if (b.icon != null) View.VISIBLE else View.GONE
+        }
+        val labelTv = TextView(ctx).apply {
+            Ui.style(this, Ui.Type.BUTTON, ink); text = b.label; textSize = 19f; maxLines = 1
+            setAutoSizeTextTypeUniformWithConfiguration(13, 19, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        }
         val inner = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-            b.icon?.let { addView(ImageView(ctx).apply { setImageDrawable(Ico(it, if (filled) ink else Cover.softTone(b.color).takeIf { b.color != Cover.GRAY && b.color != 0 } ?: ink, 2.6f)) },
-                LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) }) }
-            addView(TextView(ctx).apply {
-                Ui.style(this, Ui.Type.BUTTON, ink); text = b.label; textSize = 19f; maxLines = 1
-                setAutoSizeTextTypeUniformWithConfiguration(13, 19, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-            }, LinearLayout.LayoutParams(W, dp(30)))
+            addView(iconView, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
+            addView(labelTv, LinearLayout.LayoutParams(W, dp(30)))
         }
-        return FrameLayout(ctx).apply {
-            background = when {
+        val bg: () -> android.graphics.drawable.Drawable = {
+            when {
                 filled -> g.faceFill(c)
                 b.color == Cover.GRAY || b.color == 0 -> g.faceLine()
                 else -> g.faceLine(c)
             }
+        }
+        val fx = CoverGlass.Fx(ctx).apply { round = false; radius = dpf(CoverGlass.MAIN_R) }
+        return track(FrameLayout(ctx).apply {
+            background = bg()
+            Ui.Motion.pressScale(this, CoverGlass.MAIN_PRESS)
+            addView(fx, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            tag = CoverGlass.StateBtn(this, this, iconView, labelTv, fx, b.step, false, false,
+                CoverGlass.StateBtn.Base(bg, b.icon, iconTint, ink, b.label, b.label), g)
             addView(inner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT).apply {
                 leftMargin = dp(10); rightMargin = dp(10)
             })
@@ -939,7 +977,7 @@ class CoverMix(
             contentDescription = b.label
             isClickable = true
             setOnClickListener { v -> if (local != null) local() else { before?.invoke(); tap(v, b) } }
-        }
+        })
     }
 
     private fun roundFor(b: Cover.Btn): View {
@@ -947,12 +985,14 @@ class CoverMix(
         val tone = when (b.color) { Cover.GREEN -> Ui.SUCCESS; Cover.YELLOW -> Ui.WARNING; Cover.RED -> Ui.DANGER; else -> null }
         // Okunmamış mesaj varken düğme hafif vurgu tonunda ve sayı rozetli
         val unread = b.badge > 0
-        return g.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), if (unread) CoverTheme.accent else tone,
-            desc = b.label + if (unread) " · ${b.badge} yeni" else "", tint = if (unread) Color.rgb(0xC4, 0xE2, 0xFF) else tint, badge = b.badge) { v -> tap(v, b) }
+        return track(g.roundBtn(b.icon ?: Ico.Kind.DOT, shortLabel(b.label), if (unread) CoverTheme.accent else tone,
+            desc = b.label + if (unread) " · ${b.badge} yeni" else "", tint = if (unread) Color.rgb(0xC4, 0xE2, 0xFF) else tint, badge = b.badge,
+            step = b.step) { v -> tap(v, b) })
     }
 
     private fun buildDock(s: Cover.State, offer: Boolean) {
         primaryBox.removeAllViews(); roundRow.removeAllViews(); countBar = null
+        stateBtns.clear()
         actions = (s.shortcuts + s.cardButtons).associateBy { it.label + it.color }
         val rounds = ArrayList<View>()
         val h = dp(CoverGlass.MAIN_H)

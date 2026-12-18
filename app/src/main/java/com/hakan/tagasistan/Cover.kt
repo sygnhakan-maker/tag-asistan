@@ -61,7 +61,9 @@ class Cover(
      * sırasına çıkmaz, yalnız "Diğer"de durur.
      */
     data class Btn(val label: String, val icon: Ico.Kind? = null, val color: Int = 0,
-                   val badge: Int = 0, val quiet: Boolean = false, val tucked: Boolean = false, val action: () -> Unit)
+                   val badge: Int = 0, val quiet: Boolean = false, val tucked: Boolean = false,
+                   /** v0.9.85: düğmenin başlattığı asistan adımı; düğme o adımın halini gösterir (sürüyor / bitti / takıldı). */
+                   val step: CoverLive.Step? = null, val action: () -> Unit)
 
     data class State(
         val caption: String,

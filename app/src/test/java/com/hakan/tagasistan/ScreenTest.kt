@@ -499,17 +499,73 @@ class ScreenTest {
 
     @Test fun baloncuk() {
         val row = LinearLayout(ctx).apply { setPadding(16, 16, 16, 16) }
-        listOf<Pair<Bubble.Mode, Float?>>(
-            Bubble.Mode.IDLE to 0.62f, Bubble.Mode.IDLE to null, Bubble.Mode.GOOD to null,
-            Bubble.Mode.OK to null, Bubble.Mode.BAD to null,
-        ).forEach { (m, p) ->
+        // v0.9.85: 80 dp gövde + ışık payı; net ve brüt, hedef dolunca yeşil, iş sürerken soluk, uzun tutar sığar
+        val side = ((BubbleFace.SIZE_DP + 2 * BubbleFace.GLOW_PAD_DP) * ctx.resources.displayMetrics.density).toInt()
+        listOf<Triple<Bubble.Mode, Float?, Pair<Double, Double>?>>(
+            Triple(Bubble.Mode.IDLE, 0.41f, 1020.0 to 1385.0), Triple(Bubble.Mode.IDLE, 1f, 2600.0 to 3310.0),
+            Triple(Bubble.Mode.BUSY, 0.41f, 1020.0 to 1385.0), Triple(Bubble.Mode.IDLE, 0.9f, 12345.0 to 18760.0),
+            Triple(Bubble.Mode.IDLE, null, null), Triple(Bubble.Mode.GOOD, null, null),
+            Triple(Bubble.Mode.OK, null, null), Triple(Bubble.Mode.BAD, null, null),
+        ).forEach { (m, p, day) ->
             val b = Bubble(ctx, {})
-            b.setProgress(p); b.setMode(m)
+            if (day != null) b.setDay(day.first, day.second, p) else b.setProgress(p)
+            b.setMode(m)
             val v = b.viewForTest
+            assertEquals("baloncuk penceresi", side, v.layoutParams.width)
+            if (day != null) assertTrue("rakamlar ekran okuyucuda yok", v.contentDescription.toString().contains("net ${BubbleFace.figure(day.first)}, brüt ${BubbleFace.figure(day.second)}"))
+            assertTrue("pencerede değilken nefes çalışıyor", !b.breathingForTest)
             (v.parent as? android.view.ViewGroup)?.removeView(v)
-            row.addView(v, LinearLayout.LayoutParams(148, 148).apply { marginEnd = 16 })
+            row.addView(v, LinearLayout.LayoutParams(side, side).apply { marginEnd = 16 })
         }
-        assertPainted(draw(row, "baloncuk", 5 * 164 + 32, 180))
+        val bmp = draw(row, "baloncuk", 8 * (side + 16) + 32, side + 32)
+        assertPainted(bmp)
+        // ışık gövdenin dışına taşar: ilk baloncukta halkanın sağ ucunun dışında (gövde kenarının 3 dp ötesi) boya var
+        val d = ctx.resources.displayMetrics.density
+        val cy = 16 + side / 2; val x = 16 + side - (3 * d).toInt()
+        assertTrue("halkanın ışığı çizilmedi", android.graphics.Color.alpha(bmp.getPixel(x, cy)) > 0 && bmp.getPixel(x, cy) != bmp.getPixel(2, 2))
+    }
+
+    /** v0.9.85: dock düğmeleri adımın halini söyler (Ara → Aranıyor… → Arandı; takılınca Yeniden dene) ve aynı adım durumunu kullanır. */
+    @Test fun perdeDugmeDurumlari() {
+        Prefs(ctx).coverStyle = "karisim"
+        CoverNotices.clear()
+        try {
+            var routed = 0; var arrived = 0; var retried = 0
+            val c = cover()
+            val base = Cover.State(caption = "Yolcuya gidiyorsun", headNote = "2,1 km", big = "T. A. · Nakit", eta = 6, etaUnit = "dk · yolcuya",
+                lines = listOf("Tutar: ₺348"), liveRetry = Cover.Btn("Yeniden dene", Ico.Kind.RETRY, Cover.YELLOW) { retried++ },
+                shortcuts = listOf(
+                    Cover.Btn("Yol tarifi", Ico.Kind.NAV, step = CoverLive.Step.MAP) { routed++ },
+                    Cover.Btn("Adresteyim", Ico.Kind.KEYPAD, Cover.GREEN, step = CoverLive.Step.ARRIVE) { arrived++ },
+                    Cover.Btn("Ara", Ico.Kind.PHONE, tucked = true, step = CoverLive.Step.CALL) {}))
+            val t0 = System.currentTimeMillis()
+            fun live(i: CoverLive.Input, at: Long) = CoverLive.of(i, at)
+            fun btn(desc: String) = CoverGlass.stateOf(find(c.mixForTest) { it.contentDescription?.toString()?.startsWith(desc) == true })!!
+            c.render(base.copy(live = live(CoverLive.Input(), t0)))
+            draw(c.rootForTest, "perde_dugme_hazir", 786, 1704)
+            assertEquals(CoverLive.BtnState.IDLE, btn("Yol tarifi").state); assertEquals("Tarif", btn("Yol tarifi").text)
+            // harita açılıyor: yuvarlak düğmede dönen yay ve "Açılıyor…"
+            c.render(base.copy(live = live(CoverLive.Input(running = CoverLive.Step.MAP, runningSince = t0), t0 + 500)))
+            assertPainted(draw(c.rootForTest, "perde_dugme_suruyor", 786, 1704))
+            assertEquals(CoverLive.BtnState.BUSY, btn("Yol tarifi").state); assertEquals("Açılıyor…", btn("Yol tarifi").text)
+            assertEquals("öbür düğme etkilenmedi", CoverLive.BtnState.IDLE, btn("Adresteyim").state)
+            // takıldı: kehribar, hareketsiz, dokununca durum satırındaki "Yeniden dene" ile aynı iş
+            c.render(base.copy(live = live(CoverLive.Input(running = CoverLive.Step.MAP, runningSince = t0), t0 + 9_000)))
+            assertPainted(draw(c.rootForTest, "perde_dugme_takildi", 786, 1704))
+            assertEquals(CoverLive.BtnState.STUCK, btn("Yol tarifi").state); assertEquals("Yeniden dene", btn("Yol tarifi").text)
+            assertTrue("takılınca hareket durmadı", !btn("Yol tarifi").fx.moving)
+            // ana düğme: Adresteyim bildiriliyor (soldan dolgu), sonra "Bildirildi"
+            c.render(base.copy(live = live(CoverLive.Input(running = CoverLive.Step.ARRIVE, runningSince = t0, done = setOf(CoverLive.Step.MAP)), t0 + 4_000)))
+            assertPainted(draw(c.rootForTest, "perde_dugme_bildiriliyor", 786, 1704))
+            assertEquals("Bildiriliyor…", btn("Adresteyim").text)
+            assertEquals("ana düğme 64 dp kalmalı", (64 * ctx.resources.displayMetrics.density).toInt(), btn("Adresteyim").root.height)
+            c.render(base.copy(live = live(CoverLive.Input(done = setOf(CoverLive.Step.MAP, CoverLive.Step.ARRIVE), closed = true), t0 + 4_500)))
+            assertPainted(draw(c.rootForTest, "perde_dugme_bildirildi", 786, 1704))
+            assertEquals(CoverLive.BtnState.DONE, btn("Adresteyim").state); assertEquals("Bildirildi", btn("Adresteyim").text)
+            // başarı kendiliğinden söner: perde yeniden çizilmese de düğme eski yazısına döner
+            ShadowLooper.idleMainLooper(CoverLive.DONE_MS + 100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            assertEquals(CoverLive.BtnState.IDLE, btn("Adresteyim").state); assertEquals("Adresteyim", btn("Adresteyim").text)
+        } finally { Prefs(ctx).coverStyle = "klasik" }
     }
 
     /** v0.9.52 gizlilik görünümü: kilit ekranı gibi; bekleme, teklif ve iş sürerken çizilir, düğmeler aynı eylemi çağırır. */
@@ -915,7 +971,7 @@ class ScreenTest {
         val col = Kit.vbox(ctx).apply { setPadding(16, 16, 16, 16) }
         BubbleSkin.Theme.values().forEach { t ->
             val b = Bubble(ctx, {})
-            b.setTheme(t.key); b.setProgress(0.62f); b.setNet("₺1.240")
+            b.setTheme(t.key); b.setDay(1240.0, 1685.0, 0.62f)
             val v = b.viewForTest
             (v.parent as? android.view.ViewGroup)?.removeView(v)
             row.addView(v, LinearLayout.LayoutParams(148, 148).apply { marginEnd = 16 })
