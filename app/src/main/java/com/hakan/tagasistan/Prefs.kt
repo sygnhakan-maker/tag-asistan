@@ -46,6 +46,14 @@ class Prefs(private val context: Context) {
     var portfolioToContacts: Boolean
         get() = sp.getBoolean("portfolioToContacts", true)
         set(v) = sp.edit().putBoolean("portfolioToContacts", v).apply()
+    /** QR mesajıyla yazan numara onay beklemeden portföye girsin, adı sorulup rehbere kaydedilsin. Güvenli modda çalışmaz. */
+    var qrAutoAdd: Boolean
+        get() = !safeMode && sp.getBoolean("qrAutoAdd", true)
+        set(v) = sp.edit().putBoolean("qrAutoAdd", v).apply()
+    /** Adı sorulmuş aboneler ([PortfolioStore.nameAsked]). */
+    var portfolioNameWait: String
+        get() = sp.getString("portfolioNameWait", "") ?: ""
+        set(v) = sp.edit().putString("portfolioNameWait", v).apply()
     /** Aboneler ([Portfolio.encode]). */
     var portfolioData: String
         get() = sp.getString("portfolioData", "") ?: ""

@@ -81,6 +81,22 @@ class PortfolioTest {
         assertEquals(20, many.size)
     }
 
+    @Test fun nameIsReadFromTheAnswer() {
+        assertEquals("Ahmet Yılmaz", Portfolio.parseName("ahmet yılmaz"))
+        assertEquals("Ahmet Yılmaz", Portfolio.parseName("Ben Ahmet Yılmaz"))
+        assertEquals("Elif Su Demir", Portfolio.parseName("Adım: ELİF SU DEMİR."))
+        assertEquals("Işıl", Portfolio.parseName("merhaba ben ışıl"))
+        assertEquals("Ahmet Yılmaz", Portfolio.parseName("Ahmet Yılmaz ben"))
+        // Ad gibi durmayan cevap ad sayılmaz (yeniden sorulur)
+        assertNull(Portfolio.parseName("Araç lazım"))
+        assertNull(Portfolio.parseName("Tamam"))
+        assertNull(Portfolio.parseName("Neden soruyorsunuz?"))
+        assertNull(Portfolio.parseName("0532 123 45 67"))
+        assertNull(Portfolio.parseName("Kadıköy iskeleden Ataşehir'e gideceğim yarım saate"))
+        assertNull(Portfolio.parseName(Portfolio.DEFAULT_GREETING))
+        assertTrue(Portfolio.welcome("Ahmet Yılmaz").startsWith("Teşekkürler Ahmet Yılmaz"))
+    }
+
     @Test fun storageRoundTrip() {
         val odd = Portfolio.Customer("905550001122", "Elif\tDemir\n", "", "Elif Demir", 5L)
         val back = Portfolio.decode(Portfolio.encode(listOf(ahmet, odd)))

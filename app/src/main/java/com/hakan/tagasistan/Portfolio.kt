@@ -83,6 +83,31 @@ object Portfolio {
         return g.length >= 6 && text.lowercase(tr).contains(g)
     }
 
+    const val ASK_NAME = "Merhaba, hoş geldiniz. Sizi kaydedebilmem için adınızı ve soyadınızı yazar mısınız?"
+    const val ASK_NAME_AGAIN = "Kaydedebilmem için yalnız adınızı ve soyadınızı yazar mısınız? (örn. Ahmet Yılmaz)"
+    fun welcome(name: String) = "Teşekkürler $name, sizi kaydettim. Araç lazım olduğunda buradan yazmanız yeterli."
+
+    private val NAME_LEAD = Regex("""^(?:merhaba|selam|ben|benim|adım|ismim|adim|isim|ad|soyad|soyadım)\b[\s:,.-]*""")
+    private val NAME_TAIL = Regex("""[\s,.!-]*\b(?:ben|adım|ismim|teşekkürler|tşk)?[\s.!]*$""")
+    private val NAME_OK = Regex("""[\p{L}'’.-]{2,}(?: [\p{L}'’.-]{2,}){0,3}""")
+    /** İsim sanılmaması gereken sözcükler (müşteri ad yerine başka bir şey yazdıysa yeniden sorulur). */
+    private val NOT_NAME = setOf("evet", "hayır", "tamam", "olur", "merhaba", "selam", "araç", "araba", "lazım", "müsait", "nerede",
+        "neredesin", "fiyat", "ücret", "konum", "teşekkürler", "abonelik", "için", "yazıyorum", "kimsin", "kim", "ne", "nasıl", "iptal")
+
+    /**
+     * "Adınız?" sorusunun cevabından ad soyad ("ben ahmet yılmaz" → "Ahmet Yılmaz"). Ad gibi durmuyorsa null:
+     * 1-4 sözcük, yalnız harf, en çok 40 karakter, soru ya da istek değil.
+     */
+    fun parseName(text: String): String? {
+        var t = cleanTitle(text).lowercase(tr).replace(Regex("""\s+"""), " ").trim()
+        repeat(3) { t = t.replace(NAME_LEAD, "").trim() }
+        t = t.replace(NAME_TAIL, "").trim()
+        if (t.length !in 2..40 || !NAME_OK.matches(t)) return null
+        val w = t.split(' ')
+        if (w.any { it in NOT_NAME }) return null
+        return w.joinToString(" ") { p -> p.replaceFirstChar { it.titlecase(tr) } }
+    }
+
     /** Yeni yazan numarayı listeye alır: aynı numara tek satırdır, eskiler (14 gün) ve fazlası (20) düşer; en yenisi üstte. */
     fun addPending(list: List<Pending>, phone: String, at: Long, viaQr: Boolean): List<Pending> {
         val old = list.firstOrNull { it.phone == phone }
@@ -139,7 +164,16 @@ object PortfolioStore {
         dropPending(p, c.phone)
     }
 
-    fun remove(p: Prefs, phone: String) { p.portfolioData = Portfolio.encode(customers(p).filter { it.phone != phone }) }
+    fun remove(p: Prefs, phone: String) { setNameAsked(p, phone, 0); p.portfolioData = Portfolio.encode(customers(p).filter { it.phone != phone }) }
+
+    /** Adı sorulmuş, cevabı beklenen aboneler (numara → kaç kez soruldu). */
+    fun nameAsked(p: Prefs, phone: String): Int =
+        p.portfolioNameWait.split('\n').firstOrNull { it.startsWith("$phone\t") }?.substringAfter('\t')?.toIntOrNull() ?: 0
+
+    fun setNameAsked(p: Prefs, phone: String, times: Int) {
+        val rest = p.portfolioNameWait.split('\n').filter { it.isNotBlank() && !it.startsWith("$phone\t") }
+        p.portfolioNameWait = (if (times > 0) rest + "$phone\t$times" else rest).joinToString("\n")
+    }
 
     fun dropPending(p: Prefs, phone: String) { p.portfolioPending = Portfolio.encodePending(pending(p).filter { it.phone != phone }) }
 

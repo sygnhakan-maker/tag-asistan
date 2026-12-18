@@ -1109,12 +1109,77 @@ class MartiAccessibilityService : AccessibilityService() {
         when (val seen = PortfolioStore.onWhatsAppMessage(prefs, title, body, System.currentTimeMillis())) {
             is Portfolio.Seen.FromCustomer -> {
                 Recorder.log(this, "PORTFÖY", "WhatsApp: aboneden mesaj (${CallGuard.initials(seen.customer.name)})")
-                subscriberMessage(n, seen.customer, body)
+                if (PortfolioStore.nameAsked(prefs, seen.customer.phone) > 0) subscriberName(n, seen.customer, body)
+                else subscriberMessage(n, seen.customer, body)
             }
-            is Portfolio.Seen.NewNumber -> Recorder.log(this, "PORTFÖY", "WhatsApp: rehberde olmayan numara yazdı" +
-                (if (seen.viaQr) " · QR mesajıyla" else "") + " · bekleyen ${seen.pending.size}")
+            is Portfolio.Seen.NewNumber -> {
+                Recorder.log(this, "PORTFÖY", "WhatsApp: rehberde olmayan numara yazdı" +
+                    (if (seen.viaQr) " · QR mesajıyla" else "") + " · bekleyen ${seen.pending.size}")
+                if (seen.viaQr && prefs.qrAutoAdd && !prefs.sleeping) seen.pending.firstOrNull()?.let { autoAddFromQr(n, it.phone, body) }
+            }
             Portfolio.Seen.Other -> {}
         }
+    }
+
+    /**
+     * v0.9.85: QR mesajıyla yazan numara onay beklemeden portföye girer (adı gelene kadar numarasıyla görünür) ve
+     * adı sorulur. Soru gönderilemezse eklenmez: numara "Yeni yazanlar"da kalır, sürücü elle ekler.
+     */
+    private fun autoAddFromQr(n: Notification, phone: String, body: String) {
+        if (n.extras?.getBoolean("android.isGroupConversation", false) == true) return
+        if (!subDedup.fresh(phone, body, System.currentTimeMillis())) return
+        if (!SubIo.send(this, n, Portfolio.ASK_NAME)) {
+            Recorder.log(this, "PORTFÖY", "QR ile yazan eklenemedi: bildirimde yanıtla eylemi yok · Yeni yazanlar'da bekliyor")
+            return
+        }
+        PortfolioStore.put(prefs, Portfolio.Customer(phone, Portfolio.pretty(phone), "", "", System.currentTimeMillis()))
+        PortfolioStore.setNameAsked(prefs, phone, 1)
+        Recorder.log(this, "PORTFÖY", "QR ile yazan portföye alındı, adı soruldu · toplam ${PortfolioStore.customers(prefs).size}")
+    }
+
+    /** Adı sorulmuş abonenin cevabı: ad gibi duruyorsa portföye ve rehbere (Google hesabı) yazılır; değilse bir kez daha sorulur. */
+    private fun subscriberName(n: Notification, c: Portfolio.Customer, body: String) {
+        if (n.extras?.getBoolean("android.isGroupConversation", false) == true) return
+        if (!subDedup.fresh(c.phone, body, System.currentTimeMillis())) return
+        val name = Portfolio.parseName(body)
+        if (name == null) {
+            val asked = PortfolioStore.nameAsked(prefs, c.phone)
+            if (asked >= 2) {
+                // İki kez soruldu, ad gelmedi: soru biter, abone numarasıyla kalır; adı sürücü yazar
+                PortfolioStore.setNameAsked(prefs, c.phone, 0)
+                Recorder.log(this, "PORTFÖY", "Abonenin adı alınamadı: numarasıyla kaldı")
+                tellDriver("Yeni abone adını yazmadı, portföyde numarasıyla duruyor", false)
+                subscriberMessage(n, c, body, deduped = true)
+            } else {
+                PortfolioStore.setNameAsked(prefs, c.phone, asked + 1)
+                SubIo.send(this, n, Portfolio.ASK_NAME_AGAIN)
+            }
+            return
+        }
+        subIo.execute {
+            val r = if (prefs.portfolioToContacts) ContactBook.save(this, name, c.phone) else null
+            h.post {
+                val contact = (r as? ContactBook.Result.Exists)?.name ?: name
+                PortfolioStore.put(prefs, c.copy(name = name, contact = contact))
+                PortfolioStore.setNameAsked(prefs, c.phone, 0)
+                SubIo.send(this, n, Portfolio.welcome(name))
+                val book = when (r) {
+                    is ContactBook.Result.Saved -> "rehbere kaydedildi"
+                    is ContactBook.Result.Exists -> "rehberde zaten vardı"
+                    ContactBook.Result.NoGoogleAccount -> "rehbere yazılamadı, Google hesabı bulunamadı"
+                    is ContactBook.Result.Failed -> "rehbere yazılamadı, " + r.why
+                    null -> "rehbere yazma kapalı"
+                }
+                Recorder.log(this, "PORTFÖY", "Yeni abonenin adı alındı (${CallGuard.initials(name)}) · $book")
+                tellDriver("Yeni abone: $name, $book", r is ContactBook.Result.Saved || r is ContactBook.Result.Exists || r == null)
+            }
+        }
+    }
+
+    private fun tellDriver(msg: String, ok: Boolean) {
+        CarNotify.post(this, CarNotify.ID_CHAT, msg, important = !ok)
+        speaker?.say(msg)
+        scheduleCover()
     }
 
     private val subTalks = HashMap<String, SubReply.Talk>()
@@ -1156,11 +1221,11 @@ class MartiAccessibilityService : AccessibilityService() {
      * v0.9.82: portföydeki abonenin WhatsApp mesajına otomatik cevap ([SubReply]): müsaitlik, süre, ücret, konum.
      * Cevap bildirimin kendi "Yanıtla" eylemiyle gider. Kayda mesaj metni, adres ve numara yazılmaz.
      */
-    private fun subscriberMessage(n: Notification, c: Portfolio.Customer, body: String) {
+    private fun subscriberMessage(n: Notification, c: Portfolio.Customer, body: String, deduped: Boolean = false) {
         if (!prefs.subAutoReply || prefs.sleeping) return
         if (n.extras?.getBoolean("android.isGroupConversation", false) == true) return
         val now = System.currentTimeMillis()
-        if (!subDedup.fresh(c.phone, body, now)) return
+        if (!deduped && !subDedup.fresh(c.phone, body, now)) return
         val who = CallGuard.initials(c.name)
         val here = Tracker.lastLocation?.takeIf { now - Tracker.lastFixAt < 5 * 60_000 }?.let { SubReply.Place(it.latitude, it.longitude, "") }
         val avail = when {

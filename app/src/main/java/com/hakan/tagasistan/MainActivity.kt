@@ -1425,7 +1425,14 @@ class MainActivity : Activity() {
         col.addView(num(prefs.subFarMin).also { e -> onText(e) { t -> flt(t)?.let { prefs.subFarMin = it.coerceIn(5f, 90f) } } })
 
         col.addView(section("Rehber"))
+        col.addView(sw("QR ile yazanı kendiliğinden portföye ekle", prefs.qrAutoAdd) { prefs.qrAutoAdd = it })
+        col.addView(tv("QR'daki hazır mesajla yazan numara onayını beklemeden portföye girer; asistan adını sorar, gelen adla kaydeder ve sana haber verir. O mesajı bilen herkes bu yolla portföye girebilir; istemediğini listeden çıkarırsın.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
         col.addView(sw("Eklenen aboneyi rehbere de kaydet (Google hesabı)", prefs.portfolioToContacts) { prefs.portfolioToContacts = it })
+        if (prefs.portfolioToContacts && !ContactBook.canWrite(this)) {
+            col.addView(Kit.notice(this, "Rehber izni verilmemiş: aboneler rehbere yazılamaz."))
+            col.addView(button("Rehber iznini ver", card) {
+                requestPermissions(arrayOf(Manifest.permission.WRITE_CONTACTS, Manifest.permission.READ_CONTACTS), REQ_CONTACTS) })
+        }
         col.addView(tv("WhatsApp'tan yazan kişi portföydeyse abone sayılır; rehberindeki başka herkes (aile, arkadaş) abone sayılmaz. Portföyden çıkardığın kişi rehberinde kalır.", 13f, false, dim).apply { setPadding(0, dp(8), 0, 0) })
     }
 
@@ -1517,7 +1524,8 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQ_CONTACTS) return
-        val c = contactWaiting ?: return
+        val c = contactWaiting
+        if (c == null) { showTab(tab); return }
         contactWaiting = null
         if (ContactBook.canWrite(this)) saveContact(c)
         else { toast("${c.name} portföye eklendi · rehber izni verilmediği için rehbere yazılmadı"); showTab(3) }
@@ -1543,10 +1551,26 @@ class MainActivity : Activity() {
             }.setNegativeButton("Kapat", null).show()
     }
 
+    /** Portföydeki adı ve hitabı değiştirir (rehberdeki kayda dokunmaz). */
+    private fun editCustomer(c: Portfolio.Customer) {
+        val box = Kit.vbox(this).apply { setPadding(dp(20), dp(4), dp(20), 0) }
+        val nameE = textField(c.name); val hitapE = textField(c.hitap)
+        box.addView(label("Adı soyadı")); box.addView(nameE)
+        box.addView(label("Hitap (örn. Ahmet Bey; boş kalabilir)")); box.addView(hitapE)
+        AlertDialog.Builder(this).setTitle(Portfolio.pretty(c.phone)).setView(box)
+            .setPositiveButton("Kaydet") { _, _ ->
+                val name = nameE.text.toString().trim()
+                if (name.isEmpty()) toast("Ad yazılmadı, değişmedi")
+                else PortfolioStore.put(prefs, c.copy(name = name, hitap = hitapE.text.toString().trim(), contact = c.contact.ifBlank { name }))
+                showTab(3)
+            }.setNegativeButton("Vazgeç", null).show()
+    }
+
     private fun customerMenu(c: Portfolio.Customer) {
         AlertDialog.Builder(this).setTitle(c.name)
-            .setItems(arrayOf("WhatsApp'ta aç", "Portföyden çıkar")) { _, i ->
-                if (i == 0) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Portfolio.waLink(c.phone, "")))) } catch (_: Exception) { toast("WhatsApp açılamadı") }
+            .setItems(arrayOf("WhatsApp'ta aç", "Adı ve hitabı düzenle", "Portföyden çıkar")) { _, i ->
+                if (i == 1) editCustomer(c)
+                else if (i == 0) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Portfolio.waLink(c.phone, "")))) } catch (_: Exception) { toast("WhatsApp açılamadı") }
                 else AlertDialog.Builder(this).setMessage("${c.name} portföyden çıkarılsın mı? Rehberinde kalır.")
                     .setPositiveButton("Çıkar") { _, _ -> PortfolioStore.remove(prefs, c.phone); showTab(3) }
                     .setNegativeButton("Vazgeç", null).show()

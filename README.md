@@ -1,5 +1,7 @@
 # Co-Pilot (TAG Asistan)
 
+> **v0.9.85** · **QR ile yazan kendiliğinden portföye girer:** QR'daki hazır mesajla yazan numara onayını beklemeden portföye alınır, asistan "adınızı ve soyadınızı yazar mısınız?" diye sorar. Gelen ad portföye ve rehbere (Google hesabı) yazılır, aboneye teşekkür mesajı gider, sana sesli ve araç ekranından "Yeni abone: …" denir. Cevap ad gibi durmuyorsa bir kez daha sorulur; yine gelmezse abone numarasıyla kalır ve sana haber verilir. Ayar: Abone portföyü → Rehber → "QR ile yazanı kendiliğinden portföye ekle" (varsayılan açık; güvenli modda çalışmaz). Rehber izni yoksa aynı sayfada "Rehber iznini ver" düğmesi çıkar. Abone satırına dokununca "Adı ve hitabı düzenle" eklendi (otomatik eklenenlerin hitabı boş gelir). QR mesajını bilen herkes bu yolla portföye girebilir.
+>
 > **v0.9.84** · **Abone işi bitince Martı yeniden Müsait'e alınır:** ana sayfadaki "Abone işi" satırından "İşi bitir"e basınca (ya da abone iptal edince) asistan Martı'yı Müsait'e alır. Yalnız Meşgul'e bu iş için asistan aldıysa; molaya kendin çıktıysan, vardiya kapalıysa ya da Martı yolcun varsa dokunmaz.
 >
 > **v0.9.83** · **Abone işi onaylanınca Martı Meşgul'e alınır** (Ayarlar → Abone portföyü → Otomatik cevap; varsayılan açık, güvenli modda çalışmaz): abone teklifi onaylayınca asistan perdedeki "Mola ver" ile aynı akışı çalıştırır, araya Martı teklifi girmez. Martı yolcun varken dokunulmaz; o iş bitince alınır. Abone iptal eder ya da işi kapatırsan beklemekten vazgeçilir. Müsait'e dönüş sende (perdeden "Müsait ol").
