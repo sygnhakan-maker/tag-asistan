@@ -222,8 +222,19 @@ class CoverPrivacy(
     private val runBig = tv(Ui.Type.FIGURE_M).apply { maxLines = 1 }
     private val runSub = tv(Ui.Type.LABEL, Color.argb(215, 255, 255, 255)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
     private val runHead = head(Ico.Kind.ROUTE, "Antrenman · sürüyor", Ui.ACCENT)
+    /**
+     * v0.9.85 canlı durumun kılık değiştirmiş kısa hâli ("Hazırlanıyor 2/4", "Hazır"): adım adı ve yolcu sözü geçmez.
+     * Adım takıldıysa kehribar olur ve dokununca yeniden denenir ([Cover.State.liveRetry]).
+     */
+    private var prepRetry: Cover.Btn? = null
+    private var lastPrepLog = ""
+    private val prepTv = tv(Ui.Type.LABEL, Color.argb(215, 255, 255, 255)).apply {
+        maxLines = 1; ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.CENTER_VERTICAL
+        setOnClickListener { v -> prepRetry?.let { run(v, it) } }
+        isClickable = false
+    }
     private val runW = widget().apply {
-        addView(runHead); addView(runBig, lp(top = 6)); addView(runSub, lp())
+        addView(runHead); addView(runBig, lp(top = 6)); addView(runSub, lp()); addView(prepTv, lp(top = 4))
     }
 
     // Asıl eylem (tam genişlik) ve yuvarlak kısayollar
@@ -343,7 +354,7 @@ class CoverPrivacy(
         val plan = CoverNotices.plan(notices, when {
             offer -> CoverNotices.Phase.OFFER; s.idle -> CoverNotices.Phase.WAIT
             inCar -> CoverNotices.Phase.IN_CAR; else -> CoverNotices.Phase.JOB })
-        val sig = listOf(s.caption, s.big, s.headNote, s.verdict, s.lines, s.chat, s.pay, s.glance, s.idle,
+        val sig = listOf(s.caption, s.big, s.headNote, s.verdict, s.lines, s.chat, s.pay, s.glance, s.idle, s.live,
             s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color },
             t?.net, t?.onlineMin, target, weekDays, o,
             plan.sig(now)).joinToString("|")
@@ -426,6 +437,21 @@ class CoverPrivacy(
             runSub.text = s.lines.firstOrNull { it.startsWith("Tutar:") }?.let { "Hedef " + it.removePrefix("Tutar:").trim() } ?: ""
             show(runSub, runSub.text.isNotBlank())
         }
+        val live = if (running) s.live else null
+        show(prepTv, live != null)
+        if (live != null) {
+            val stuck = live.kind == CoverLive.Kind.STUCK && s.liveRetry != null
+            prepTv.text = CoverLive.disguised(live)
+            prepTv.setTextColor(if (stuck) Ui.WARNING else Color.argb(215, 255, 255, 255))
+            prepRetry = if (stuck) s.liveRetry else null
+            prepTv.isClickable = stuck
+            prepTv.minHeight = if (stuck) dp(48) else 0
+            prepTv.contentDescription = prepTv.text.toString() + if (stuck) " · yeniden denemek için dokun" else ""
+            if (prepTv.text.toString() != lastPrepLog) {
+                lastPrepLog = prepTv.text.toString()
+                Recorder.log(ctx, "PERDE", "Gizli durum satırı: $lastPrepLog")
+            }
+        } else { prepRetry = null; lastPrepLog = "" }
 
         // Bildirimler: yolcu mesajı → Mesajlar; ödeme → Banka
         val last = s.chat.lastOrNull { it.startsWith("Yolcu:") }?.removePrefix("Yolcu:")?.trim()

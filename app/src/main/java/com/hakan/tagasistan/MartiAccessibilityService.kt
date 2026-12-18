@@ -2949,6 +2949,65 @@ class MartiAccessibilityService : AccessibilityService() {
     /** Navigasyon beklenmeye başlanırken Haritalar'da süren bir navigasyon var mıydı (varsa yenisi bildirimle ayırt edilir). */
     private fun navRecently() = System.currentTimeMillis() - mapsNavSeenAt < 120_000
     private val queue = JobQueue()
+
+    // ---- v0.9.85 perdenin canlı durum satırı ([CoverLive]): bu işte biten adımlar, çalışan adımın başladığı an,
+    // yutulan basışın kısa notu. 18.12 kaydı: sürücü "yolcuya yazılıyor / harita açılıyor" geri bildirimini perdede istedi.
+    private val liveDone = HashSet<CoverLive.Step>()
+    private var liveSince = 0L
+    private var liveFlash = ""
+    private var liveFlashUntil = 0L
+    private var liveSig = ""
+
+    /** Yutulan basış ("Zaten sırada") durum satırında kısa süre görünür. */
+    private fun liveNote(text: String) {
+        liveFlash = text
+        liveFlashUntil = System.currentTimeMillis() + CoverLive.FLASH_MS
+        Recorder.log(this, "PERDE", "Durum satırı notu: $text")
+        scheduleCover()
+        h.postDelayed({ scheduleCover() }, CoverLive.FLASH_MS + 100)
+    }
+
+    private fun liveLine(now: Long): CoverLive.Line? {
+        if (!Features.MARTI_AUTOMATION || phase == Tracker.Phase.NONE) return null
+        val run = queue.running
+        val step = run?.let { CoverLive.stepOf(it.kind) }
+        val done = HashSet(liveDone)
+        if (arrived) done += CoverLive.Step.ARRIVE
+        if (kabulSentAt > 0L && kabulSentAt >= jobFlowAt) done += CoverLive.Step.MSG
+        if (job.navAt > 0L) done += CoverLive.Step.MAP
+        if (callAttempts > 0 && !(step == CoverLive.Step.CALL && run?.done != true)) done += CoverLive.Step.CALL
+        // Takılma, akışın tek bir adımı 8 sn ilerlemeyince sayılır (çok adımlı rota akışı uzun sürse de ilerliyorsa takılı değildir)
+        val since = if (run != null && runner.current == flowOf(run.kind)) maxOf(liveSince, runner.stepSince) else liveSince
+        return CoverLive.of(CoverLive.Input(
+            running = step, runningSince = since, acted = run?.done == true, paused = pauseSince > 0L || inCall(),
+            done = done, pending = queue.pending().mapNotNull { CoverLive.stepOf(it.kind) },
+            closed = arrived || phase == Tracker.Phase.DROPOFF,
+            flash = liveFlash, flashUntil = liveFlashUntil), now)
+    }
+
+    private fun liveRetryBtn() = Cover.Btn("Yeniden dene", Ico.Kind.RETRY, Cover.YELLOW) { retryLive() }
+
+    /**
+     * Durum satırındaki "Yeniden dene": takılan adım durdurulur ve aynı iş sürücünün isteği olarak yeniden sıraya girer
+     * (perdedeki Yol tarifi / Ara / Adresteyim düğmeleriyle aynı yol). Mesajı sıra kendisi başa geri koyar (en çok 3 deneme,
+     * sonra mevcut kural: yolcu aranır). Yeni mesaj metni üretilmez, otomatik kısıtlar ([wanted]) aynen geçerlidir.
+     */
+    private fun retryLive() {
+        val now = System.currentTimeMillis()
+        lastUserTouchAt = now
+        val run = queue.running
+        val step = run?.let { CoverLive.stepOf(it.kind) }
+        if (run == null || step == null) { h.post { pump() }; return }
+        queueLog("Yeniden dene (durum satırı): $run · adım '${runner.step ?: "?"}' ${(now - runner.stepSince) / 1000} sn ilerlemedi")
+        if (runner.current == flowOf(run.kind)) runner.stop("takıldı: sürücü yeniden denedi") else queue.finished(interrupted = false)
+        when (step) {
+            CoverLive.Step.MAP -> askRoute()
+            CoverLive.Step.CALL -> startCallNow()
+            CoverLive.Step.ARRIVE -> enqueue(JobQueue.Kind.ARRIVE, "perde", front = true, byDriver = true)
+            CoverLive.Step.MSG -> h.post { pump() }
+        }
+        scheduleCover()
+    }
     private var pumpBlockedAt = 0L
     private var pumpBlockLogged = false
     /** Martı'da iptal onayına ne zaman basıldı. */
@@ -3035,6 +3094,8 @@ class MartiAccessibilityService : AccessibilityService() {
         val ok = queue.add(t, front)
         queueLog(if (ok) "Eklendi: $t · bekleyen ${queue.size}" + (queue.running?.let { " · çalışan: $it" } ?: "")
             else "Zaten sırada: $t")
+        // v0.9.85: sürücünün basışı yutulduysa perdenin durum satırında kısa not çıkar (eskiden yalnız kayda yazılıyordu)
+        if (!ok && byDriver) liveNote("Zaten sırada · " + (CoverLive.stepOf(kind)?.label ?: "işlem"))
         h.post { pump() }
         return ok
     }
@@ -3093,6 +3154,7 @@ class MartiAccessibilityService : AccessibilityService() {
         pumpBlockedAt = 0L; pumpBlockLogged = false
         val t = queue.take({ wanted(it) }) { queueLog("Düştü (artık gerekmiyor): $it") } ?: return
         queueLog("Başlıyor: $t · bekleyen ${queue.size}")
+        liveSince = System.currentTimeMillis()
         val f = when (t.kind) {
             JobQueue.Kind.ROUTE -> routeFlow(t)
             JobQueue.Kind.MSG -> messageFlow(t)
@@ -3111,6 +3173,7 @@ class MartiAccessibilityService : AccessibilityService() {
         // Araya acil iş girdi (kod, bitir, iptal…): yarım kalan iş silinmez. Gönderilemeyen mesaj da yeniden denenir.
         val interrupted = !ok && !t.done && phase != Tracker.Phase.NONE && (why.startsWith("yerine") || t.kind == JobQueue.Kind.MSG)
         val back = queue.finished(interrupted)
+        if (ok || t.done) CoverLive.stepOf(t.kind)?.let { liveDone += it }
         queueLog((if (ok) "Bitti: $t" else "Olmadı: $t · $why") + if (back) " · sıranın başına geri kondu" else "")
         // Mesaj üç denemede de gönderilemedi: yolcu habersiz kalmasın, cevap beklemeden aranır
         // (14.12 19:27 kaydı: sohbet açılamadı, ne mesaj gitti ne arama yapıldı).
@@ -3156,6 +3219,9 @@ class MartiAccessibilityService : AccessibilityService() {
         trackCall(now)
         checkFinishRemind(now)
         pump()
+        // Durum satırı değiştiyse (adım takıldı, not söndü) perde beklemeden yenilenir
+        val ls = liveLine(now)?.toString() ?: ""
+        if (ls != liveSig) { liveSig = ls; scheduleCover() }
         saveFlowIfChanged()
     }
 
@@ -3513,6 +3579,7 @@ class MartiAccessibilityService : AccessibilityService() {
     /** İş kabul edildi (ya da sıradaki iş başladı): önce rota, sonra ayara göre mesaj ya da arama. */
     private fun startAfterAccept(prevPassenger: String?, fromQueue: Boolean = false) {
         jobFlowAt = System.currentTimeMillis()
+        liveDone.clear(); liveSince = 0L; liveFlash = ""
         legFromQueue = fromQueue
         prevPassengerKey = prevPassenger
         if (!Features.MARTI_AUTOMATION) return
@@ -4275,6 +4342,7 @@ class MartiAccessibilityService : AccessibilityService() {
         when (AutoCall.callTap(inCall(), if (callOn || callBeganAt > lastCallEndAt) callBeganAt else 0L, maxOf(job.callStartAt, callPressAt), run?.done == true, now)) {
             AutoCall.Tap.IGNORE -> {
                 queueLog("Zaten aranıyor: ikinci Ara basışı yok sayıldı")
+                liveNote("Zaten aranıyor")
                 tapNote("Zaten aranıyor", Cover.FB_OK, 4000)
             }
             AutoCall.Tap.AFTER_FLOW -> {
@@ -6171,6 +6239,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 ),
                 cardButtons = listOf(Cover.Btn("İşi iptal et", Ico.Kind.CLOSE, Cover.GRAY) { openCancelPicker() }),
                 cancelable = true,
+                live = liveLine(now), liveRetry = liveRetryBtn(),
                 stats = rideStats(now, false),
                 legs = rideLegs(false),
                 chat = chat,
@@ -6204,6 +6273,7 @@ class MartiAccessibilityService : AccessibilityService() {
                 big = who.ifBlank { "Yolculuk" },
                 stats = rideStats(now, true),
                 legs = rideLegs(true),
+                live = liveLine(now), liveRetry = liveRetryBtn(),
                 lines = listOfNotNull(dropShort.ifBlank { null }?.let { (if (job.stop > 0) "${job.stop}. durak: " else "Varış: ") + it },
                     tripFare?.let { "Tutar: ₺${it.roundToInt()}" }),
                 pay = activeJobId()?.let { payLine(it, tripFare).first } ?: "",
@@ -6317,6 +6387,7 @@ class MartiAccessibilityService : AccessibilityService() {
             todayAt = f.at
             val d = f.today
             cover?.totals = d
+            cover?.day = f.day
             cover?.week = f.week
             cover?.target = f.target
             cover?.weekDays = f.weekDays

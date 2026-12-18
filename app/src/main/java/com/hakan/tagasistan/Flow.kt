@@ -80,6 +80,10 @@ class FlowRunner(
     var onEnd: (name: String, ok: Boolean, why: String) -> Unit = { _, _, _ -> }
 
     val current: String? get() = flow?.name
+    /** v0.9.85: çalışan akışın şu anki adımı ve o adıma girilen an (perdenin durum satırı "takıldı"yı buradan anlar). */
+    val step: String? get() = flow?.steps?.getOrNull(idx)?.name
+    var stepSince = 0L
+        private set
     val busy: Boolean get() = flow != null
     fun isRunning(name: String) = flow?.name == name
 
@@ -131,6 +135,7 @@ class FlowRunner(
         readySince = 0L
         triesLeft = s.tries
         stageStart = clock()
+        stepSince = stageStart
         schedule(0)
     }
 

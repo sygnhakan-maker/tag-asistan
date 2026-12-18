@@ -32,9 +32,10 @@ import kotlin.math.roundToInt
  * ama kılık değiştirmez, her şey kendi adıyla yazılır.
  *  - üstte Acil (sol) · tarih, saat, durum hapı · Geri (sağ);
  *  - bildirimler: yolcunun son mesajı ve telefona gelen bildirimler (perde açıkken de görünsün);
- *  - beklerken: Bugün net + Günlük hedef, Saatlik net + Çevrim içi kutuları;
+ *  - v0.9.85: saat bloğunun yanında çift halka (günlük hedef + saatlik tempo, ortada net); beklerken altında
+ *    "hedefe ₺X · ~N iş" ve İŞ · BRÜT · NET · NET/SAAT şeridi; iş sürerken yolculuk kartının üstünde canlı durum satırı;
  *  - teklifte: teklif kartı (net, ₺/km, eşik çubuğu, yolcuya / yolculuk / ücret, güzergâh);
- *  - iş sürerken: iş kartı (aşama çizgisi Kabul · Yolcuya · Araçta · Ödeme, kalan süre, yol çubuğu, iki bacağın km'si,
+ *  - iş sürerken: iş kartı (aşama başlıkta, kalan süre, yol çubuğu, iki bacağın km'si,
  *    tutar / net / ₺/km, adresler, ödeme);
  *  - en altta asıl eylem (72 dp) ve yuvarlak kısayollar.
  * Durum ve eylemler perdenin kendisinden ([Cover.State], [run]); burası yalnız çizer. İptal sebebi seçimi ve kod klasik
@@ -48,6 +49,12 @@ class CoverMix(
     /** "Gizle": Gizli moda geçer (ayar kalıcı değişir). */
     private val onPrivacy: () -> Unit = {},
 ) {
+    companion object {
+        /** Çift halkanın üç boyu (dp): beklerken · iş sürerken · yolcu araçtayken. */
+        const val RING_WAIT = 138; const val RING_JOB = 88; const val RING_CAR = 64
+        private const val MODE_WAIT = 0; private const val MODE_JOB = 1; private const val MODE_CAR = 2
+    }
+
     private val g = CoverGlass(ctx)
     private fun dp(v: Int) = g.dp(v)
     private fun dpf(v: Float) = g.dpf(v)
@@ -58,6 +65,9 @@ class CoverMix(
     private val SOFT = Color.argb(215, 255, 255, 255)
     private val DIMW = Color.argb(170, 255, 255, 255)
     private val SOFT_RED = Color.rgb(0xE8, 0xA3, 0xA3)
+    /** Perde üstündeki ikincil yazı: gri yerine %82 beyaz (taslak). */
+    private val QUIET = Color.argb(209, 255, 255, 255)
+    private val STAGES = listOf("Kabul", "Yolcuya", "Araçta", "Ödeme")
 
     private fun show(v: View, on: Boolean) { v.visibility = if (on) View.VISIBLE else View.GONE }
     private fun money(v: Double) = Earnings.money(v)
@@ -69,9 +79,20 @@ class CoverMix(
     private val acilBtn = g.topBtn(Ico.Kind.POWER, "Acil (hızlı temizlik)", Ui.DANGER, SOFT_RED) { onAcil(it) }
     private val backBtn = g.topBtn(Ico.Kind.BACK, "Geri") { onBack(it) }
 
-    private val clockTv = tv(Ui.Type.CLOCK).apply { gravity = Gravity.CENTER; textSize = 76f; maxLines = 1; letterSpacing = -0.02f }
-    private val dateTv = tv(Ui.Type.STRONG, Color.argb(225, 255, 255, 255)).apply {
-        gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+    // v0.9.85: saat, tarih ve hava solda; çift halka hemen yanında. Üç boy: beklerken büyük (saat 66 sp, halka 138 dp),
+    // iş sürerken orta (saat 46 sp, yanında İŞ / BRÜT / HEDEFE, halka 88 dp), yolcu araçtayken küçük ve soluk (64 dp).
+    private val clockTv = tv(Ui.Type.CLOCK).apply { textSize = 66f; maxLines = 1; letterSpacing = -0.02f }
+    private val dateTv = tv(Ui.Type.STRONG, Color.argb(225, 255, 255, 255)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+    private val wxIcon = ImageView(ctx)
+    private val wxTv = tv(Ui.Type.LABEL, Color.argb(225, 255, 255, 255)).apply { textSize = 14f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+    private val wxRow = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        addView(wxIcon, LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(6) })
+        addView(wxTv, LinearLayout.LayoutParams(0, W, 1f))
+    }
+    private val headCol = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(dateTv, lp()); addView(clockTv, lp(top = 2)); addView(wxRow, lp(top = 4))
     }
     private val pillTv = tv(Ui.Type.CAPTION, Ui.FG).apply {
         gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
@@ -79,54 +100,142 @@ class CoverMix(
         background = GradientDrawable().apply { setColor(Color.argb(66, 0, 0, 0)); cornerRadius = dpf(14f); setStroke(dp(1), Color.argb(26, 255, 255, 255)) }
     }
     private val topBar = g.topBar(acilBtn, pillTv, backBtn)
+
+    /** Küçük büyük harfli etiket ("İŞ", "BRÜT"). */
+    private fun kTv(s: String) = tv(Ui.Type.NAV, QUIET).apply { text = s; letterSpacing = 0.08f; typeface = Ui.TEXT_SEMIBOLD; maxLines = 1 }
+    private fun rule(a: Int = 36) = View(ctx).apply { setBackgroundColor(Color.argb(a, 255, 255, 255)) }
+
+    private val ring = CoverGlass.DualRing(ctx)
+    // iş sürerken halkanın yanında: İŞ · BRÜT, altında HEDEFE
+    private val sgJobs = tv(Ui.Type.FIGURE_S).apply { textSize = 19f; maxLines = 1 }
+    private val sgGross = tv(Ui.Type.FIGURE_S).apply { textSize = 19f; maxLines = 1 }
+    private val sgLeftK = kTv("HEDEFE")
+    private val sgLeft = tv(Ui.Type.FIGURE_S).apply { textSize = 19f; maxLines = 1 }
+    private val sgBox = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        addView(rule(), LinearLayout.LayoutParams(dp(1), LinearLayout.LayoutParams.MATCH_PARENT))
+        addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; addView(kTv("İŞ")); addView(sgJobs) })
+                addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; addView(kTv("BRÜT")); addView(sgGross) },
+                    LinearLayout.LayoutParams(W, W).apply { marginStart = dp(16) })
+            })
+            addView(sgLeftK, lp(W, top = 7)); addView(sgLeft, lp(W))
+        }, LinearLayout.LayoutParams(0, W, 1f).apply { marginStart = dp(12) })
+    }
+    private val heroRow = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        addView(headCol, LinearLayout.LayoutParams(0, W, 1f))
+        addView(sgBox, LinearLayout.LayoutParams(0, W, 1f).apply { marginStart = dp(12) })
+        addView(ring, LinearLayout.LayoutParams(dp(RING_WAIT), dp(RING_WAIT)).apply { marginStart = dp(12) })
+    }
+    // beklerken halkanın altında: "hedefe ₺1.480 · ~6 iş" ve tek şerit İŞ · BRÜT · NET · NET/SAAT
+    private val togoTv = tv(Ui.Type.LABEL, QUIET).apply { gravity = Gravity.END; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+    private val miniVals = List(4) { tv(Ui.Type.FIGURE_S).apply { textSize = 20f; gravity = Gravity.CENTER; maxLines = 1 } }
+    private val mini = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(rule(), lp(h = dp(1)))
+        addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            listOf("İŞ", "BRÜT", "NET", "NET/SAAT").forEachIndexed { i, k ->
+                if (i > 0) addView(rule(), LinearLayout.LayoutParams(dp(1), LinearLayout.LayoutParams.MATCH_PARENT))
+                addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(2), dp(9), dp(2), dp(8))
+                    addView(kTv(k).apply { gravity = Gravity.CENTER }); addView(miniVals[i], lp(top = 2))
+                }, LinearLayout.LayoutParams(0, W, 1f))
+            }
+        })
+        addView(rule(), lp(h = dp(1)))
+    }
     private val hero = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-        addView(dateTv, lp(top = 8)); addView(clockTv, lp())
+        orientation = LinearLayout.VERTICAL
+        addView(heroRow, lp(top = 8)); addView(togoTv, lp(top = 8)); addView(mini, lp(top = 10))
+    }
+
+    // ------------------------------------------------------------ canlı durum satırı ([CoverLive])
+
+    private val liveIcon = ImageView(ctx)
+    private val liveText = tv(Ui.Type.HEADING).apply { textSize = 20f; maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+    private val liveCount = tv(Ui.Type.FIGURE_S, QUIET).apply { textSize = 17f; maxLines = 1 }
+    private val liveSteps = CoverLive.StepsView(ctx)
+    private var liveRetryBtn: Cover.Btn? = null
+    /** "Yeniden dene": takılan adımı yeniden sıraya koyar. 64 dp yüksek, kehribar çerçeveli. */
+    private val liveRetry = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+        background = g.faceLine(Ui.WARNING, 18f)
+        setPadding(dp(14), 0, dp(14), 0); minimumWidth = dp(132)
+        addView(ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.RETRY, Ui.WARNING, 2.4f)) }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(6) })
+        addView(TextView(ctx).apply { Ui.style(this, Ui.Type.BUTTON, Ui.FG); text = "Yeniden dene"; textSize = 16f; maxLines = 1 })
+        isClickable = true
+        contentDescription = "Yeniden dene"
+        setOnClickListener { v -> liveRetryBtn?.let { run(v, it) } }
+    }
+    private val liveCard = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(11), dp(14), dp(9))
+        addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(liveIcon, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) })
+            addView(liveText, LinearLayout.LayoutParams(0, W, 1f))
+            addView(liveCount, LinearLayout.LayoutParams(W, W).apply { marginStart = dp(8) })
+            addView(liveRetry, LinearLayout.LayoutParams(W, dp(64)).apply { marginStart = dp(8) })
+        })
+        addView(liveSteps, lp(h = dp(50), top = 9))
+    }
+    private val liveQuietTv = tv(Ui.Type.LABEL, Color.argb(200, 255, 255, 255)).apply { textSize = 14f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+    private val liveQuiet = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        background = GradientDrawable().apply { setColor(Color.argb(18, 255, 255, 255)); cornerRadius = dpf(18f) }
+        setPadding(dp(14), 0, dp(14), 0)
+        addView(ImageView(ctx).apply { setImageDrawable(Ico(Ico.Kind.CHECK, Color.argb(200, 255, 255, 255), 2.2f)) },
+            LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) })
+        addView(liveQuietTv, LinearLayout.LayoutParams(0, W, 1f))
+    }
+    private val liveBox = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(liveCard, lp()); addView(liveQuiet, lp(h = dp(44)))
+    }
+    private var lastLiveLog = ""
+
+    private fun drawLive(l: CoverLive.Line?, retry: Cover.Btn?, on: Boolean, quiet: Boolean) {
+        show(liveBox, on && l != null)
+        liveRetryBtn = retry
+        if (!on || l == null) { if (lastLiveLog.isNotEmpty()) { lastLiveLog = ""; liveSteps.set(List(4) { CoverLive.Mark.TODO }) }; return }
+        val done = l.kind == CoverLive.Kind.DONE
+        val stuck = l.kind == CoverLive.Kind.STUCK
+        show(liveCard, !done); show(liveQuiet, done)
+        val text = l.flash.ifBlank { l.text }
+        if (done) liveQuietTv.text = text else {
+            // Yolcu araçtayken vurgu rengi yok: nötr beyaz
+            val acc = if (quiet) Ui.FG else Ui.ACCENT
+            val c = if (stuck) Ui.WARNING else acc
+            liveCard.background = GradientDrawable().apply {
+                setColor(Ui.withAlpha(c, if (stuck) 31 else if (quiet) 20 else 36)); cornerRadius = dpf(22f)
+                setStroke(dp(1), Ui.withAlpha(c, if (stuck) 128 else if (quiet) 46 else 97))
+            }
+            val step = CoverLive.Step.values().getOrNull(l.marks.indexOfFirst { it == CoverLive.Mark.ACTIVE })
+            liveIcon.setImageDrawable(Ico(when { stuck -> Ico.Kind.ALERT; step != null -> step.icon; else -> Ico.Kind.CLOCK }, c, 2.3f))
+            liveText.text = text
+            liveCount.text = l.count
+            show(liveCount, !stuck); show(liveRetry, stuck && retry != null)
+            liveSteps.accent = acc
+            liveSteps.set(l.marks)
+        }
+        liveBox.contentDescription = null
+        (if (done) liveQuiet else liveCard).contentDescription = "Asistan: " + CoverLive.describe(l) + if (l.flash.isNotBlank()) " · ${l.flash}" else ""
+        // Kayıt: Hata Denetçisi durum satırının ne gösterdiğini buradan doğrular (adım adı ve sayaç; kişisel veri yok)
+        val log = CoverLive.describe(l) + "|" + l.flash
+        if (log != lastLiveLog) {
+            lastLiveLog = log
+            Recorder.log(ctx, "PERDE", "Durum satırı: " + CoverLive.describe(l) +
+                (if (stuck) " · takıldı, Yeniden dene görünür" else "") + (if (l.flash.isNotBlank()) " · not: ${l.flash}" else ""))
+        }
     }
 
     // ------------------------------------------------------------ çizimler: aşama çizgisi, yol çubuğu, eşik çubuğu
-
-    /** İşin aşamaları: geçilen dolu ve onaylı, şimdiki halkalı, sıradaki boş. */
-    private class StageTrack(ctx: Context) : View(ctx) {
-        var stage = 1; var tone = Ui.SUCCESS; var soft = Ui.SUCCESS
-        val labels = listOf("Kabul", "Yolcuya", "Araçta", "Ödeme")
-        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val text = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val check = Path()
-        override fun onDraw(c: Canvas) {
-            val dd = resources.displayMetrics.density
-            val n = labels.size
-            val edge = 12f * dd; val y = 13f * dd
-            fun x(i: Int) = edge + i * (width - 2 * edge) / (n - 1)
-            line.strokeWidth = 3f * dd
-            for (i in 0 until n - 1) {
-                line.color = if (i < stage) tone else Color.argb(45, 255, 255, 255)
-                c.drawLine(x(i) + 13f * dd, y, x(i + 1) - 13f * dd, y, line)
-            }
-            text.textSize = 11.5f * resources.displayMetrics.scaledDensity
-            for (i in 0 until n) {
-                val cx = x(i)
-                when {
-                    i < stage -> {
-                        fill.color = tone; c.drawCircle(cx, y, 8f * dd, fill)
-                        check.reset(); check.moveTo(cx - 3.6f * dd, y + 0.2f * dd); check.lineTo(cx - 1f * dd, y + 2.8f * dd); check.lineTo(cx + 3.8f * dd, y - 2.8f * dd)
-                        line.color = Ui.ON_PRIMARY; line.strokeWidth = 2f * dd; c.drawPath(check, line); line.strokeWidth = 3f * dd
-                    }
-                    i == stage -> {
-                        fill.color = Ui.withAlpha(tone, 56); c.drawCircle(cx, y, 12f * dd, fill)
-                        line.color = tone; line.strokeWidth = 2.5f * dd; c.drawCircle(cx, y, 8f * dd, line); line.strokeWidth = 3f * dd
-                        fill.color = tone; c.drawCircle(cx, y, 4f * dd, fill)
-                    }
-                    else -> { line.color = Color.argb(80, 255, 255, 255); line.strokeWidth = 2f * dd; c.drawCircle(cx, y, 6f * dd, line); line.strokeWidth = 3f * dd }
-                }
-                text.typeface = if (i == stage) Ui.TEXT_SEMIBOLD else Ui.TEXT_MEDIUM
-                text.color = when { i < stage -> Color.argb(190, 255, 255, 255); i == stage -> soft; else -> Color.argb(120, 255, 255, 255) }
-                text.textAlign = when (i) { 0 -> Paint.Align.LEFT; n - 1 -> Paint.Align.RIGHT; else -> Paint.Align.CENTER }
-                c.drawText(labels[i], when (i) { 0 -> 0f; n - 1 -> width.toFloat(); else -> cx }, y + 27f * dd, text)
-            }
-        }
-    }
 
     /** Yolun ne kadarı geride kaldı: dolu çizgi, üstünde araç noktası, uçta varış noktası. */
     private class RoadBar(ctx: Context) : View(ctx) {
@@ -171,33 +280,6 @@ class CoverMix(
 
     // ------------------------------------------------------------ beklerken: cam kutular
 
-    private val netVal = tv(Ui.Type.FIGURE_M).apply { textSize = 30f; maxLines = 1 }
-    private val netSub = tv(Ui.Type.CAPTION, Color.argb(190, 255, 255, 255)).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-    private val spark = CoverGlass.Spark(ctx)
-    private val netW = g.widget().apply {
-        addView(g.head(Ico.Kind.CHART, "Bugün net", Ui.SUCCESS))
-        addView(netVal, lp(top = 6)); addView(netSub, lp(top = 2))
-        addView(spark, lp(h = dp(30), top = 6))
-    }
-    private val goalRing = CoverGlass.Ring(ctx)
-    private val goalVal = tv(Ui.Type.FIGURE_M).apply { maxLines = 1 }
-    private val goalSub = tv(Ui.Type.CAPTION, Color.argb(190, 255, 255, 255)).apply { maxLines = 2 }
-    private val goalW = g.widget().apply {
-        addView(g.head(Ico.Kind.WHEEL, "Günlük hedef", Ui.ACCENT))
-        val row = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(goalRing, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(10) })
-            val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; addView(goalVal); addView(goalSub) }
-            addView(col, LinearLayout.LayoutParams(0, W, 1f))
-        }
-        addView(row, lp(top = 10))
-    }
-    private val rateVal = tv(Ui.Type.FIGURE_S).apply { textSize = 20f; maxLines = 1 }
-    private val rateW = g.widget().apply { addView(g.head(Ico.Kind.SPARK, "Saatlik net", Ui.WARNING)); addView(rateVal, lp(top = 6)) }
-    private val onlineVal = tv(Ui.Type.FIGURE_S).apply { textSize = 20f; maxLines = 1 }
-    private val onlineW = g.widget().apply { addView(g.head(Ico.Kind.CLOCK, "Çevrim içi", Ui.FG)); addView(onlineVal, lp(top = 6)) }
-    private val row1 = g.pair(netW, goalW)
-    private val row2 = g.pair(rateW, onlineW)
     private val emptyTv = tv(Ui.Type.BODY, SOFT)
     private val emptyW = g.widget().apply { addView(g.head(Ico.Kind.CHART, "Bugün", Ui.SUCCESS)); addView(emptyTv, lp(top = 6)) }
 
@@ -227,27 +309,27 @@ class CoverMix(
 
     private fun capTv(s: String, c: Int = DIMW) = tv(Ui.Type.CAPTION, c).apply { text = s; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
     private fun figTv(s: String, sp: Float, c: Int = Ui.FG) = tv(Ui.Type.FIGURE_M, c).apply { text = s; textSize = sp; maxLines = 1 }
-    private fun divider() = View(ctx).apply { setBackgroundColor(Color.argb(26, 255, 255, 255)) }
 
-    /** Kart içi küçük cam hücre: etiket, değer, alt yazı. */
-    private fun cell(label: String, value: String, sub: String = "", valueColor: Int = Ui.FG, labelColor: Int = DIMW, icon: Ico.Kind? = null) =
-        LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = g.glass(16f, 22)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            addView(LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                icon?.let { addView(ImageView(ctx).apply { setImageDrawable(Ico(it, labelColor, 2.4f)) }, LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(5) }) }
-                addView(capTv(label, labelColor))
-            })
-            addView(figTv(value, 22f, valueColor).apply { setAutoSizeTextTypeUniformWithConfiguration(14, 22, 1, android.util.TypedValue.COMPLEX_UNIT_SP) },
-                lp(h = dp(28), top = 2))
-            if (sub.isNotBlank()) addView(capTv(sub, Color.argb(190, 255, 255, 255)))
-        }
+    /** Kart altındaki rakam satırının bir hücresi: küçük etiket üstte, rakam altta. */
+    private class Fact(val label: String, val value: String, val color: Int = Ui.FG)
 
-    private fun cells(list: List<View>) = LinearLayout(ctx).apply {
-        orientation = LinearLayout.HORIZONTAL
-        list.forEachIndexed { i, v -> addView(v, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { if (i > 0) marginStart = dp(8) }) }
+    /** Üstünde ince çizgi olan düz rakam satırı (tutar · net · km …): kutu içinde kutu yok, bakışta okunur. */
+    private fun factRow(list: List<Fact>) = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(rule(36), lp(h = dp(1)))
+        addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            list.forEachIndexed { i, f ->
+                addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    contentDescription = "${f.label} ${f.value}"
+                    addView(kTv(f.label.uppercase(tr)))
+                    addView(figTv(f.value, 20f, f.color).apply {
+                        setAutoSizeTextTypeUniformWithConfiguration(13, 20, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                    }, lp(h = dp(26), top = 1))
+                }, LinearLayout.LayoutParams(0, W, 1f).apply { if (i > 0) marginStart = dp(10) })
+            }
+        }, lp(top = 9))
     }
 
     /** Kart başlığı: simge + büyük harfli durum (ton renginde), sağda kısa bilgi. */
@@ -278,8 +360,8 @@ class CoverMix(
         setPadding(0, dp(10), 0, dp(6))
         // İş kartı hep en üstte durur (sürücü isteği, 17.12). v0.9.76: yolcu mesajı ve telefon bildirimleri bizim
         // içeriğin hepsinin altında; beklerken de (Bugün / hedef kutularının üstüne çıkıyordu).
-        addView(pickCard, lp()); addView(offerCard, lp()); addView(rideCard, lp())
-        addView(row1, lp()); addView(row2, lp()); addView(emptyW, lp())
+        addView(pickCard, lp()); addView(offerCard, lp()); addView(liveBox, lp()); addView(rideCard, lp())
+        addView(emptyW, lp())
         addView(payBox, lp()); addView(noteRow, lp()); addView(extraW, lp())
         addView(chatBox, lp()); addView(noticeBox, lp())
     }
@@ -378,10 +460,96 @@ class CoverMix(
         wallpaper.setImageBitmap(b); show(wallpaper, b != null); show(scrim, b != null)
     }
 
-    fun setClock(clock: CharSequence, date: String, weather: String) {
+    private var dateFull = ""; private var dateShort = ""; private var wxFull = ""; private var wxShort = ""; private var wxKey = "-"
+    private var heroMode = -1
+
+    /** [dateShort] / [weatherShort]: iş sürerken saatin üstündeki kısa satır ("17 Ara Per · 6°"). */
+    fun setClock(clock: CharSequence, date: String, weather: String, dateShort: String = date, weatherShort: String = weather) {
         if (clockTv.text.toString() != clock.toString()) clockTv.text = clock
-        val dl = if (weather.isBlank()) date else "$date · $weather"
+        dateFull = date; this.dateShort = dateShort; wxFull = weather; wxShort = weatherShort
+        applyHead()
+    }
+
+    /** Beklerken tam tarih ve altında ikonlu hava satırı; iş sürerken tek kısa satır (tarih · derece). */
+    private fun applyHead() {
+        val wait = heroMode != MODE_JOB && heroMode != MODE_CAR
+        val dl = if (wait) dateFull else listOf(dateShort, wxShort).filter { it.isNotBlank() }.joinToString(" · ")
         if (dateTv.text.toString() != dl) dateTv.text = dl
+        show(wxRow, wait && wxFull.isNotBlank())
+        if (wait && wxFull.isNotBlank()) {
+            if (wxTv.text.toString() != wxFull) wxTv.text = wxFull
+            val key = Weather.now?.icon ?: ""
+            if (key != wxKey) { wxKey = key; wxIcon.setImageDrawable(Ico(Ui.weatherKind(key), Color.argb(225, 255, 255, 255), 1.9f)) }
+        }
+    }
+
+    internal val liveStepsForTest: CoverLive.StepsView get() = liveSteps
+
+    /**
+     * Saat bloğu ve çift halka. Halka her durumda görünür (yolcu varken de): beklerken 138 dp, iş / teklif sürerken 88 dp,
+     * yolcu araçtayken 64 dp ve nötr beyaz, yayları %60 soluk; ortadaki net okunur kalır. Hedef dolunca halka yeşil.
+     */
+    private fun drawHero(mode: Int, day: Finance.Day?) {
+        val wait = mode == MODE_WAIT; val quiet = mode == MODE_CAR
+        if (mode != heroMode) {
+            heroMode = mode
+            clockTv.textSize = if (wait) 66f else 46f
+            dateTv.textSize = if (wait) 15f else 13.5f
+            (headCol.layoutParams as LinearLayout.LayoutParams).apply { width = if (wait) 0 else W; weight = if (wait) 1f else 0f }
+            headCol.layoutParams = headCol.layoutParams
+            val size = when (mode) { MODE_WAIT -> RING_WAIT; MODE_JOB -> RING_JOB; else -> RING_CAR }
+            ring.resize(dp(size))
+            applyHead()
+            Recorder.log(ctx, "PERDE", "Halka: $size dp · " + when (mode) {
+                MODE_WAIT -> "beklerken (saat büyük, altında dört rakam)"; MODE_JOB -> "iş sürerken (yanında iş / brüt / hedefe)"
+                else -> "yolcu araçta (nötr, soluk)" } + if (day == null) " · kazanç kaydı yok, halka gizli" else "")
+        }
+        show(ring, day != null); show(sgBox, !wait && day != null)
+        show(togoTv, wait && day != null && day.target > 0); show(mini, wait && day != null)
+        if (day == null) return
+        val hit = day.target > 0 && day.remaining <= 0.0
+        ring.color = when { quiet -> Ui.FG; hit -> Ui.SUCCESS; else -> Ui.ACCENT }
+        ring.paceColor = if (quiet) Ui.FG else Color.argb(217, 255, 255, 255)
+        ring.arcAlpha = if (quiet) 0.6f else 1f
+        val net = money(day.net)
+        ring.label = if (wait) "bugün net" else "net"
+        ring.value = if (wait) net else net.replace("₺", "").trim()
+        ring.sub = if (wait) day.pct?.let { "%$it" } ?: "" else ""
+        ring.valueColor = when { day.net < 0 -> SOFT_RED; quiet -> QUIET; else -> Ui.FG }
+        ring.contentDescription = "Bugün net $net" + (day.pct?.let { " · hedefin yüzde $it kadarı" } ?: "")
+        ring.animateTo(day.progress ?: 0f, day.pace ?: 0f)
+        ring.invalidate()
+
+        val rate = if (day.netPerHour != 0.0) money(day.netPerHour) else "—"
+        val left = when { day.target <= 0 -> null; hit -> "tamam"; else -> money(day.remaining) }
+        val num = if (quiet) Color.argb(199, 242, 243, 245) else Ui.FG
+        sgJobs.text = day.jobs.toString(); sgGross.text = money(day.gross)
+        sgLeftK.text = if (left != null) "HEDEFE" else "NET/SAAT"
+        sgLeft.text = left ?: rate
+        listOf(sgJobs, sgGross, sgLeft).forEach { it.setTextColor(num) }
+        sgBox.contentDescription = "${day.jobs} iş, brüt ${money(day.gross)}" + if (left != null) ", hedefe $left" else ", saatte $rate"
+
+        if (wait && day.target > 0) {
+            val parts = if (hit) listOf("hedef tamam" to false) + (if (day.net > day.target) listOf(" · " to false, "+" + money(day.net - day.target) to true) else emptyList())
+                else listOf("hedefe " to false, money(day.remaining) to true) +
+                    (day.jobsLeft?.takeIf { it > 0 }?.let { listOf(" · " to false, "~$it iş" to true) } ?: emptyList())
+            val sb = android.text.SpannableStringBuilder()
+            parts.forEach { (t, strong) ->
+                val a = sb.length; sb.append(t)
+                if (strong) {
+                    sb.setSpan(ForegroundColorSpan(Ui.FG), a, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    sb.setSpan(RelativeSizeSpan(1.18f), a, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+            togoTv.text = sb
+            togoTv.contentDescription = sb.toString()
+        }
+        if (wait) {
+            val vals = listOf(day.jobs.toString(), money(day.gross), net, rate)
+            miniVals.forEachIndexed { i, v -> v.text = vals[i] }
+            miniVals[2].setTextColor(if (day.net < 0) SOFT_RED else Ui.FG)
+            mini.contentDescription = "${day.jobs} iş, brüt ${vals[1]}, net $net, saatte $rate"
+        }
     }
 
     fun setAcil(on: Boolean) { acilBtn.visibility = if (on) View.VISIBLE else View.INVISIBLE }
@@ -413,7 +581,8 @@ class CoverMix(
     private var lastKind = ""
     private var lastDock = "-"
 
-    fun render(s: Cover.State, t: Earnings.Totals?, target: Double, tone: Int, weekDays: List<Double?> = emptyList(),
+    /** [day]: günün özeti ([Finance.Day]; kayıt yoksa null). Halka, şerit ve "hedefe kalan" buradan çizilir. */
+    fun render(s: Cover.State, day: Finance.Day?, tone: Int,
                notices: List<CoverNotices.Group> = emptyList(), now: Long = System.currentTimeMillis()) {
         val offer = s.verdict.isNotBlank()
         val kind = when { offer -> "teklif"; s.cancelPicking -> "iptal"; s.idle -> "bekleme"; else -> s.caption }
@@ -421,11 +590,11 @@ class CoverMix(
         val sig = listOf(s.cancelPicking, s.caption, s.big, s.bigColor, s.lines, s.note, s.headNote, s.verdict, s.pay, s.payColor, s.chat, s.extra,
             s.glance?.copy(countdown = null), s.idle, s.stats, s.eta, s.etaUnit, s.progress?.let { (it * 100).toInt() }, s.legs, s.today,
             s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color },
-            t?.net, t?.jobsDone, t?.onlineMin, target, tone, weekDays,
+            day, s.live, tone,
             plan.sig(now)).joinToString("|")
         if (sig != lastSig) {
             lastSig = sig
-            draw(s, t, target, tone, offer, weekDays, plan, now)
+            draw(s, day, tone, offer, plan, now)
             if (kind != lastKind) {
                 val first = lastKind.isEmpty()
                 lastKind = kind
@@ -465,26 +634,28 @@ class CoverMix(
 
     private fun line(s: Cover.State, k: String) = s.lines.firstOrNull { it.startsWith("$k:") }?.substringAfter(":")?.trim()
 
-    private fun draw(s: Cover.State, t: Earnings.Totals?, target: Double, tone: Int, offer: Boolean, weekDays: List<Double?>,
-                     notices: CoverNotices.Plan, now: Long) {
+    private fun draw(s: Cover.State, day: Finance.Day?, tone: Int, offer: Boolean, notices: CoverNotices.Plan, now: Long) {
         val soft = Cover.softTone(tone)
         val pick = s.cancelPicking
         val idle = s.idle && !offer && !pick
         val job = !s.idle && !offer && !pick
 
-        // --- üst: beklerken saat büyük; iş / teklif sürerken küçülür, yer karta kalır
-        clockTv.textSize = if (idle) 76f else 46f
+        // --- üst: beklerken saat ve halka büyük; iş / teklif sürerken orta; yolcu araçtayken küçük ve soluk
+        val quiet = job && inCar(s)
+        val mode = when { idle -> MODE_WAIT; quiet -> MODE_CAR; else -> MODE_JOB }
+        drawHero(mode, day)
         val busy = idle && s.big.startsWith("Meşgul")
         pillTv.text = when {
             busy -> "◐  Molada · teklif gelmez"
             idle && s.big.startsWith("Müsait") -> "●  Müsait · teklif bekleniyor"
             idle -> "○  " + s.big.ifBlank { "Durum bilinmiyor" }
             offer -> "●  " + s.caption.ifBlank { "Yeni teklif" }
-            job && inCar(s) -> "●  Yolcu araçta"
+            quiet -> "●  Yolculuk sürüyor"
             job && s.caption.contains("Yolcuya", true) -> "●  İş sürüyor · yolcuya"
             else -> "●  " + s.caption
         }
-        pillTv.setTextColor(soft)
+        pillTv.setTextColor(if (quiet) QUIET else soft)
+        drawLive(s.live, s.liveRetry, job, quiet)
 
         // --- bildirimler: yolcunun son mesajı ve telefonun bildirimleri
         chatBox.removeAllViews()
@@ -505,27 +676,9 @@ class CoverMix(
         droppable.clear(); dropped = 0
         val tail = ArrayList<View>()   // adresler: en son kalkanlar
 
-        // --- beklerken: cam kutular
-        show(row1, idle && t != null)
-        show(row2, idle && t != null)
-        show(emptyW, idle && t == null)
-        if (idle && t != null) {
-            netVal.text = money(t.net); netVal.setTextColor(if (t.net < 0) Ui.DANGER else Ui.FG)
-            netSub.text = "${t.jobsDone} iş · bugün"
-            var acc = 0f
-            spark.pts = weekDays.filterNotNull().map { acc += it.toFloat(); acc }.let { if (it.size >= 2) it else listOf(0f, t.net.toFloat()) }
-            spark.color = if (t.net >= 0) Ui.SUCCESS else Ui.DANGER
-            spark.invalidate()
-            show(goalW, target > 0)
-            if (target > 0) {
-                val p = (t.net / target).toFloat()
-                goalRing.p = p; goalRing.color = if (p >= 1f) Ui.SUCCESS else Ui.ACCENT; goalRing.invalidate()
-                goalVal.text = "%${(p * 100).roundToInt().coerceIn(0, 999)}"
-                goalSub.text = if (p >= 1f) "hedef ${money(target)} · tamam" else "${money((target - t.net).coerceAtLeast(0.0))} kaldı\nhedef ${money(target)}"
-            }
-            rateVal.text = if (t.onlineMin > 0) "${money(t.netPerHour)}/sa" else "—"
-            onlineVal.text = "${t.onlineMin / 60} sa ${t.onlineMin % 60} dk"
-        } else if (idle) emptyTv.text = s.today.ifBlank { "Henüz kayıt yok" }
+        // --- beklerken kazanç kaydı yoksa tek satır
+        show(emptyW, idle && day == null)
+        if (idle && day == null) emptyTv.text = s.today.ifBlank { "Henüz kayıt yok" }
 
         // --- iptal sebebi, teklif ve iş kartı
         show(pickCard, pick)
@@ -540,7 +693,7 @@ class CoverMix(
         if (idle && s.pay.isNotBlank()) payBox.addView(g.notice(Ico.Kind.CASH, Color.rgb(0x5B, 0x6E, 0xD6), "Ödeme", "", s.pay))
         show(payBox, payBox.childCount > 0)
         noteTv.text = s.note
-        show(noteRow, s.note.isNotBlank() && !offer)
+        show(noteRow, s.note.isNotBlank() && !offer && !(job && s.live != null && s.note == s.live.text))   // aynı söz durum satırında
         extraTv.text = s.extra
         show(extraW, s.extra.isNotBlank() && !offer)
         if (job) { droppable += noteRow; droppable += extraW; droppable += tail }
@@ -556,7 +709,7 @@ class CoverMix(
         }
 
         // --- eylemler (yalnız düğmeler değiştiyse yeniden kurulur: geri sayım sürerken düğme yerinde kalır)
-        val dockSig = listOf(offer, pick, s.idle, s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color }).joinToString("|")
+        val dockSig = listOf(offer, pick, s.idle, inCar(s), s.cardButtons.map { it.label + it.color }, s.shortcuts.map { it.label + it.color }).joinToString("|")
         if (dockSig != lastDock) { lastDock = dockSig; buildDock(s, offer) }
         else actions = (s.shortcuts + s.cardButtons).associateBy { it.label + it.color }
     }
@@ -599,13 +752,13 @@ class CoverMix(
             row.addView(right, LinearLayout.LayoutParams(W, W).apply { marginStart = dp(12) })
             offerCard.addView(row, lp(top = 8))
             offerCard.addView(ThresholdBar(ctx).apply { value = gl.netPerKm; low = gl.minNetPerKm; high = gl.goodNetPerKm }, lp(h = dp(18), top = 8))
-            val list = ArrayList<View>()
-            gl.pickupKm?.let { list += cell("Yolcuya", fmtKm(it) + " km", if (gl.pickupFar) "uzak" else "", if (gl.pickupFar) Ui.WARNING else Ui.FG) }
+            val facts = ArrayList<Fact>()
+            gl.pickupKm?.let { facts += Fact("Yolcuya", fmtKm(it) + " km" + if (gl.pickupFar) " · uzak" else "", if (gl.pickupFar) Ui.WARNING else Ui.FG) }
             val trip = gl.tripKm
-            list += if (trip != null && trip > 0) cell("Yolculuk", (if (gl.multiStop) "≥" else "") + fmtKm(trip) + " km")
-                else cell("Toplam", (if (gl.multiStop) "≥" else "") + fmtKm(gl.km) + " km")
-            list += cell("Ücret", money(gl.fareTl))
-            offerCard.addView(cells(list), lp(top = 10))
+            facts += if (trip != null && trip > 0) Fact("Yolculuk", (if (gl.multiStop) "≥" else "") + fmtKm(trip) + " km")
+                else Fact("Toplam", (if (gl.multiStop) "≥" else "") + fmtKm(gl.km) + " km")
+            facts += Fact("Ücret", money(gl.fareTl))
+            offerCard.addView(factRow(facts), lp(top = 10))
         } else {
             offerCard.addView(tv(Ui.Type.HERO).apply { text = s.big; textSize = 56f; maxLines = 1 }, lp(top = 8))
             if (s.verdict.isNotBlank()) offerCard.addView(tv(Ui.Type.BODY, soft).apply { text = s.verdict; maxLines = 2 }, lp(top = 2))
@@ -618,7 +771,7 @@ class CoverMix(
             s.offerMin?.let { "$it dk" },
         ).joinToString(" · ")
         if (route.isNotBlank() || sum.isNotBlank()) {
-            offerCard.addView(divider(), lp(h = dp(1), top = 12))
+            offerCard.addView(rule(26), lp(h = dp(1), top = 10))
             if (route.isNotBlank()) offerCard.addView(tv(Ui.Type.STRONG).apply { text = route; maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, lp(top = 10))
             if (sum.isNotBlank()) offerCard.addView(capTv(sum), lp(top = 2))
         }
@@ -631,17 +784,24 @@ class CoverMix(
         rideCard.removeAllViews()
         val pickup = s.caption.contains("Yolcuya", true)
         val inCar = inCar(s)
+        // Yolcu araçtayken renk çekilir: kart soluk, başlık ve yol çubuğu nötr beyaz (yolcunun gözüne renkli alan girmesin)
+        rideCard.background = g.glass(24f, if (inCar) 23 else 34)
+        val ink = if (inCar) QUIET else soft
         val stage = when { pickup -> 1; inCar -> 2; s.caption.contains("Ödeme", true) -> 3; else -> -1 }
         // Adresteyim gönderildiyse asıl düğme "Kod" olur: yolcu bekleniyor
         val arrived = pickup && (s.shortcuts + s.cardButtons).any { it.label == "Kod" }
         val title = (if (arrived) "Adrestesin · yolcu bekleniyor" else s.caption).uppercase(tr)
-        val who = if (stage >= 0 && s.big.isNotBlank()) tv(Ui.Type.STRONG).apply { text = s.big; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = dp(150) } else null
-        rideCard.addView(cardHead(when { inCar -> Ico.Kind.CAR; pickup -> Ico.Kind.ROUTE; else -> Ico.Kind.PHONE }, title, soft, who))
-
-        if (stage >= 0) rideCard.addView(StageTrack(ctx).apply {
-            this.stage = stage; this.tone = tone; this.soft = soft
-            contentDescription = "Aşama: ${labels[stage]} (${stage + 1}/${labels.size})"
-        }, lp(h = dp(44), top = 10))
+        // Başlık: aşama (ton renginde, büyük harf) solda, yolcu ve ödeme türü sağda. Aşama sırası ekran okuyucuya da yazılır.
+        rideCard.addView(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(tv(Ui.Type.CAPTION, ink).apply {
+                text = title; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; letterSpacing = 0.08f; typeface = Ui.TEXT_SEMIBOLD
+                if (stage >= 0) contentDescription = "Aşama: ${STAGES[stage]} (${stage + 1}/${STAGES.size})"
+            }, LinearLayout.LayoutParams(0, W, 1f))
+            if (stage >= 0 && s.big.isNotBlank()) addView(tv(Ui.Type.STRONG).apply {
+                text = s.big; textSize = 16f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = dp(170)
+            }, LinearLayout.LayoutParams(W, W).apply { marginStart = dp(8) })
+        })
 
         // Kalan süre en büyük yazı; yanında varış / alış saati ve kalan yol
         val parts = s.headNote.split("·").map { it.trim() }.filter { it.isNotBlank() }
@@ -651,24 +811,24 @@ class CoverMix(
         val etaNum = s.eta?.toString() ?: old?.groupValues?.get(1)
         val etaUnit = if (s.eta != null) s.etaUnit else old?.groupValues?.get(2)?.let { "$it kaldı" }
         if (stage >= 0 && etaNum != null && etaUnit != null) {
+            val unit = etaUnit.substringBefore(" ")   // "dk · yolcuya" → "dk": gerisi başlıkta yazıyor
             val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
             row.addView(tv(Ui.Type.HERO).apply {
-                text = SpannableString("$etaNum $etaUnit").apply {
-                    setSpan(RelativeSizeSpan(0.34f), etaNum.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    setSpan(ForegroundColorSpan(SOFT), etaNum.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                text = SpannableString("$etaNum $unit").apply {
+                    setSpan(RelativeSizeSpan(0.38f), etaNum.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    setSpan(ForegroundColorSpan(QUIET), etaNum.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
                 textSize = 58f; maxLines = 1
                 contentDescription = "$etaNum $etaUnit"
             }, LinearLayout.LayoutParams(0, W, 1f))
             val right = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END; setPadding(0, 0, 0, dp(6)) }
-            clock?.let { c ->
-                val k = c.substringBefore(" "); val v = c.substringAfter(" ", "")
-                right.addView(figTv(v, 24f).apply { gravity = Gravity.END })
-                right.addView(capTv(if (k.equals("alış", true)) "alış saati" else "varış saati").apply { gravity = Gravity.END })
-            }
-            if (clock == null && dist != null) {
-                right.addView(figTv(dist, 24f).apply { gravity = Gravity.END })
-                right.addView(capTv("kalan yol").apply { gravity = Gravity.END })
+            if (clock != null) {
+                val k = clock.substringBefore(" "); val v = clock.substringAfter(" ", "")
+                right.addView(figTv(v, 28f).apply { gravity = Gravity.END })
+                right.addView(capTv(listOfNotNull(k.lowercase(tr), dist).joinToString(" · "), QUIET).apply { gravity = Gravity.END })
+            } else if (dist != null) {
+                right.addView(figTv(dist, 28f).apply { gravity = Gravity.END })
+                right.addView(capTv("kalan yol", QUIET).apply { gravity = Gravity.END })
             }
             row.addView(right, LinearLayout.LayoutParams(W, W).apply { marginStart = dp(12) })
             rideCard.addView(row, lp(top = 2))
@@ -680,68 +840,54 @@ class CoverMix(
             if (stage < 0 && s.headNote.isNotBlank()) rideCard.addView(capTv(s.headNote), lp(top = 2))
         }
         s.progress?.let { p ->
-            rideCard.addView(RoadBar(ctx).apply { this.p = p; this.tone = tone; contentDescription = "Yolun %${(p * 100).roundToInt()} kadarı geride" },
-                lp(h = dp(18), top = 4))
-            val ends = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            ends.addView(capTv(if (pickup) "kabul" else "yolcu alındı"), LinearLayout.LayoutParams(0, W, 1f))
-            ends.addView(capTv(listOfNotNull(dist?.takeIf { clock != null }?.let { "$it kaldı" }, if (pickup) "yolcu" else "varış").joinToString(" · ")))
-            rideCard.addView(ends, lp(top = 0))
-            droppable += ends
+            rideCard.addView(RoadBar(ctx).apply {
+                this.p = p; this.tone = if (inCar) Color.argb(191, 255, 255, 255) else tone
+                contentDescription = "Yolun %${(p * 100).roundToInt()} kadarı geride"
+            }, lp(h = dp(18), top = 4))
         }
 
-        // İki bacak yan yana: yolcuya gidilen yol ve yolculuğun kendisi
+        // Adresler ve diğer satırlar (yolcuya giderken alış önde, varış soluk)
+        val rows = s.lines.filterNot { it.startsWith("Tutar:") }
+        val added = ArrayList<View>()
+        rows.take(3).forEachIndexed { i, l ->
+            val k = l.substringBefore(":", "").trim(); val v = l.substringAfter(":").trim()
+            val key = k.isNotBlank() && k.length <= 12
+            rideCard.addView(LinearLayout(ctx).apply {
+                added += this
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                if (key) addView(capTv(k, QUIET), LinearLayout.LayoutParams(dp(if (k.length > 6) 62 else 46), W))
+                addView(tv(Ui.Type.STRONG, if (i == 0) Ui.FG else Color.argb(184, 255, 255, 255)).apply {
+                    text = if (key) v else l; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(0, W, 1f))
+            }, lp(top = if (i == 0) 6 else 4))
+        }
+        // Yer daralınca adresler sondan başa kalkar (yolcuya giderken önce varış)
+        tail += added.reversed()
+
+        // İki bacak tek satır: yolcuya gidilen yol ve yolculuğun kendisi (teklifin km'si ve gidilen km)
         val legs = s.legs?.let { CoverPlan.legCells(it) } ?: emptyList()
-        if (legs.isNotEmpty()) rideCard.addView(cells(legs.map { c ->
-            val col = when (c.state) { CoverPlan.LEG_DONE -> Color.argb(200, 255, 255, 255); CoverPlan.LEG_ACTIVE -> soft; else -> DIMW }
-            cell(c.label, c.value, c.sub, if (c.state == CoverPlan.LEG_NEXT) SOFT else Ui.FG, col,
-                when (c.state) { CoverPlan.LEG_DONE -> Ico.Kind.CHECK; CoverPlan.LEG_ACTIVE -> Ico.Kind.NAV; else -> Ico.Kind.DOT })
-        }), lp(top = 8))
+        if (legs.isNotEmpty()) {
+            val legTv = capTv(legs.joinToString("   ") { c -> "${c.label} ${c.value}" + if (c.sub.isNotBlank()) " (${c.sub})" else "" }, QUIET)
+            legTv.maxLines = 2
+            legTv.contentDescription = legs.joinToString(", ") { "${it.label} ${it.value} ${it.sub}".trim() }
+            rideCard.addView(legTv, lp(top = 6))
+            droppable += legTv
+        }
 
         // Para satırı: tutar · net · net/km · yolda geçen süre
         fun stat(k: String) = s.stats.firstOrNull { it.second == k }?.first
         val nums = listOfNotNull(
-            line(s, "Tutar")?.let { it to "tutar" }, stat("net")?.let { it to "net" }, stat("net / km")?.let { "$it/km" to "km başına" },
-            stat("yolda")?.let { it to "yolda" },
-            if (legs.isEmpty()) stat("yolculuk")?.let { it to "yolculuk" } else null,
+            line(s, "Tutar")?.let { Fact("Tutar", it) },
+            stat("net")?.let { Fact("Net", it, if (it.startsWith("-")) SOFT_RED else Ui.FG) },
+            stat("net / km")?.let { Fact("Net/km", it) },
+            stat("yolda")?.let { Fact("Yolda", it) },
+            if (legs.isEmpty()) stat("yolculuk")?.let { Fact("Yolculuk", it) } else null,
         ).take(4)
-        if (nums.isNotEmpty()) {
-            rideCard.addView(divider(), lp(h = dp(1), top = 10))
-            rideCard.addView(LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                nums.forEach { (v, l) ->
-                    addView(LinearLayout(ctx).apply {
-                        orientation = LinearLayout.VERTICAL
-                        addView(figTv(v, 20f, if (l == "net" && v.startsWith("-")) SOFT_RED else Ui.FG)); addView(capTv(l))
-                    }, LinearLayout.LayoutParams(0, W, 1f))
-                }
-            }, lp(top = 8))
-        }
+        if (nums.isNotEmpty()) rideCard.addView(factRow(nums), lp(top = 9))
 
         if (s.pay.isNotBlank()) rideCard.addView(tv(Ui.Type.LABEL, if (s.payColor != Ui.FG) Cover.softTone(s.payColor) else SOFT).apply {
             text = s.pay; maxLines = 2
         }, lp(top = 8))
-
-        // Adresler ve diğer satırlar
-        val rows = s.lines.filterNot { it.startsWith("Tutar:") }
-        if (rows.isNotEmpty()) {
-            val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-            box.addView(divider(), lp(h = dp(1), top = 10))
-            val added = ArrayList<View>()
-            rows.take(3).forEachIndexed { i, l ->
-                val k = l.substringBefore(":", "").trim(); val v = l.substringAfter(":").trim()
-                val key = k.isNotBlank() && k.length <= 12
-                box.addView(LinearLayout(ctx).apply {
-                    added += this
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    if (key) addView(capTv(k), LinearLayout.LayoutParams(dp(54), W))
-                    addView(tv(Ui.Type.STRONG).apply { text = if (key) v else l; maxLines = 1; ellipsize = TextUtils.TruncateAt.END },
-                        LinearLayout.LayoutParams(0, W, 1f))
-                }, lp(top = if (i == 0) 8 else 4))
-            }
-            rideCard.addView(box, lp())
-            // Yer daralınca adresler sondan başa kalkar (yolcuya giderken önce varış); sonuncusu ayırıcı çizgiyle birlikte
-            tail += added.reversed().dropLast(1); tail += box
-        }
     }
 
     // ------------------------------------------------------------ eylem düğmeleri
@@ -818,7 +964,8 @@ class CoverMix(
             val common = all.filterNot { isRare(it) }
             val primary = common.firstOrNull { it.color == Cover.GREEN } ?: common.firstOrNull { it.color == Cover.YELLOW }
             if (primary != null) shown += primary
-            if (primary != null) primaryBox.addView(bigBtn(primary, !s.idle, false), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, h))
+            // Yolcu araçtayken asıl düğme çerçeveli kalır (taslak 3: yolcunun gözüne renkli alan girmesin)
+            if (primary != null) primaryBox.addView(bigBtn(primary, !s.idle && !inCar(s), false), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, h))
             // Renkli (önemli) düğmeler öne; üçten fazlası "Diğer"de
             common.filter { it !== primary }.sortedByDescending { it.color == Cover.GREEN || it.color == Cover.YELLOW }.take(3).forEach { shown += it; rounds += roundFor(it) }
             // v0.9.85: Gizli moda geçişin TEK yolu (seçim kalıcı; geri dönüş gizli perdedeki "Göster")

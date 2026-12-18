@@ -98,6 +98,10 @@ class Cover(
         val progress: Float? = null,
         /** v0.9.67 işin iki bacağı (yolcuya · yolculuk): teklifin km'si ve gidilen km ([CoverPlan.legCells]). */
         val legs: CoverPlan.Legs? = null,
+        /** v0.9.85 canlı durum satırı: asistanın o an yaptığı adım ([CoverLive]); iş yokken null. */
+        val live: CoverLive.Line? = null,
+        /** Durum satırındaki "Yeniden dene": takılan adımı yeniden sıraya koyar. */
+        val liveRetry: Btn? = null,
     )
 
     /**
@@ -210,6 +214,9 @@ class Cover(
 
     /** Bugünün toplamları (servis kendi önbelleğinden verir; perde diske bakmaz). */
     var totals: Earnings.Totals? = null
+    /** v0.9.85 günün özeti ([Finance.Day]): normal perdenin halkası ve rakam şeridi. Verilmediyse [totals]'tan hesaplanır. */
+    var day: Finance.Day? = null
+    private fun dayNow(): Finance.Day? = day ?: totals?.let { Finance.dayOf(it, target) }
     /** Bu haftanın (Pzt–Paz) hesabı: perdede haftalık net olarak görünür. */
     var week: Earnings.Totals? = null
     /** Bu haftanın gün gün neti (Pzt..Paz; gelmemiş gün null). */
@@ -1275,6 +1282,7 @@ class Cover(
     internal val clockForTest: View get() = clockTv
     internal val privacyForTest: View get() = privacy.view
     internal val mixForTest: View get() = mix.view
+    internal val mixLiveStepsForTest: CoverLive.StepsView get() = mix.liveStepsForTest
     internal val dateForTest: TextView get() = dateTv
     internal val weatherForTest: TextView get() = weatherTv
     internal val clockLevelForTest: Int get() = clockLevel
@@ -1758,7 +1766,7 @@ class Cover(
             (style == "karisim" || (style == "gizli" && !privacy.supports(s)))
         if (want) {
             mix.setAcil(quickWanted)
-            mix.render(s, totals, target, lastTone, weekDays, CoverNotices.groups(System.currentTimeMillis()))
+            mix.render(s, dayNow(), lastTone, CoverNotices.groups(System.currentTimeMillis()))
         }
         if (want == mixOn) return
         mixOn = want
@@ -1900,7 +1908,7 @@ class Cover(
         }
         setHeadTexts()
         privacy.setClock(clockTv.text, dateFull, weatherFull)
-        mix.setClock(clockTv.text, dateFull, weatherFull)
+        mix.setClock(clockTv.text, dateFull, weatherFull, dateShort, weatherShort)
     }
 
     /**

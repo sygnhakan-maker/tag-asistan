@@ -233,6 +233,98 @@ class CoverGlass(private val ctx: Context) {
         }
     }
 
+    /**
+     * v0.9.85 çift halka: dış kalın halka günlük hedefin ne kadarı tutuldu ([p]), iç ince halka saatlik tempo ([pace]);
+     * ortada net ve yüzde. Üç boy: beklerken 138 dp (etiket + ₺ net + %), iş sürerken 88 dp ("net" + rakam), yolcu
+     * araçtayken 64 dp (yalnız rakam, nötr beyaz). Değer değişimi [animateTo] ile yumuşak geçer; görünmezken animasyon
+     * başlamaz, süren de durur. Ortadaki yazı dp ile ölçülür: yazı ölçeği büyüse de halkanın içinde kalır.
+     */
+    class DualRing(ctx: Context) : View(ctx) {
+        var p = 0f; private set
+        var pace = 0f; private set
+        var color = Ui.ACCENT
+        var paceColor = Color.argb(217, 255, 255, 255)
+        var label = ""; var value = ""; var sub = ""
+        var valueColor = Ui.FG
+        /** Yayların saydamlık çarpanı (yolcu araçtayken 0,6); ortadaki rakam etkilenmez. */
+        var arcAlpha = 1f
+        private fun dim(c: Int) = Ui.withAlpha(c, (Color.alpha(c) * arcAlpha).toInt().coerceIn(0, 255))
+        private var anim: android.animation.ValueAnimator? = null
+        private var sizeAnim: android.animation.ValueAnimator? = null
+        private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+        private val r = RectF()
+
+        /** Animasyon şu an sürüyor mu (test için). */
+        val animating: Boolean get() = anim?.isRunning == true || sizeAnim?.isRunning == true
+
+        fun animateTo(np: Float, npace: Float) {
+            val tp = np.coerceIn(0f, 1f); val tc = npace.coerceIn(0f, 1f)
+            anim?.cancel()
+            if (!isShown || (tp == p && tc == pace)) { p = tp; pace = tc; invalidate(); return }
+            val p0 = p; val c0 = pace
+            anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = Ui.Motion.PULSE; interpolator = Ui.Motion.ease()
+                addUpdateListener { val k = it.animatedValue as Float; p = p0 + (tp - p0) * k; pace = c0 + (tc - c0) * k; invalidate() }
+                start()
+            }
+        }
+
+        /** Halkanın boyu (px): görünürken 300 ms'de büyür / küçülür, değilse hemen. */
+        fun resize(px: Int) {
+            val lp = layoutParams ?: return
+            sizeAnim?.cancel()
+            if (lp.width == px && lp.height == px) return
+            if (!isShown || lp.width <= 0) { lp.width = px; lp.height = px; layoutParams = lp; return }
+            sizeAnim = android.animation.ValueAnimator.ofInt(lp.width, px).apply {
+                duration = 300L; interpolator = Ui.Motion.ease()
+                addUpdateListener { val v = it.animatedValue as Int; lp.width = v; lp.height = v; layoutParams = lp }
+                start()
+            }
+        }
+
+        override fun onVisibilityAggregated(isVisible: Boolean) {
+            super.onVisibilityAggregated(isVisible)
+            if (!isVisible) { anim?.end(); sizeAnim?.end() }
+        }
+
+        override fun onDetachedFromWindow() { super.onDetachedFromWindow(); anim?.end(); sizeAnim?.end() }
+
+        override fun onDraw(c: Canvas) {
+            val s = minOf(width, height).toFloat()
+            if (s <= 0f) return
+            val d = resources.displayMetrics.density
+            val cx = width / 2f; val cy = height / 2f
+            val ow = s * 0.078f; val iw = (s * 0.027f).coerceAtLeast(1.5f * d)
+            val or = s / 2f - ow / 2f - 0.5f * d
+            val ir = or - ow / 2f - s * 0.045f - iw / 2f
+            val track = Color.argb(43, 255, 255, 255)
+            arc.strokeWidth = ow; arc.color = track; c.drawCircle(cx, cy, or, arc)
+            if (p > 0.004f) { arc.color = dim(color); r.set(cx - or, cy - or, cx + or, cy + or); c.drawArc(r, -90f, 360f * p, false, arc) }
+            arc.strokeWidth = iw; arc.color = track; c.drawCircle(cx, cy, ir, arc)
+            if (pace > 0.004f) { arc.color = dim(paceColor); r.set(cx - ir, cy - ir, cx + ir, cy + ir); c.drawArc(r, -90f, 360f * pace, false, arc) }
+            // ortadaki yazı: boya göre üç düzen
+            val sd = s / d
+            val room = (ir - iw) * 2f * 0.9f
+            val vs = (when { sd >= 120f -> 26f; sd >= 80f -> 19f; else -> 14.5f }) * d
+            text.typeface = Ui.FIG_SEMIBOLD; text.textSize = vs; text.color = valueColor
+            val w = text.measureText(value)
+            if (w > room && w > 0f) text.textSize = vs * room / w
+            val big = sd >= 120f; val mid = sd >= 80f
+            val vy = cy + text.textSize * 0.35f + (if (big) 1f * d else if (mid) 5f * d else 0f)
+            text.setShadowLayer(4f, 0f, 1f, Color.argb(120, 0, 0, 0))
+            c.drawText(value, cx, vy, text)
+            if (mid && label.isNotBlank()) {
+                text.typeface = Ui.TEXT_REGULAR; text.textSize = 12f * d; text.color = Color.argb(209, 255, 255, 255)
+                c.drawText(label, cx, vy - vs * 0.82f - (if (big) 3f * d else 1f * d), text)
+            }
+            if (big && sub.isNotBlank()) {
+                text.typeface = Ui.FIG_MEDIUM; text.textSize = 13f * d; text.color = Color.argb(209, 255, 255, 255)
+                c.drawText(sub, cx, vy + 18f * d, text)
+            }
+        }
+    }
+
     // ------------------------------------------------------------ bildirim kartı
 
     private val icons = HashMap<String, Drawable?>()

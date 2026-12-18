@@ -553,6 +553,22 @@ class ScreenTest {
             assertPainted(draw(c.rootForTest, "perde_karisim_bekleme", 786, 1704))
             assertTrue("karışım katmanı görünmüyor", c.mixForTest.visibility == View.VISIBLE)
             assertTrue("Gizle düğmesi yok", find(c.mixForTest) { it.contentDescription == "Perdeyi gizle" } != null)
+            // v0.9.85: beklerken çift halka saatin yanında, 138 dp; altında hedefe kalan ve dört rakamlık şerit
+            val dn = ctx.resources.displayMetrics.density
+            fun ring() = find(c.mixForTest) { it is CoverGlass.DualRing }!! as CoverGlass.DualRing
+            assertEquals("beklerken halka", (CoverMix.RING_WAIT * dn).toInt(), ring().width)
+            assertTrue("halka ilerlemesi", ring().p > 0.7f && ring().p < 0.8f)
+            assertTrue("halkada net yok", ring().contentDescription.toString().startsWith("Bugün net ₺1.820"))
+            assertTrue("hedefe kalan yok", find(c.mixForTest) { it.contentDescription?.startsWith("hedefe ₺680") == true }?.let { it.height > 0 } == true)
+            assertTrue("rakam şeridi yok", find(c.mixForTest) { it.contentDescription?.startsWith("9 iş, brüt ₺2.440, net ₺1.820") == true }?.let { it.height > 0 } == true)
+            assertTrue("eski kutular duruyor", all(c.mixForTest) { (it as? android.widget.TextView)?.text?.toString() in listOf("Günlük hedef", "Saatlik net", "Çevrim içi") }.isEmpty())
+            // hedef dolunca halka yeşil
+            c.totals = totals(2600.0, 11, 420)
+            c.render(idleState.copy(big = "Müsait", lines = listOf("Teklif bekleniyor "), shortcuts = listOf(
+                Cover.Btn("Mola ver", Ico.Kind.CUP, Cover.YELLOW) {}, Cover.Btn("Harita", Ico.Kind.PIN) {})))
+            assertEquals("hedef dolunca halka yeşil", Ui.SUCCESS, ring().color)
+            assertPainted(draw(c.rootForTest, "perde_karisim_hedef_tamam", 786, 1704))
+            c.totals = totals(1840.0, 9, 380)
             // Perde açıkken gelen bildirim kart olarak görünür; dokununca kalkar
             CoverNotices.post("com.whatsapp", "Ayşe", "Akşam kaçta gelirsin?", System.currentTimeMillis())
             CoverNotices.post("com.enparabank.retail", "Para girişi", "Hesabınıza 400,00 TL geldi", System.currentTimeMillis())
@@ -610,6 +626,34 @@ class ScreenTest {
             assertPainted(draw(c.rootForTest, "perde_karisim_yolcuya", 786, 1704))
             assertTrue("aşama çizgisi yok", find(c.mixForTest) { it.contentDescription == "Aşama: Yolcuya (2/4)" }?.let { it.height > 0 } == true)
             assertTrue("kalan süre yok", find(c.mixForTest) { it.contentDescription == "6 dk · yolcuya" }?.let { it.height > 0 } == true)
+            assertEquals("iş sürerken halka", (CoverMix.RING_JOB * dn).toInt(), ring().width)
+            assertTrue("iş sürerken iş / brüt / hedefe yok", find(c.mixForTest) { it.contentDescription == "9 iş, brüt ₺2.440, hedefe ₺680" }?.let { it.height > 0 } == true)
+            assertTrue("adresler kayboldu", all(c.mixForTest) { (it as? android.widget.TextView)?.text?.toString()?.contains("Saray Cd.") == true }.any { it.height > 0 })
+            // canlı durum satırı: iş kartının üstünde, etkin adım nabızlı; takılınca kehribar ve "Yeniden dene"
+            var retried = 0
+            val retry = Cover.Btn("Yeniden dene", Ico.Kind.RETRY, Cover.YELLOW) { retried++ }
+            val ride0 = pickupState.copy(eta = 6, etaUnit = "dk · yolcuya", headNote = "2,1 km · alış 18:07", progress = 0.4f,
+                stats = listOf("18:07" to "alış saati", "₺212" to "net", "₺24" to "net / km", "6,4 km" to "yolculuk"),
+                legs = CoverPlan.Legs(false, 2.1, 0.8, 6.4, 0.0), liveRetry = retry)
+            fun live(i: CoverLive.Input, at: Long = 50_000L) = CoverLive.of(i, at)
+            c.render(ride0.copy(live = live(CoverLive.Input(running = CoverLive.Step.CALL, runningSince = 49_000L, done = setOf(CoverLive.Step.MSG)))))
+            assertPainted(draw(c.rootForTest, "perde_karisim_durum", 786, 1704))
+            val row = find(c.mixForTest) { it.contentDescription == "Asistan: Yolcu aranıyor… · 2 / 4" }
+            assertTrue("durum satırı yok", row != null && row.height > 0)
+            val card = find(c.mixForTest) { it.contentDescription == "Aşama: Yolcuya (2/4)" }!!
+            assertTrue("durum satırı iş kartının üstünde değil", topIn(row!!, c.mixForTest) < topIn(card, c.mixForTest))
+            assertTrue("Yeniden dene takılmadan göründü", find(c.mixForTest) { it.contentDescription == "Yeniden dene" }?.let { shown(it, c.mixForTest) } != true)
+            c.render(ride0.copy(live = live(CoverLive.Input(running = CoverLive.Step.CALL, runningSince = 40_000L, done = setOf(CoverLive.Step.MSG)))))
+            assertPainted(draw(c.rootForTest, "perde_karisim_takildi", 786, 1704))
+            val again = find(c.mixForTest) { it.contentDescription == "Yeniden dene" }!!
+            assertTrue("Yeniden dene takılınca görünmedi", shown(again, c.mixForTest))
+            assertTrue("Yeniden dene 64 dp değil", again.height >= (64 * dn).toInt() && again.width >= (132 * dn).toInt())
+            assertTrue("takılınca nabız durmadı", !c.mixLiveStepsForTest.pulsing)
+            // yutulan basış ("Zaten sırada") satırda yazıyla görünür
+            c.render(ride0.copy(live = live(CoverLive.Input(running = CoverLive.Step.MAP, runningSince = 49_000L,
+                flash = "Zaten sırada · Harita", flashUntil = 60_000L))))
+            draw(c.rootForTest, "perde_karisim_zaten", 786, 1704)
+            assertTrue("yutulan basış görünmüyor", all(c.mixForTest) { (it as? android.widget.TextView)?.text?.toString() == "Zaten sırada · Harita" }.any { shown(it, c.mixForTest) })
 
             CoverNotices.post("com.whatsapp", "Ayşe", "Akşam kaçta gelirsin?", now)
             c.render(Cover.State(caption = "Yolcu araçta", headNote = "6,9 km · varış 19:41", big = "T. A. · Nakit",
@@ -623,6 +667,23 @@ class ScreenTest {
                     Cover.Btn("Ara", Ico.Kind.PHONE) {}, Cover.Btn("Harita", Ico.Kind.PIN) {})))
             assertPainted(draw(c.rootForTest, "perde_karisim_aracta", 786, 1704))
             assertTrue("aşama çizgisi yok", find(c.mixForTest) { it.contentDescription == "Aşama: Araçta (3/4)" } != null)
+            // yolcu araçtayken halka küçük ve nötr ama görünür; durum tek satıra iner
+            assertEquals("yolcu araçtayken halka", (CoverMix.RING_CAR * dn).toInt(), ring().width)
+            assertTrue("yolcu varken halka görünmüyor", shown(ring(), c.mixForTest) && ring().height > 0)
+            assertEquals("yolcu varken halka renkli", Ui.FG, ring().color)
+            assertEquals(0.6f, ring().arcAlpha, 0.001f)
+            c.render(rideWithCalls.copy(live = live(CoverLive.Input(done = setOf(CoverLive.Step.MAP, CoverLive.Step.MSG), closed = true))))
+            assertPainted(draw(c.rootForTest, "perde_karisim_aracta_hazir", 786, 1704))
+            assertTrue("hazırlık tamam satırı yok", find(c.mixForTest) { it.contentDescription == "Asistan: Hazırlık tamam · asistan beklemede" }?.let { it.height > 0 } == true)
+            c.render(Cover.State(caption = "Yolcu araçta", headNote = "6,9 km · varış 19:41", big = "T. A. · Nakit",
+                eta = 16, progress = 0.36f,
+                stats = listOf("19:41" to "varış saati", "9 dk" to "yolda", "₺212" to "net", "₺24" to "net / km"),
+                legs = CoverPlan.Legs(true, 2.1, 2.3, 6.4, 2.2),
+                lines = listOf("Varış: Kadıköy, Moda Cd.", "Tutar: ₺348"), pay = "Ödeme bekleniyor · ₺348", payColor = Cover.YELLOW,
+                chat = listOf("Yolcu: Sahil yolundan gidelim lütfen"), note = "Rota sende",
+                cardButtons = listOf(Cover.Btn("Nakit ödendi", Ico.Kind.CASH, Cover.GREEN) {}),
+                shortcuts = listOf(Cover.Btn("Yol tarifi", Ico.Kind.NAV) {}, Cover.Btn("Bitir", Ico.Kind.CHECK, Cover.GREEN) {},
+                    Cover.Btn("Ara", Ico.Kind.PHONE) {}, Cover.Btn("Harita", Ico.Kind.PIN) {})))
             val bitir = find(c.mixForTest) { it.contentDescription == "Bitir" }
             assertTrue("Bitir asıl düğme değil", bitir != null && bitir.width > 600)
             // Küçük ekranda da çizilir (orta bölüm kayar, düğmeler yerinde kalır)

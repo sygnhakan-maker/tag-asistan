@@ -21,6 +21,7 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
         SPARK, FILE, INFO, CHEVRON, BACK, ALERT, MORE, CAR, FACE, POWER,
         PENCIL, PLUS, MONEY_IN, MONEY_OUT,
         STEPS, UNLOCK, BELL_OFF,
+        CHAT, RETRY,
     }
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -307,6 +308,18 @@ class Ico(private val kind: Kind, color: Int, private val strokeW: Float = 1.9f)
                 c.drawPath(p, stroke)
                 c.drawArc(RectF(10f, 18.5f, 14f, 22.5f), 0f, 180f, false, stroke)
                 line(c, 4f, 4f, 20f, 20f)
+            }
+            // Konuşma balonu: yolcuya mesaj adımı
+            Kind.CHAT -> {
+                val p = Path()
+                p.addRoundRect(RectF(3.5f, 4.5f, 20.5f, 16.5f), 3.2f, 3.2f, Path.Direction.CW)
+                c.drawPath(p, stroke)
+                poly(c, false, 8f, 16.5f, 8f, 20.5f, 12.5f, 16.5f)
+            }
+            // Dönen ok: yeniden dene
+            Kind.RETRY -> {
+                c.drawArc(RectF(5f, 5f, 19f, 19f), -50f, 300f, false, stroke)
+                poly(c, false, 13.5f, 4.2f, 17.2f, 6.4f, 15f, 10f)
             }
             Kind.BACKSPACE -> {
                 poly(c, true, 8.5f, 5.5f, 20.5f, 5.5f, 20.5f, 18.5f, 8.5f, 18.5f, 3f, 12f)
